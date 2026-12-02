@@ -18,6 +18,7 @@ import type { MarkdownPreviewReviewActions } from './use-markdown-preview-review
 import type { MarkdownPreviewViewport } from './use-markdown-preview-viewport'
 
 export function MarkdownPreviewSurface({
+  sourceHit,
   largePreview,
   documentState,
   documentSearch,
@@ -31,6 +32,7 @@ export function MarkdownPreviewSurface({
   showTableOfContents,
   onCloseTableOfContents
 }: {
+  sourceHit?: import('./markdown-preview-source-hit').MarkdownSourceHit
   largePreview: boolean
   documentState: ReturnType<typeof useMarkdownPreviewDocument>
   documentSearch: ReturnType<typeof useMarkdownPreviewDocumentSearch>
@@ -143,6 +145,11 @@ export function MarkdownPreviewSurface({
               </p>
               {documentState.status === 'ready' ? (
                 <VirtualMarkdownPreviewBody
+                  sourceHit={
+                    !documentState.refreshing && documentState.content === renderedContent
+                      ? sourceHit
+                      : undefined
+                  }
                   inert={documentState.refreshing}
                   revision={documentState.revision}
                   document={documentState.document}
@@ -173,7 +180,11 @@ export function MarkdownPreviewSurface({
               )}
             </>
           ) : (
-            <MarkdownPreviewBody content={renderedContent} components={components} />
+            <MarkdownPreviewBody
+              sourceHit={sourceHit}
+              content={renderedContent}
+              components={components}
+            />
           )}
         </div>
       </div>

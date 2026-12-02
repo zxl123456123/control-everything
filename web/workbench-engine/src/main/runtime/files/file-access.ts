@@ -1,3 +1,5 @@
+import type { MarkdownMapReadOwner } from '../../../shared/rpc-contract/markdown-map-bound-read'
+import { assertMarkdownMapReadOwner } from './markdown-map-read-owner'
 import type { RuntimeFileOpenPosition } from '../../../shared/runtime-file-contracts'
 import { listFilesystemMarkdownDocuments } from '../../providers/filesystem-markdown-listing'
 import type { MarkdownDocument } from '../../../shared/filesystem-entry-types'
@@ -112,12 +114,15 @@ export class RuntimeFileAccess {
     return { worktree: worktree.id, relativePath, kind, opened: true }
   }
 
-  async listRuntimeMarkdownDocuments(worktreeSelector: string): Promise<MarkdownDocument[]> {
+  async listRuntimeMarkdownDocuments(
+    worktreeSelector: string,
+    owner?: MarkdownMapReadOwner
+  ): Promise<MarkdownDocument[]> {
     const target = await this.host.resolveRuntimeFileTarget(worktreeSelector)
-    return listFilesystemMarkdownDocuments(
-      requireRuntimeFileProvider(target, this.host),
-      target.worktree.path
-    )
+    assertMarkdownMapReadOwner(target, owner)
+    const provider = requireRuntimeFileProvider(target, this.host)
+    if (owner) return provider.listMarkdownDocuments(target.worktree.path, { markdownMap: true })
+    return listFilesystemMarkdownDocuments(provider, target.worktree.path)
   }
 
   async pathsExistRuntimeFiles(

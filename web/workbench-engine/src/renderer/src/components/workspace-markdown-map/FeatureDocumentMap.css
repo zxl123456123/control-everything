@@ -1,0 +1,469 @@
+.feature-document-map {
+  --fd-wire: color-mix(in srgb, var(--muted-foreground) 70%, var(--background));
+  --fd-stride: 46px;
+  --fd-space: clamp(16px, 2cqw, 30px);
+  container: feature-docs / inline-size;
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  color: var(--foreground);
+  background: var(--background);
+}
+.fd-board {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.fd-canvas,
+.fd-documents {
+  min-width: 0;
+  overflow: auto;
+}
+.fd-canvas {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  padding: var(--fd-space);
+  background: var(--background);
+}
+.fd-tools,
+.fd-tools > span,
+.fd-tools > button,
+.fd-document-label,
+.fd-read,
+.fd-blank {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.fd-tools,
+.fd-document-label,
+.fd-blank,
+.fd-documents h4 {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  font-weight: 500;
+}
+.fd-tools {
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+}
+.fd-tools button {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--foreground);
+}
+.fd-graph {
+  display: grid;
+  grid-template-columns: minmax(0, 0.82fr) minmax(0, 1.2fr);
+  align-items: center;
+  width: min(100%, 610px);
+  margin: auto;
+  padding: 10px 42px 12px 0;
+}
+.fd-root {
+  justify-self: end;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 12px 15px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 16px;
+  font-weight: 620;
+  line-height: 1.35;
+}
+.fd-root > svg,
+.fd-stage > svg,
+.fd-stage > small,
+.fd-file > svg {
+  flex-shrink: 0;
+}
+.fd-root > span {
+  overflow-wrap: anywhere;
+}
+.fd-stages {
+  --gap: clamp(15px, 2cqw, 34px);
+  position: relative;
+  margin: 0;
+  padding: 0 0 0 calc(2 * var(--gap));
+  list-style: none;
+}
+.fd-stages::before,
+.fd-stages::after,
+.fd-stages li::before,
+.fd-leaf::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  background: var(--fd-wire);
+}
+.fd-stages::before {
+  left: 0;
+  top: calc(50% - 1px);
+  width: calc(var(--gap) + 1px);
+  height: 2px;
+}
+.fd-stages::after {
+  left: var(--gap);
+  top: calc(var(--fd-stride) / 2);
+  bottom: calc(var(--fd-stride) / 2);
+  width: 2px;
+}
+.fd-stages li {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: var(--fd-stride);
+}
+.fd-stages li::before {
+  left: calc(-1 * var(--gap));
+  width: var(--gap);
+  top: calc(50% - 1px);
+  height: 2px;
+}
+.fd-stage,
+.fd-leaf {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--card-foreground);
+  transition:
+    background-color 140ms,
+    border-color 140ms;
+}
+.fd-stage {
+  min-width: 0;
+  width: 100%;
+  min-height: 37px;
+  padding: 3px 9px 3px 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 550;
+}
+.fd-title,
+.fd-file-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fd-title {
+  flex: 1;
+}
+.fd-stage > svg:first-child {
+  --fd-glyph: var(--muted-foreground);
+  color: var(--fd-glyph);
+  background: color-mix(in srgb, currentColor 9%, var(--card));
+  width: 25px;
+  height: 25px;
+  padding: 5px;
+  border-radius: 6px;
+}
+.fd-stage:is(
+    [data-feature-stage='HLPlan'],
+    [data-feature-stage='Review(HL)'],
+    [data-feature-stage='LWPlan'],
+    [data-feature-stage='Review(LW)']
+  )
+  > svg:first-child {
+  --fd-glyph: color-mix(in srgb, #8566cf 58%, var(--foreground));
+}
+.fd-stage:is([data-feature-stage='Readiness'], [data-feature-stage='Impl']) > svg:first-child {
+  --fd-glyph: color-mix(in srgb, #4284bb 60%, var(--foreground));
+}
+.fd-stage:is([data-feature-stage='Review(Impl)'], [data-feature-stage='Archive'])
+  > svg:first-child {
+  --fd-glyph: color-mix(in srgb, #388e72 60%, var(--foreground));
+}
+.fd-stage small {
+  border: 1px solid var(--border);
+  border-radius: 1em;
+  padding: 0 5px;
+  background: var(--card);
+  color: var(--primary);
+  font-size: 11px;
+  line-height: 18px;
+}
+.fd-stage[data-empty] {
+  border-style: dashed;
+  color: var(--muted-foreground);
+}
+.fd-stage[aria-current='step'] {
+  background: var(--accent);
+}
+.fd-stage[aria-pressed='true'],
+.fd-leaf {
+  border-color: var(--ring);
+}
+.fd-arrow {
+  color: var(--muted-foreground);
+}
+.fd-leaf {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  left: calc(100% + 8px);
+  width: 31px;
+  height: 31px;
+  color: var(--primary);
+}
+.fd-leaf::before {
+  width: 8px;
+  height: 2px;
+  right: calc(100% + 1px);
+  top: calc(50% - 1px);
+}
+.fd-documents {
+  flex: 0 0 clamp(260px, 36%, 470px);
+  padding: var(--fd-space);
+  border-left: 1px solid var(--border);
+  background: var(--card);
+}
+.fd-document-label {
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.fd-document-label button {
+  display: none;
+}
+.fd-selection {
+  animation: fd-appear 0.18s ease-out;
+}
+@keyframes fd-appear {
+  from {
+    opacity: 0.6;
+    transform: translateY(4px);
+  }
+}
+.fd-documents .fd-selection h3 {
+  margin: 0 0 18px;
+  font-size: 23px;
+  font-weight: 650;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.fd-documents h4 {
+  margin: 19px 0 5px;
+}
+.fd-cover,
+.fd-file {
+  display: grid;
+  text-align: left;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  color: var(--card-foreground);
+  background: var(--card);
+  font: inherit;
+}
+.fd-cover {
+  grid-template-columns: 1fr auto;
+  gap: 5px 8px;
+  border: 1px solid var(--fd-wire);
+  border-radius: 12px;
+  padding: 15px 17px 10px;
+  box-shadow: 0 2px 7px color-mix(in srgb, var(--foreground) 5%, transparent);
+}
+.fd-file-icon {
+  display: inline-grid;
+  place-items: center;
+  justify-self: start;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--primary);
+}
+.fd-cover .fd-file-icon {
+  width: 32px;
+  height: 37px;
+  margin: 0 0 9px 3px;
+  background: var(--card);
+  transform: rotate(-4deg);
+  box-shadow: -3px 3px 0 var(--muted);
+  transition: transform 0.18s;
+}
+.fd-cover .fd-file-title,
+.fd-cover .fd-file-meta,
+.fd-read {
+  grid-column: 1/-1;
+}
+.fd-file-title {
+  font-weight: 600;
+}
+.fd-cover .fd-file-title {
+  font-size: 16px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.fd-file-meta {
+  font-size: 12px;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.fd-read {
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  color: var(--primary);
+  font-weight: 600;
+  font-size: 13px;
+}
+.fd-files {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fd-file {
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  gap: 0 8px;
+  padding: 8px 3px;
+  border-bottom: 1px solid var(--border);
+  min-height: 46px;
+  font-size: 14px;
+}
+.fd-file .fd-file-icon,
+.fd-file .fd-arrow,
+.fd-file .fd-verdict {
+  grid-row: 1/3;
+}
+.fd-file .fd-file-icon {
+  grid-column: 1;
+  width: 25px;
+  height: 29px;
+}
+.fd-file .fd-arrow {
+  grid-column: 4;
+}
+.fd-file .fd-verdict {
+  grid-column: 3;
+}
+.fd-file .fd-file-title,
+.fd-file .fd-file-meta {
+  grid-column: 2;
+}
+.fd-verdict {
+  --fd-result: var(--muted-foreground);
+  color: var(--fd-result);
+  max-width: 9em;
+  overflow-wrap: anywhere;
+  background: color-mix(in srgb, var(--fd-result) 13%, var(--card));
+  border-radius: 5px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.fd-verdict[data-result='通过'] {
+  --fd-result: color-mix(in srgb, #18815e 58%, var(--foreground));
+}
+.fd-verdict[data-result='退修'] {
+  --fd-result: color-mix(in srgb, #9e691e 58%, var(--foreground));
+}
+.fd-verdict[data-result='退回'] {
+  --fd-result: color-mix(in srgb, #b34f47 58%, var(--foreground));
+}
+.fd-blank {
+  padding: 12px 0;
+}
+.feature-document-map button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+@media (hover: hover) {
+  .fd-cover:hover,
+  .fd-stage:hover,
+  .fd-leaf:hover,
+  .fd-file:hover {
+    background: var(--accent);
+    border-color: var(--ring);
+  }
+  .fd-cover:hover .fd-file-icon {
+    transform: rotate(0);
+  }
+}
+@container feature-docs (max-width: 899px) {
+  .fd-reading > .fd-canvas {
+    visibility: hidden;
+  }
+  .fd-reading > .md-map-preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    background: var(--background);
+  }
+}
+@container feature-docs (max-width: 699px) {
+  .fd-board {
+    --fd-stride: 50px;
+  }
+  .fd-graph {
+    display: block;
+    margin: 0;
+    padding: 0 48px 10px 0;
+  }
+  .fd-root {
+    justify-self: start;
+    width: fit-content;
+    min-height: 44px;
+  }
+  .fd-stages {
+    --gap: 21px;
+    margin-left: 19px;
+    padding-left: var(--gap);
+  }
+  .fd-stages::before {
+    top: 0;
+    left: 0;
+    width: 2px;
+    height: calc(var(--fd-stride) / 2);
+  }
+  .fd-stages::after {
+    left: 0;
+  }
+  .fd-stage,
+  .fd-leaf,
+  .fd-tools button {
+    min-height: 44px;
+  }
+  .fd-leaf {
+    width: 44px;
+  }
+  .fd-documents {
+    display: none;
+  }
+  .fd-panel-open > .fd-documents {
+    display: block;
+    position: absolute;
+    inset: 0;
+    border: 0;
+  }
+  .fd-panel-open > .fd-canvas {
+    visibility: hidden;
+  }
+  .fd-document-label button {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fd-selection,
+  .fd-stage,
+  .fd-leaf,
+  .fd-cover .fd-file-icon {
+    animation: none;
+    transition: none;
+  }
+}

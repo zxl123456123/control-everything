@@ -202,7 +202,9 @@ import {
   FileWrite,
   FileWriteBase64,
   FileWriteBase64Chunk,
-  FileWriteIfUnchanged
+  FileWriteIfUnchanged,
+  MarkdownMapCommit,
+  MarkdownMapTarget
 } from './files-mutation-params'
 import {
   DocPreviewFileRead,
@@ -218,7 +220,7 @@ import {
   ResolveTerminalPath,
   ServerDirectoryBrowse
 } from './files-params'
-import { FileOpen, FileWatch, WorktreeSelector } from './files-target-params'
+import { FileWatch, WorktreeSelector } from './files-target-params'
 import { TerminalArtifactFile, TerminalArtifactFileWrite } from './files-terminal-artifact-params'
 import {
   FolderWorkspaceCreate,
@@ -400,6 +402,7 @@ import {
   ManagedServerSelector,
   ManagedServerUpdate
 } from './managed-server-params'
+import { MarkdownMapDocumentList, MarkdownMapFileOpen } from './markdown-map-bound-read'
 import { NativeChatSession, NativeChatUnsubscribe } from './native-chat-params'
 import {
   NotificationGetMissedSinceParams,
@@ -912,6 +915,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'emulator.type': TypeParams,
   'emulator.unregisterActive': EmulatorUnregisterActiveParams,
   'files.browseServerDir': ServerDirectoryBrowse,
+  'files.commitMarkdownMap': MarkdownMapCommit,
   'files.commitUpload': FileCommitUpload,
   'files.copy': FileCopy,
   'files.createDir': FileMutationOpen,
@@ -920,15 +924,16 @@ export const RPC_PARAMS_BY_METHOD = {
   'files.delete': FileDelete,
   'files.list': WorktreeSelector,
   'files.listAll': FileListAll,
-  'files.listMarkdownDocuments': WorktreeSelector,
+  'files.listMarkdownDocuments': MarkdownMapDocumentList,
+  'files.markdownMapWriteCapability': MarkdownMapTarget,
   'files.open': FileOpenTab,
   'files.openDiff': FileOpenDiff,
   'files.pathsExist': FilePathsExist,
-  'files.read': FileOpen,
+  'files.read': MarkdownMapFileOpen,
   'files.readChunk': FileReadChunk,
   'files.readDir': FileTreePath,
   'files.readDocPreview': DocPreviewFileRead,
-  'files.readPreview': FileOpen,
+  'files.readPreview': MarkdownMapFileOpen,
   'files.readTerminalArtifact': TerminalArtifactFile,
   'files.readTerminalArtifactPreview': TerminalArtifactFile,
   'files.rename': FileRename,

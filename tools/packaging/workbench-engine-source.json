@@ -327304,7 +327304,43 @@
     "src/shared/workbench-appearance.ts",
     "src/renderer/src/components/terminal-pane/TerminalTouchControls.tsx",
     "src/renderer/src/components/terminal-pane/TerminalTouchControls.test.tsx",
-    "src/main/daemon/daemon-pty-exact-stop.test.ts"
+    "src/main/daemon/daemon-pty-exact-stop.test.ts",
+    "src/main/runtime/files/markdown-map-read-owner.test.ts",
+    "src/main/runtime/files/markdown-map-read-owner.ts",
+    "src/main/runtime/files/markdown-map-transaction.test.ts",
+    "src/main/runtime/files/markdown-map-transaction.ts",
+    "src/renderer/src/components/editor/MarkdownPreviewSurface.source-hit.test.tsx",
+    "src/renderer/src/components/editor/markdown-preview-source-hit.test.tsx",
+    "src/renderer/src/components/editor/markdown-preview-source-hit.ts",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.css",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapCanvas.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapPreview.race.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapPreview.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapSearch.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapSearch.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapTopics.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapTopics.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MarkdownMapScope.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MarkdownMapScope.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.css",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterialsApi.ts",
+    "src/renderer/src/components/workspace-markdown-map/WorkspaceMarkdownMap.tsx",
+    "src/renderer/src/components/workspace-markdown-map/feature-document-stages.ts",
+    "src/renderer/src/components/workspace-markdown-map/map-graph.test.ts",
+    "src/renderer/src/components/workspace-markdown-map/map-graph.ts",
+    "src/renderer/src/components/workspace-markdown-map/use-map-topics.ts",
+    "src/renderer/src/components/workspace-markdown-map/workspace-markdown-map.css",
+    "src/renderer/src/runtime/markdown-map-client.test.ts",
+    "src/renderer/src/runtime/markdown-map-client.ts",
+    "src/shared/markdown-map-discovery.test.ts",
+    "src/shared/markdown-map-discovery.ts",
+    "src/shared/rpc-contract/markdown-map-bound-read.ts",
+    "src/shared/workspace-markdown-map.test.ts",
+    "src/shared/workspace-markdown-map.ts"
   ],
   "adapted_files": [
     {
@@ -329596,8 +329632,8 @@
     {
       "path": "src/renderer/src/app-shell/AppWorkspaceShell.tsx",
       "upstream_sha256": "bb676aa34fee5de4985aab6a363b0dd84a320e5f0d66da0a823a161c57e179a9",
-      "current_sha256": "f7ee95be8634a584ee88cd8a5b553811dd0c9f4cf412f86ce468c1727d64a431",
-      "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。；精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+      "current_sha256": "d79f0a99f88f83d725a49bbdb6bd67953c6e1144490f2dd5f53e02ac9908e3ab",
+      "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。；精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。；工作区 Markdown 文档导图接入与验证"
     },
     {
       "path": "src/renderer/src/components/feature-tips/CmdJPaletteTipDialog.tsx",
@@ -332890,8 +332926,8 @@
     {
       "path": "src/shared/rpc-contract/rpc-params-catalog.generated.ts",
       "upstream_sha256": "165420b63f49dc20d9d1387e1a341f92a51dcbfc5cfa3cdd3a6126eed0632c28",
-      "current_sha256": "a1632c6c90f92d79a14e1bb018003588081a582a8012bce175f04612ba2b773b",
-      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用"
+      "current_sha256": "ea603142f58cd7dfc784f0383240ed924b167849a1fed6501d433d796cc8a5fe",
+      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用；工作区 Markdown 文档导图接入与验证"
     },
     {
       "path": "src/shared/rpc-contract/skills-params.ts",
@@ -339330,6 +339366,156 @@
       "upstream_sha256": "fc1b40d6c4484d971eb3a6e71399dccb96c0004d2c8736e138dafe1ec3d3b9a9",
       "current_sha256": "e83219666f4427aca0f48b1b84b4956aa77bc3d40b631587d4fd89c56498e27a",
       "reason": "本机任务取消等待执行器启动后复核原实例，并以新鲜存活查询核验停止结果"
+    },
+    {
+      "path": "src/main/ipc/markdown-documents.ts",
+      "upstream_sha256": "58c2ff16c124b0850d4b32869ad62654ebed2c4a26c0f01a10cb32bc71d05d11",
+      "current_sha256": "13806c16c8d1ae65cc0cd14ebe7f77e38191d18f9a5bfe0d38760cb7287200c6",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/providers/filesystem-provider-contract.ts",
+      "upstream_sha256": "4b0e3be2c85cca40caf9626f7b4fb1cd0e035aafce4cfd97ea0f9b03db77533b",
+      "current_sha256": "716c3f02e16bab98b923340d37c639676d4235172766c0e446fc07e664e3b226",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/providers/local-filesystem-provider.ts",
+      "upstream_sha256": "ab67b913ab924cae491cf320fe43be508401ab3f0406b217bd4d3953524bb100",
+      "current_sha256": "5e1018bdeb67362d86614a107eaac943fd2b110424d361f24cb7da5f0e46459e",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-access.ts",
+      "upstream_sha256": "313e1a064e0e1903d88d1464921a4404ddb5217a76507aa75dbbf68c29885604",
+      "current_sha256": "dbeae646f38a1a92bbbd43b57ad0af88be99acc2d1d7d3c997b0ff9887aa97b4",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-mutations.ts",
+      "upstream_sha256": "37995e198b2f4f9dda0af4de83f553d607db69ea4e6adfe549df5bb301b71a3d",
+      "current_sha256": "3e5647865421697252f88dfa8f3ea1ee0a51f1f3cd61ac49614af8dfc1ef5ff0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-reads.ts",
+      "upstream_sha256": "ec8dec9a7af40a88a49014db8e1320b85cfd060b0e767f078bd2f0480c58fa50",
+      "current_sha256": "f032b6b21fd71e5cb0bb7671c37697e1ef8794e704b1319c845aa3e020f86019",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/search/file-search.ts",
+      "upstream_sha256": "7caa2259f8f3985566296470fed88f29549db954a4284a04649611b97931ef6c",
+      "current_sha256": "ff74b7b856c4d903d9d8f7f5e16a07b5081b350122facafdb48d77fd130a6718",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/orca-runtime-files.ts",
+      "upstream_sha256": "423a8812a0c205c5da30e1155d33903c65e80ce43a3aabfa681d9a7ab1347f43",
+      "current_sha256": "5d01e9b189eb8f33f058b0ad10162a3edc14a92dff54e5a27e7b22f703d1775d",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/files-mutation-methods.ts",
+      "upstream_sha256": "5d53bc70d00fcd4655bd2625a9c51b6e457de889dd6e48ddeb1a334cf2418d45",
+      "current_sha256": "342bd59a0f95986a35d70290273f75c2467469f6d5e12555733369839f49468a",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/files.ts",
+      "upstream_sha256": "634af5892a99ed818fdeeb2f75690698bc00327922b15458ae29e9eb37e9788b",
+      "current_sha256": "a10de7243226eb80eeaf870828f9a3bd3c235128e52e96473c2bba0e3367a72b",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/runtime-file-command-surface.ts",
+      "upstream_sha256": "5b85932562bfaef8ef32d090f27028cfee6c0e73fa51ea314dbbf6e2960fc326",
+      "current_sha256": "47af20c9a1dfd351f703f15d53c213827538f2237fb1ac7b3991cb08075df62f",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreview.tsx",
+      "upstream_sha256": "f27d5d83a6ced31bbcc45fdcc2727d80c2763b361c312801d39c7db8ae2ac06c",
+      "current_sha256": "02f40ad815e465419843c7e4aa8a72b06b1918e9cb82dd52f50925279216d06c",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreviewBody.tsx",
+      "upstream_sha256": "908f2595b7dcbdf0ef932396b0b118b83f14d0abc4244bdfe6b9eef42e762936",
+      "current_sha256": "95c689334df0ef458217c681753cec4a6e984c5f36f21170af747e1452015376",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreviewSurface.tsx",
+      "upstream_sha256": "b96f8e11a9791d134de8993eceee17fcc95e260cd7a1c3264b85328674917f6c",
+      "current_sha256": "519ce23b3fe50f28b483b43ae5da5b856c087d4825e8887df9475779ac0c38eb",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/VirtualMarkdownPreviewBody.tsx",
+      "upstream_sha256": "2d449afcb2f859a2626d37c961aec493b59d3bee393d39e098a6dfddca474f65",
+      "current_sha256": "e88e57d0cd4f2dc9ae4f459ae891a1539192802a64fea1acf4d7eb28f4f096b9",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document-engine.ts",
+      "upstream_sha256": "361de7a43bc353e31c45b5c52fc3b90f5e7d2191bb00046750effdfbdb98ba3e",
+      "current_sha256": "0b7acedb20c6780adcadd31c9f8ad6a06bd7abdb223e1f1f75506f3743fab4a1",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document-types.ts",
+      "upstream_sha256": "5d17411497424354e775e79112d5007e489f2a9611c8e71c35ebfa2235711dcf",
+      "current_sha256": "74477ce23e3c8ad3e51cff82c016d3b4ff33f958089f10638f9f9eceffbe582f",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document.worker.ts",
+      "upstream_sha256": "2e2e32a1f1f70f55d46de0cdec9273587db0e1d6466b54806f96879d1a217f59",
+      "current_sha256": "1a756fb41b0d8d6a12f0e3edfe4d46dc40673abd8d31f598f03e53393de9fb2d",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-types.ts",
+      "upstream_sha256": "97323cd187b523ea782bedd1784a55ed58fdf90cc350c959ad82666758534413",
+      "current_sha256": "521c9e80ed32f07a99437847ba9ecc43a327ad3ddd4eb525f6deb93f56c5b708",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/code-search-types.ts",
+      "upstream_sha256": "909698fa904fb744b0f345a65676002a7d3a31971c01b6bc44ee57a2998482e3",
+      "current_sha256": "37c42b9a134249590e96454568ec1d69975b44047455992039c139d9a40dd72c",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/files-runtime-capabilities.ts",
+      "upstream_sha256": "aff1459231f09eaec623868e40c294281e004518e19724599acc4024e612ec23",
+      "current_sha256": "67030a6c916de2336d3e2f54b4ca561b5d9a6718b993fab556a5da493beb517b",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/node-markdown-document-listing.ts",
+      "upstream_sha256": "26b947259b99693d9d424bd67ae0201a7acdb1c9709e200b87250b5d455a3e5e",
+      "current_sha256": "4ec69126a2966f281b073c70beb9aa6a470f91cabaea76214d91e7cef663567e",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/rpc-contract/files-mutation-params.ts",
+      "upstream_sha256": "c2c9ad503f210be36c4a1e08f0876417b3ecd5d40192556d97618013c6beb3e4",
+      "current_sha256": "bdd4adb19df44c84512ca3cea3507d56c737e22d1c5591ff16f407b9fb9597c0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/rpc-contract/files-params.ts",
+      "upstream_sha256": "6195af6ce60d6d7230b3206b45672215399de6877b2406057c5f1cf176d4aaee",
+      "current_sha256": "b727fa27fa504c26e531633d726f6372c3b9da7660817429dae036ec2a418fa0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/text-search.ts",
+      "upstream_sha256": "7c5f6dfa03bbb4e2baee6ddb0e390bd863051ae066697577ed4d58d5fa8f4454",
+      "current_sha256": "7a6286ee0c0675dee9e13abeed282017e75bae82ea5e1d29c45110db92e9bd43",
+      "reason": "工作区 Markdown 文档导图接入与验证"
     }
   ],
   "reviewed_findings": [

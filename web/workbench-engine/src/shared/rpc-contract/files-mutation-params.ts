@@ -1,6 +1,15 @@
 import { z } from 'zod'
 import { FileOpen, WorktreeSelector } from './files-target-params'
 
+import { MarkdownMapReadOwner } from './markdown-map-bound-read'
+import { markdownMapSchema } from '../workspace-markdown-map'
+
+export const MarkdownMapTarget = WorktreeSelector.extend({ mapOwner: MarkdownMapReadOwner })
+export const MarkdownMapCommit = MarkdownMapTarget.extend({
+  baseline: z.union([z.literal('missing'), z.string().regex(/^[a-f0-9]{64}$/)]),
+  map: markdownMapSchema
+})
+
 export const RUNTIME_FILE_BASE64_PATTERN = /^[A-Za-z0-9+/]*={0,2}$/
 
 export function isValidRuntimeFileBase64(value: unknown): value is string {

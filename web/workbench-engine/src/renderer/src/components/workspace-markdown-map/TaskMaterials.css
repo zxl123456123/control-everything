@@ -1,0 +1,265 @@
+.task-materials,
+.task-materials-surface {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.task-materials {
+  flex-direction: column;
+  container: task-materials / inline-size;
+}
+.task-materials-surface {
+  position: relative;
+}
+.task-materials-timeline,
+.task-materials-picker {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: clamp(16px, 3.2cqw, 44px);
+}
+.task-materials-heading,
+.task-materials-stages,
+.task-materials-picker > ul {
+  max-width: 46rem;
+}
+.task-materials-heading {
+  display: grid;
+  justify-items: start;
+  gap: 0.3rem;
+  margin-bottom: 1.1rem;
+}
+.task-materials h3 {
+  color: var(--foreground);
+  font-size: 1.05rem;
+  font-weight: 620;
+  overflow-wrap: anywhere;
+}
+.task-materials-source,
+.task-materials-files small,
+.task-materials-step small,
+.task-materials-picker small,
+.task-materials-empty-step {
+  color: var(--muted-foreground);
+  font-size: 0.75rem;
+}
+.task-materials-back,
+.task-materials-flow,
+.task-materials-notice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--muted-foreground);
+  font-size: 0.78rem;
+  padding: 0.38rem 0.55rem;
+  border-radius: 0.4rem;
+}
+.task-materials-back {
+  margin-left: -0.55rem;
+}
+.task-materials-flow {
+  border: 1px solid var(--border);
+  margin-bottom: 0.55rem;
+}
+.task-materials button:hover {
+  background: var(--muted);
+}
+.task-materials button:focus-visible,
+.task-materials-notice button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+.task-materials-stages,
+.task-materials-files,
+.task-materials-picker ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.task-materials-stages > li {
+  position: relative;
+  padding: 0 0 0.85rem 1.35rem;
+}
+.task-materials-stages > li::before {
+  content: '';
+  position: absolute;
+  top: 0.9rem;
+  left: 0.18rem;
+  bottom: -0.9rem;
+  border-left: 1px solid var(--border);
+}
+.task-materials-stages > li:last-child::before {
+  display: none;
+}
+.task-materials-stages > li::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0.75rem;
+  height: 0.45rem;
+  width: 0.45rem;
+  background: var(--background);
+  border: 1px solid var(--muted-foreground);
+  border-radius: 50%;
+}
+.task-materials-stages > .is-current::after {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+.task-materials-step,
+.task-materials-files button,
+.task-materials-picker li button {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  border-radius: 0.43rem;
+  text-align: left;
+}
+.task-materials-step {
+  padding: 0.38rem 0.45rem;
+  font-size: 0.86rem;
+  font-weight: 570;
+}
+.task-materials-step > span:first-child {
+  overflow-wrap: anywhere;
+}
+.task-materials-step small,
+.task-materials-files small,
+.task-materials-picker small,
+.task-materials-step svg {
+  flex-shrink: 0;
+}
+.task-materials-step .task-materials-current {
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  padding: 0 0.42rem;
+  color: var(--primary);
+}
+.task-materials-count {
+  margin-left: auto;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  font-variant-numeric: tabular-nums;
+}
+.task-materials-files {
+  display: grid;
+  gap: 0.18rem;
+  padding: 0.24rem 0 0.1rem 0.4rem;
+}
+.task-materials-files button {
+  padding: 0.48rem 0.65rem;
+  border: 1px solid transparent;
+  font-size: 0.82rem;
+}
+.task-materials-files svg,
+.task-materials-picker svg {
+  flex-shrink: 0;
+  color: var(--muted-foreground);
+}
+.task-materials-files button[aria-pressed='true'] {
+  background: var(--accent);
+  border-color: var(--border);
+}
+.task-materials-file-label,
+.task-materials-picker li button span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.task-materials-files small {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.task-materials-empty-step {
+  margin: 0.2rem 0.5rem;
+}
+.task-materials-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.8rem;
+  font-size: 0.74rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.task-materials-changed {
+  color: var(--foreground);
+  font-weight: 600;
+}
+.task-materials-metadata button {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+}
+@container task-materials (max-width: 639px) {
+  .task-materials-step,
+  .task-materials-files button,
+  .task-materials-picker li button,
+  .task-materials-flow,
+  .task-materials-back {
+    min-height: 44px;
+  }
+}
+.task-materials-picker > ul {
+  display: grid;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+.task-materials-picker li button {
+  gap: 0.7rem;
+  padding: 0.8rem;
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+}
+.task-materials-info {
+  max-height: 25%;
+  overflow: auto;
+  padding: 0.55rem 1rem;
+  font-size: 0.78rem;
+  border-bottom: 1px solid var(--border);
+}
+.task-materials-info summary {
+  cursor: pointer;
+}
+.task-materials-info li {
+  overflow-wrap: anywhere;
+}
+.task-materials-notice {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.7rem;
+  padding: 1.4rem;
+  text-align: center;
+  color: var(--muted-foreground);
+  font-size: 0.87rem;
+}
+.task-materials-notice button {
+  border: 1px solid var(--border);
+}
+@container task-materials (min-width: 900px) {
+  .task-materials-surface.is-reading > .md-map-preview {
+    flex: 1.14;
+    min-width: 440px;
+  }
+}
+@container task-materials (max-width: 899px) {
+  .task-materials-surface.is-reading > .md-map-preview {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    z-index: 2;
+    background: var(--background);
+  }
+  .task-materials-surface.is-reading > .task-materials-timeline {
+    visibility: hidden;
+  }
+}

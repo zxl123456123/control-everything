@@ -56,6 +56,7 @@ const RenderedBlock = memo(function RenderedBlock({
 })
 
 export function VirtualMarkdownPreviewBody({
+  sourceHit,
   inert,
   revision,
   document,
@@ -71,6 +72,7 @@ export function VirtualMarkdownPreviewBody({
   scrollCacheKey,
   activeAnnotationBlockKey
 }: {
+  sourceHit?: import('./markdown-preview-source-hit').MarkdownSourceHit
   inert: boolean
   revision: number
   document: MarkdownPreviewDocument
@@ -90,10 +92,19 @@ export function VirtualMarkdownPreviewBody({
     client: MarkdownPreviewDocumentClient
     blocks: MarkdownPreviewRenderedBlock[]
     indicesKey: string
+    sourceId?: string
   } | null>(null)
   const [scrollMarks] = useState(createProgrammaticScrollMarks)
   const [anchor, setAnchor] = useState<PreviewReveal | null>(null)
   const virtualBodyRef = useRef<HTMLDivElement>(null)
+  const sourceBlock = sourceHit
+    ? document.blocks.findIndex(
+        (b) =>
+          b.sourceLine !== null &&
+          b.sourceLine <= sourceHit.line &&
+          (b.sourceEndLine ?? b.sourceLine) >= sourceHit.line
+      )
+    : -1
   const activeMatch = matches[activeMatchIndex]
   const annotationLine = Number(activeAnnotationBlockKey?.split(':')[1]?.split('-')[0])
   const pinnedAnnotationIndex = Number.isInteger(annotationLine)
@@ -135,19 +146,22 @@ export function VirtualMarkdownPreviewBody({
     )
     measuredMinimumHeight.current = minimumRowHeight
   }, [minimumRowHeight, rendered, virtualizer])
+  useLayoutEffect(() => {
+    if (sourceBlock >= 0) virtualizer.scrollToIndex(sourceBlock, { align: 'center' })
+  }, [virtualizer, sourceBlock, sourceHit?.id])
   const rows = virtualizer.getVirtualItems()
   const indicesKey = markdownPreviewRequestIndices(
     rows.map((row) => row.index),
-    [activeMatch?.block ?? -1, anchor?.index ?? -1, pinnedAnnotationIndex]
+    [sourceBlock, activeMatch?.block ?? -1, anchor?.index ?? -1, pinnedAnnotationIndex]
   ).join(',')
   useEffect(() => {
     let current = true
     const indices = indicesKey ? indicesKey.split(',').map(Number) : []
     void client
-      .request({ type: 'blocks', indices })
+      .request({ type: 'blocks', indices, sourceHit })
       .then((response) => {
         if (current && response.type === 'blocks') {
-          setRendered({ client, blocks: response.blocks, indicesKey })
+          setRendered({ client, blocks: response.blocks, indicesKey, sourceId: sourceHit?.id })
         }
       })
       .catch(() => {})
@@ -155,7 +169,7 @@ export function VirtualMarkdownPreviewBody({
       current = false
       client.cancel('blocks')
     }
-  }, [client, indicesKey])
+  }, [client, indicesKey, sourceHit])
   const viewportReady = rendered?.client === client && rendered.indicesKey === indicesKey
   useMarkdownPreviewScrollAnchor({
     blocks: document.blocks,
@@ -194,7 +208,9 @@ export function VirtualMarkdownPreviewBody({
   })
 
   const available = new Map(
-    rendered?.client === client ? rendered.blocks.map((block) => [block.index, block] as const) : []
+    rendered?.client === client && rendered.sourceId === sourceHit?.id
+      ? rendered.blocks.map((block) => [block.index, block] as const)
+      : []
   )
   return (
     <div

@@ -1,4 +1,7 @@
-import { open, stat } from 'node:fs/promises'
+import type { MarkdownMapReadOwner } from '../../../shared/rpc-contract/markdown-map-bound-read'
+import { assertMarkdownMapReadOwner, markdownMapCanonicalFile } from './markdown-map-read-owner'
+import { MARKDOWN_MAP_FILE } from '../../../shared/workspace-markdown-map'
+import { lstat, open, stat } from 'node:fs/promises'
 import { extname } from 'node:path'
 import type { RuntimeStore } from '../runtime-store-contract'
 import type { RuntimeFileCommandHost } from './file-command-host'
@@ -42,10 +45,12 @@ export class RuntimeFileReads {
 
   async readMobileFile(
     worktreeSelector: string,
-    relativePath: string
+    relativePath: string,
+    owner?: MarkdownMapReadOwner
   ): Promise<RuntimeFileReadResult> {
     const store = this.host.requireStore()
     const target = await this.host.resolveRuntimeFileTarget(worktreeSelector)
+    assertMarkdownMapReadOwner(target, owner)
     const { worktree } = target
     // Why: an `ssh:` host fails before path validation, as it always has.
     requireLocalRuntimeFileRoute(target)
@@ -57,7 +62,10 @@ export class RuntimeFileReads {
     }
 
     const filePath = joinWorktreeRelativePath(worktree.path, relativePath)
-    const content = await readLocalMobileFile(filePath, store)
+    const content = await readLocalMobileFile(
+      owner ? await markdownMapCanonicalFile(worktree.path, filePath) : filePath,
+      store
+    )
     const truncated = truncateMobileFilePreview(content)
 
     return {
@@ -72,16 +80,21 @@ export class RuntimeFileReads {
   async readFileExplorerPreview(
     worktreeSelector: string,
     relativePath: string,
-    maxContentBytes?: number
+    maxContentBytes?: number,
+    owner?: MarkdownMapReadOwner
   ): Promise<RuntimeFilePreviewResult> {
     const binaryMaxBytes =
       maxContentBytes === undefined
         ? LOCAL_PREVIEWABLE_BINARY_MAX_BYTES
         : previewableBinaryByteLimit(maxContentBytes)
     const target = await resolveFileExplorerPath(this.host, worktreeSelector, relativePath)
+    assertMarkdownMapReadOwner(target, owner)
     requireLocalRuntimeFileRoute(target)
     // Why: sized by extension instead of a stat round trip.
-    const filePath = await resolveRuntimeAuthorizedPath(target.path, this.host.requireStore())
+    const authorizedPath = await resolveRuntimeAuthorizedPath(target.path, this.host.requireStore())
+    const filePath = owner
+      ? await markdownMapCanonicalFile(target.worktree.path, authorizedPath)
+      : authorizedPath
     const mimeType = RUNTIME_PREVIEWABLE_BINARY_MIME_TYPES[extname(filePath).toLowerCase()]
     const maxBytes = mimeType ? binaryMaxBytes : MOBILE_FILE_READ_MAX_BYTES
     let buffer: Buffer
@@ -163,11 +176,19 @@ export class RuntimeFileReads {
     worktreeSelector: string,
     relativePath: string,
     offset: number,
-    length: number
+    length: number,
+    owner?: MarkdownMapReadOwner
   ): Promise<RuntimeFileReadChunkResult> {
     const target = await resolveFileExplorerPath(this.host, worktreeSelector, relativePath)
+    assertMarkdownMapReadOwner(target, owner)
     requireLocalRuntimeFileRoute(target)
-    const filePath = await resolveRuntimeAuthorizedPath(target.path, this.host.requireStore())
+    const authorizedPath = await resolveRuntimeAuthorizedPath(target.path, this.host.requireStore())
+    const filePath = owner
+      ? await markdownMapCanonicalFile(target.worktree.path, authorizedPath)
+      : authorizedPath
+    if (owner && relativePath === MARKDOWN_MAP_FILE && !(await lstat(target.path)).isFile()) {
+      throw new Error('归类目标不是工作树内的普通文件')
+    }
     return readLocalFileRange(filePath, offset, length)
   }
 }

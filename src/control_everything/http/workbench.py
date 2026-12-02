@@ -8,12 +8,15 @@ import re
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from control_everything.input_validation import ProfileError
+from control_everything.integrations.workbench_markdown_materials import confirm_material_index, query_materials
 from control_everything.integrations.workbench_runtime import WorkbenchUnavailable
 from control_everything.paths import web_root
 from control_everything.workspace.validation import project_id_valid, path_key
-from control_everything.http import remote_context
+from control_everything.http import remote_context, workbench_remote
 
 WEB = web_root()
+MATERIAL_LIST = '/api/workbench/task-materials/list'
+MATERIAL_READ = '/api/workbench/task-materials/read'
 STUDIO_RESOURCES = {
     "/studio-shell.js": ("studio-shell.js", "text/javascript; charset=utf-8"),
     "/studio-pet-settings.js": ("studio-pet-settings.js", "text/javascript; charset=utf-8"),
@@ -111,6 +114,9 @@ def _workbench_csp(manager, access=None):
 
 
 def handle_get(handler, path):
+    if path.path in (MATERIAL_LIST, MATERIAL_READ):
+        handler.reject(405, 'method_not_allowed')
+        return True
     if path.path == "/workspace" and not path.query:
         # Browsers retain the original fragment when Location has none.
         handler.send_response(302)
@@ -200,7 +206,61 @@ def _project(workspace, identity):
     return {"id": project["id"], "name": project["name"], "directory": directory, "updated_at": project.get("updated_at")}
 
 
+def _material_scope(handler, body):
+    manager = getattr(handler.server, 'workbench_runtime', None)
+    if manager is None or not manager.ready:
+        raise ProfileError('runtime_unavailable', status=503)
+    project = _project(handler.server.workspace, body['project_id'])
+    tree, generation = manager.inspect_material_worktree(
+        body['environment_id'], body['runtime_id'], body['repo_id'], body['worktree_id'], project['directory'])
+    return tree, generation, project
+
+
+def _handle_materials(handler, path):
+    forwarded = any(key.lower() == 'forwarded' or key.lower().startswith('x-forwarded-') for key in handler.headers)
+    if (forwarded or remote_context.remote_request(handler) or not getattr(handler, 'client_address', None)
+            or not workbench_remote.local_control_allowed(handler, write=True)):
+        handler.reject(403, 'local_control_required')
+        return
+    if not handler.allowed(api=True, focus=True):
+        return
+    try:
+        if path.query:
+            raise ValueError('invalid_request')
+        body = handler.read_json_body(max_bytes=16384, strict=True)
+        fields = {'project_id', 'repo_id', 'worktree_id', 'environment_id', 'runtime_id'}
+        if path.path == MATERIAL_READ:
+            fields.update(('task_id', 'material_id', 'index_digest'))
+        if (set(body) != fields or not project_id_valid(body['project_id'])
+                or any(not isinstance(value, str) or not 1 <= len(value) <= 4096 or not value.isprintable()
+                       for value in body.values())
+                or ('index_digest' in body and not re.fullmatch('[a-f0-9]{64}', body['index_digest']))):
+            raise ValueError('invalid_request')
+        scope = _material_scope(handler, body)
+        response = query_materials(scope[0], body)
+        if _material_scope(handler, body) != scope:
+            raise ProfileError('material_scope_changed', status=409)
+        confirm_material_index(scope[0], response['indexDigest'])
+        handler.reply(200, response)
+    except ProfileError as error:
+        handler.reject(error.status, error.reason)
+    except WorkbenchUnavailable as error:
+        if error.code in {'project_directory_mismatch', 'runtime_identity_mismatch'}:
+            handler.reject(409, 'material_scope_changed')
+        elif error.code in {'runtime_path_invalid', 'project_directory_not_allowed'}:
+            handler.reject(403, 'material_forbidden')
+        else:
+            handler.reject(503, 'runtime_unavailable')
+    except ValueError as error:
+        handler.reject(413 if str(error) == 'body_too_large' else 400, 'invalid_request')
+    except OSError:
+        handler.reject(503, 'runtime_unavailable')
+
+
 def handle_post(handler, path):
+    if path.path in (MATERIAL_LIST, MATERIAL_READ):
+        _handle_materials(handler, path)
+        return True
     if path.path not in ("/api/workbench/bootstrap", "/api/workbench/runtime-bootstrap", "/api/workbench/adopt-repo"):
         return False
     if not handler.allowed(api=True, focus=True):

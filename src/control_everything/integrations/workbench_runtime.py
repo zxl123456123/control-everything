@@ -483,6 +483,40 @@ class WorkbenchRuntime:
             return {'repo_id': repo_id, 'directory': str(directory), 'name': repo['displayName'],
                     'environment_id': environment, 'runtime_id': runtime_id}
 
+    def inspect_material_worktree(self, environment_id, runtime_id, repo_id, worktree_id, directory):
+        """Resolve this registered project's selected tree using the owner's private control channel."""
+        with self._lock:
+            repo = self.inspect_repo(environment_id, runtime_id, repo_id)
+            registered = safe_path(directory)
+            if registered != Path(repo['directory']):
+                raise WorkbenchUnavailable('project_directory_mismatch')
+            result = self._rpc('worktree.list', {'repo': 'id:' + repo_id})
+            rows = result.get('worktrees') if isinstance(result, dict) else None
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                raise WorkbenchUnavailable('runtime_protocol_error')
+            matches = [row for row in rows if row.get('id') == worktree_id]
+            if len(matches) != 1 or result.get('truncated'):
+                raise WorkbenchUnavailable('project_directory_mismatch')
+            row = matches[0]
+            hosts = ('local', 'runtime:' + environment_id)
+            if (row.get('repoId') != repo_id or row.get('hostId') not in hosts
+                    or row.get('connectionId') is not None or row.get('executionHostId', row['hostId']) not in hosts
+                    or not isinstance(row.get('path'), str)):
+                raise WorkbenchUnavailable('project_directory_mismatch')
+            tree = safe_path(row['path'])
+            if any(other is not row and isinstance(other.get('path'), str) and
+                   Path(os.path.normpath(other['path'])) == tree for other in rows):
+                raise WorkbenchUnavailable('project_directory_mismatch')
+            roots = tuple(safe_path(root) for root in self.config.allowed_workspace_roots)
+            if (not tree.is_dir() or any(path.drive.startswith('\\\\') or not any(path.is_relative_to(root) for root in roots)
+                                         for path in (registered, tree))):
+                raise WorkbenchUnavailable('project_directory_not_allowed')
+            metadata, instance, _, _ = self._read_identity()
+            if metadata['runtimeId'] != runtime_id:
+                raise WorkbenchUnavailable('runtime_identity_mismatch')
+            info = tree.stat()
+            return tree, (instance['nonce'], row.get('instanceId'), info.st_dev, info.st_ino)
+
     def bootstrap(self, project_id, project_name, directory, *, remote=False):
         with self._lock:
             path = safe_path(directory)

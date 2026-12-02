@@ -1,3 +1,4 @@
+import { MarkdownMapReadOwner } from './markdown-map-bound-read'
 import { PATH_EXISTENCE_BATCH_MAX } from '../path-existence-batch'
 import { z } from 'zod'
 import { QUICK_OPEN_REMOTE_QUERY_MAX_CODE_UNITS } from '../quick-open-path-search'
@@ -84,6 +85,7 @@ export const ServerDirectoryBrowse = z.object({
 })
 
 export const FileReadChunk = FileOpen.extend({
+  mapOwner: MarkdownMapReadOwner.optional(),
   offset: z.number().int().nonnegative(),
   length: z
     .number()
@@ -93,6 +95,7 @@ export const FileReadChunk = FileOpen.extend({
 })
 
 export const FileSearch = WorktreeSelector.extend({
+  mapOwner: MarkdownMapReadOwner.optional(),
   query: z
     .unknown()
     .transform((v) => (typeof v === 'string' ? v : ''))
