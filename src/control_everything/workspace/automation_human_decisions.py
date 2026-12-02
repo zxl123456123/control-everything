@@ -6,12 +6,12 @@ import re
 from control_everything.input_validation import ProfileError
 from control_everything.workspace.automation_delivery_reviews import review_delivery
 from control_everything.workspace.automation_identities import decision_authorized, trusted_context
+from control_everything.workspace.automation_planning import PLAN_RELEASE, stored_plan_release
 from control_everything.workspace.native_progress import digest, packed, row_view
 
 _INBOX_BINDING = ('hub_origin', 'device_id', 'generation')
 
 VAGUE = ('不错', '可以考虑', '再看看', '以后可以')
-PLAN_RELEASE = '按已审方案实现'
 ACCEPTANCE_REPLIES = {
     '通过验收': 'approved',
     '这个版本通过，集成 develop': 'approved',
@@ -358,7 +358,7 @@ def target_wait_card(flow):
             'body': {'elements': [{'tag': 'markdown', 'content': '验收已记录。还没有 develop 集成目标，所以不会开始集成。'}, button]}}
 
 
-def acceptance_card(flow, *, approval=None, task_title=None):
+def acceptance_card(flow, *, approval=None, task_title=None, delivery=None):
     """A card for the current delivery. It does not accept by being sent."""
     attention = (flow or {}).get('attention') or {}
     delivery_id = attention.get('delivery_id')
@@ -393,7 +393,22 @@ def acceptance_card(flow, *, approval=None, task_title=None):
                 'value': {**shared, 'decision_id': decision_id, 'verdict': verdict}}
                for decision_id, verdict, label in choices]
     title = f'确认集成 · {task_title}' if integration_only else '待验收'
-    return {'schema': '2.0', 'config': {'update_multi': True},
+    if delivery is not None:
+        material = delivery.get('material') or {}
+        receipt = material.get('receipt') or {}
+        if (integration_only or delivery.get('id') != delivery_id or delivery.get('task_id') != task_id
+                or material.get('flow_id') != flow['id'] or receipt.get('status') != 'passed'
+                or receipt.get('source_changed') is not False or type(receipt.get('exit_code')) is not int
+                or receipt['exit_code'] != 0 or not isinstance(receipt.get('source_before'), dict)):
+            raise ValueError('acceptance_evidence_unavailable')
+        name = flow['context']['input']['title']
+        title = '待验收 · ' + name[:120]
+        review = '已通过独立代码审查' if material.get('code_review_step_id') else '本次未记录独立代码审查'
+        description = (f"交付 `{delivery_id}` · 已审方案 `{material['plan_hash'][:12]}`\n"
+                       f"项目配置的验证命令退出码为 0，验证前后 {len(receipt['source_before'])} 个登记输入内容一致。\n"
+                       f"{review}。请按本次任务要求核对实际效果。\n\n{description}")
+    return {**({'project_id': flow['project_id']} if delivery is not None else {}),
+            'schema': '2.0', 'config': {'update_multi': True},
             'header': {'title': {'tag': 'plain_text', 'content': title}},
             'body': {'elements': [{'tag': 'markdown', 'content': description}, *buttons]}}
 
@@ -426,16 +441,44 @@ def waiting_card(flow):
         question = '已审方案可以开始实现吗？'
         label = PLAN_RELEASE
         value = {**shared, 'choice': PLAN_RELEASE}
+        if attention.get('release_decision_id'):
+            value['decision_id'] = attention['release_decision_id']
+            fingerprint = (attention.get('plan_hash') or '')[:12]
+            summary = attention.get('reviewed_summary') or '未记录可分享的已审摘要，请先核对此版方案。'
+            count = attention.get('clarification_count')
+            excerpt = attention.get('last_answer_excerpt')
+            lines = ['独立评审已通过。方案指纹 ' + (fingerprint or '未记录'), '方案摘要 · ' + summary]
+            if count:
+                lines.append(f'本次方案纳入了 {count} 条原卡答复。')
+            if excerpt:
+                lines.append('最近一次答复 · ' + excerpt)
+            else:
+                lines.append('请回看本流程的原问题卡，核对约定的取舍。')
+            question = '\n'.join([*lines, '确认按这版方案开始实现吗？'])
     else:
         questions = attention.get('questions') or []
         if type(revision) is not int or revision < 0 or any(not isinstance(item, str) or not item.strip() for item in questions):
             raise ValueError('waiting_card_ambiguous')
         question = '\n'.join(questions) if questions else '方案需要决定。这张卡片不会开始实现。'
-        label = '需要说明'
-        value = {**shared, 'reason': 'human_decision_required'}
+        if questions and flow.get('phase') == 'plan_review' and attention.get('clarification_step_id'):
+            question += '\n请直接回复本卡补充说明。答复将用于重新制定和评审方案。'
+            label = '等待回复本卡'
+            value = {**shared, 'decision_id': attention['clarification_step_id'], 'reason': 'plan_clarification'}
+        else:
+            label = '需要说明'
+            value = {**shared, 'reason': 'human_decision_required'}
     button = {'tag': 'button', 'text': {'tag': 'plain_text', 'content': label}, 'type': 'primary', 'value': value}
-    return {'schema': '2.0', 'header': {'title': {'tag': 'plain_text', 'content': '需要决定'}},
-            'body': {'elements': [{'tag': 'markdown', 'content': question}, button]}}
+    title = '需要决定'
+    description = {'tag': 'markdown', 'content': question}
+    if attention.get('release_decision_id') and value.get('choice') == PLAN_RELEASE:
+        task_title = ((flow.get('context') or {}).get('input') or {}).get('title')
+        title = '确认实施方案' + (' · ' + task_title[:100] if task_title else '')
+        description = {'tag': 'div', 'text': {'tag': 'plain_text', 'content': question}}
+    card = {'schema': '2.0', 'header': {'title': {'tag': 'plain_text', 'content': title}},
+            'body': {'elements': [description, button]}}
+    if flow.get('project_id'):
+        card['project_id'] = flow['project_id']
+    return card
 
 
 def apply_acceptance_decisions(store, service, binding):
@@ -562,50 +605,35 @@ def apply_plan_releases(store, consumer, binding):
     if any(not binding.get(key) for key in ('hub_origin', 'device_id', 'generation')):
         return []
     with store.connection() as db:
-        rows = db.execute('''SELECT payload_json FROM automation_remote_inbox
+        rows = db.execute('''SELECT message_id,payload_hash,payload_json FROM automation_remote_inbox
             WHERE hub_origin=? AND device_id=? AND generation=? AND ack_state IN ('pending','acknowledged')
             ORDER BY received_at,message_id''',
             (binding['hub_origin'], binding['device_id'], binding['generation'])).fetchall()
     applied = []
     for row in rows:
-        release = _stored_release(row['payload_json'])
+        release = stored_plan_release(row['payload_json'])
         if release is None:
             continue
         existing = _released_implement(store, release['flow_id'], release['requirement_revision'])
         if existing is not None:
             applied.append(existing)
             continue
-        if not _waiting_release(store, release['flow_id'], release['requirement_revision']):
+        if not _waiting_release(store, release['flow_id'], release['requirement_revision'], release.get('decision_id')):
             continue
         if not decision_authorized(store, release['actor_id'], flow_id=release['flow_id'],
                                    trusted=release['trusted'], device=binding):
             continue
         try:
-            applied.append(consumer.release_plan(release['flow_id'], {
-                'source': 'human', 'quoted': False, 'actor_id': release['actor_id'], 'text': PLAN_RELEASE}))
+            message = {'source': 'human', 'quoted': False, 'actor_id': release['actor_id'], 'text': PLAN_RELEASE}
+            message['release_receipt'] = {**{key: binding[key] for key in _INBOX_BINDING},
+                                          'message_id': row['message_id'], 'payload_hash': row['payload_hash']}
+            if release.get('decision_id'):
+                message['decision_id'] = release['decision_id']
+            applied.append(consumer.release_plan(release['flow_id'], message))
         except ProfileError as error:
             if str(error) == 'automation_owner_lost':
                 raise
     return applied
-
-
-def _stored_release(raw):
-    try:
-        payload = json.loads(raw)
-    except (TypeError, ValueError):
-        return None
-    if type(payload) is not dict:
-        return None
-    release = payload.get('plan_release')
-    actor = payload.get('actor_open_id')
-    if (payload.get('kind') != 'feishu_plan_release' or type(release) is not dict
-            or release.get('namespace') != 'control-everything.automation.v1' or release.get('text') != PLAN_RELEASE
-            or type(release.get('flow_id')) is not str or not release['flow_id']
-            or type(release.get('requirement_revision')) is not int or type(actor) is not str or not actor
-            or trusted_context(payload) is None):
-        return None
-    return {'flow_id': release['flow_id'], 'requirement_revision': release['requirement_revision'],
-            'actor_id': actor, 'trusted': trusted_context(payload)}
 
 
 def apply_plan_choices(store, consumer, binding):
@@ -643,13 +671,48 @@ def _flow_ends(store, flow_id):
     return flow, step
 
 
-def _waiting_release(store, flow_id, revision):
+def apply_plan_clarifications(store, consumer, binding):
+    if any(not binding.get(key) for key in _INBOX_BINDING):
+        return
+    with store.connection() as db:
+        rows = db.execute("""SELECT i.event_id,i.payload_json FROM automation_remote_inbox i
+            JOIN automation_flows f ON f.id=json_extract(i.payload_json,'$.plan_clarification.flow_id')
+                AND f.status='waiting_user' AND f.phase='plan_review'
+                AND json_extract(f.attention_json,'$.clarification_step_id')=
+                    json_extract(i.payload_json,'$.plan_clarification.decision_id')
+            WHERE i.hub_origin=? AND i.device_id=? AND i.generation=?
+                AND i.ack_state IN ('pending','acknowledged')
+                AND json_extract(i.payload_json,'$.kind')='feishu_plan_clarification'
+            ORDER BY i.received_at,i.message_id""", tuple(binding[key] for key in _INBOX_BINDING)).fetchall()
+    fields = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'decision_id', 'parent_message_id', 'text'}
+    for row in rows:
+        payload = json.loads(row['payload_json'])
+        answer = payload['plan_clarification']
+        if (type(answer) is not dict or set(answer) != fields
+                or answer['namespace'] != 'control-everything.automation.v1'
+                or any(type(answer[key]) is not str or not answer[key].strip() or len(answer[key]) > 256
+                       for key in ('task_id', 'flow_id', 'decision_id', 'parent_message_id'))
+                or type(answer['requirement_revision']) is not int or answer['requirement_revision'] < 0
+                or type(answer['text']) is not str or not answer['text'].strip() or len(answer['text']) > 2000
+                or '\x00' in answer['text'] or row['event_id'] != payload.get('message_id')
+                or type(payload.get('actor_open_id')) is not str or not payload['actor_open_id']):
+            continue
+        try:
+            consumer.clarify_plan(answer, payload['message_id'], payload['actor_open_id'],
+                                  trusted_context(payload), binding)
+        except ProfileError as error:
+            if str(error) == 'automation_owner_lost':
+                raise
+
+
+def _waiting_release(store, flow_id, revision, decision_id=None):
     flow, step = _flow_ends(store, flow_id)
     attention = (flow or {}).get('attention') or {}
     versions = attention.get('versions') or {}
     return (flow is not None and step is not None and flow.get('status') == 'waiting_user'
             and step.get('kind') == 'plan_review' and step.get('status') == 'completed'
             and attention.get('release_ready') is True and not attention.get('questions')
+            and attention.get('release_decision_id') == decision_id
             and versions.get('requirement_revision') == revision)
 
 
@@ -671,10 +734,12 @@ def apply_waiting_reply(consumer, flow, value, actor_id):
     expected = card['body']['elements'][1]['value']
     if value != expected or not isinstance(actor_id, str) or not actor_id:
         return {'action': 'reject', 'reason': 'stale_or_foreign_card'}
-    if expected['choice'] != PLAN_RELEASE:
+    if expected.get('choice') != PLAN_RELEASE:
         return {'action': 'ask', 'reason': 'decision_unclear'}
-    return consumer.release_plan(flow['id'], {
-        'source': 'human', 'quoted': False, 'actor_id': actor_id, 'text': PLAN_RELEASE})
+    message = {'source': 'human', 'quoted': False, 'actor_id': actor_id, 'text': PLAN_RELEASE}
+    if expected.get('decision_id'):
+        message['decision_id'] = expected['decision_id']
+    return consumer.release_plan(flow['id'], message)
 
 
 def acceptance_reply(text, card):
@@ -708,8 +773,13 @@ def release_reply(text, card):
             or not isinstance(value.get('flow_id'), str) or not value['flow_id']
             or type(value.get('requirement_revision')) is not int):
         return None
-    return {'namespace': value['namespace'], 'flow_id': value['flow_id'], 'text': PLAN_RELEASE,
-            'requirement_revision': value['requirement_revision']}
+    release = {'namespace': value['namespace'], 'flow_id': value['flow_id'], 'text': PLAN_RELEASE,
+               'requirement_revision': value['requirement_revision']}
+    if 'decision_id' in value:
+        if not isinstance(value['decision_id'], str) or not value['decision_id']:
+            return None
+        release['decision_id'] = value['decision_id']
+    return release
 
 
 def is_plan_release(message):

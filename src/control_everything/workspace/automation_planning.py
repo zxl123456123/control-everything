@@ -3,7 +3,31 @@
 import json
 import re
 
+from control_everything.workspace.automation_identities import trusted_context
 from control_everything.workspace.native_progress import digest, fail
+
+PLAN_RELEASE = '按已审方案实现'
+
+
+def stored_plan_release(raw):
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    if type(payload) is not dict:
+        return None
+    release = payload.get('plan_release')
+    actor = payload.get('actor_open_id')
+    if (payload.get('kind') != 'feishu_plan_release' or type(release) is not dict
+            or release.get('namespace') != 'control-everything.automation.v1' or release.get('text') != PLAN_RELEASE
+            or type(release.get('flow_id')) is not str or not release['flow_id']
+            or type(release.get('requirement_revision')) is not int or type(actor) is not str or not actor
+            or trusted_context(payload) is None):
+        return None
+    if 'decision_id' in release and (not isinstance(release['decision_id'], str) or not release['decision_id']):
+        return None
+    return {'flow_id': release['flow_id'], 'requirement_revision': release['requirement_revision'],
+            'decision_id': release.get('decision_id'), 'actor_id': actor, 'trusted': trusted_context(payload)}
 
 KINDS = ('small', 'feature', 'permission', 'complex')
 PLAN_DECISION_PROMPT = (
@@ -34,7 +58,7 @@ def _read(step, kind):
     except (KeyError, TypeError, ValueError):
         fail('invalid_planning_result')
     fields = {'kind', 'questions'} | ({'plan', 'needs_human'} if kind == 'plan' else {'verdict', 'rationale'})
-    optional = {'decision'}
+    optional = {'decision', 'shareable_summary' if kind == 'plan' else 'shareable_summary_checked'}
     if (type(value) is not dict or not fields <= set(value) <= fields | optional or value['kind'] not in KINDS
             or type(value['questions']) is not list
             or any(type(question) is not str or not question.strip() for question in value['questions'])):
@@ -53,6 +77,18 @@ def _read(step, kind):
         if not asks_human or not _valid_decision(value['decision']):
             fail('invalid_planning_result')
     return value
+
+
+def group_excerpt(value, limit):
+    """Use one prose line on the project card. Technical excerpts stay in the original record."""
+    if not isinstance(value, str) or not value.strip() or len(value.splitlines()) != 1:
+        return None
+    value = value.strip()
+    punctuation = " ，。！？、；：（）「」『』“”‘’《》…,.!?;:()'\"-–—"
+    if (any(not (char.isalnum() or char in punctuation) for char in value)
+            or re.search(r'\b(?:bearer|traceback|stderr|stdout|password|secret|token)\b', value, re.I)):
+        return None
+    return value if len(value) <= limit else value[:limit - 1] + '…'
 
 
 def _valid_decision(decision):
@@ -111,6 +147,7 @@ def planning_outcome(plan_step, review_step):
     if (not plan_step.get('flow_id') or plan_step['flow_id'] != review_step.get('flow_id')
             or not plan_step.get('id') or target.get('step_id') != plan_step['id']
             or target.get('text_sha256') != digest(plan_step['result']['text'])
+            or request.get('plan_clarifications') != review_request.get('plan_clarifications')
             or any(context.get(key) is None or context[key] != review_context.get(key)
                    for key in ('requirement_revision', 'brief_revision', 'policy_version'))):
         fail('automation_plan_changed')
@@ -120,8 +157,9 @@ def planning_outcome(plan_step, review_step):
     if type(attempt) is not int or attempt < 0:
         fail('invalid_planning_result')
     questions = list(dict.fromkeys(plan['questions'] + review['questions']))
+    clarified = bool(request.get('plan_clarifications'))
     result = {'action': 'wait_for_user', 'questions': questions,
-              'requires_code_review': plan['kind'] != 'small' or review['kind'] != 'small'}
+              'requires_code_review': clarified or plan['kind'] != 'small' or review['kind'] != 'small'}
     if review['verdict'] == 'revise' and ('decision' in plan or not (plan['needs_human'] or questions)):
         if attempt < 2:
             result.update(action='revise_plan', next_attempt=attempt + 1)
@@ -132,9 +170,18 @@ def planning_outcome(plan_step, review_step):
     if decision:
         result['decision'] = {'decision_id': review_step['id'], **decision}
     if plan['needs_human'] or questions or review['verdict'] == 'discuss':
+        if questions and not decision:
+            result['clarification_step_id'] = review_step['id']
         return result
     if not result['requires_code_review']:
         result['action'] = 'implement'
     else:
         result['release_ready'] = True
+        if clarified:
+            result['release_decision_id'] = review_step['id']
+            clarifications = request['plan_clarifications']
+            result['clarification_count'] = len(clarifications)
+            result['last_answer_excerpt'] = group_excerpt(clarifications[-1]['text'], 100)
+            if review.get('shareable_summary_checked') is True:
+                result['reviewed_summary'] = group_excerpt(plan.get('shareable_summary'), 200)
     return result

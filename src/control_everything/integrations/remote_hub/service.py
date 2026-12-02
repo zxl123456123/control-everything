@@ -12,7 +12,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .identity import HubError, Identity, public_key_fingerprint
 from .automation_mailbox import AutomationMailbox
-from .automation_producer import AutomationProducers, valid_plan_choice
+from .automation_producer import AutomationProducers, clarification_marker, clarification_route, valid_plan_choice
 from .automation_identity_send import AutomationIdentitySend
 from .provisioning import validate_new_account
 from .sessions import BrowserSessions
@@ -44,6 +44,9 @@ def _card_identity(card):
     elements = ((card or {}).get('body') or {}).get('elements') if type(card) is dict else None
     if type(card) is not dict or card.get('schema') != '2.0' or not isinstance(elements, list):
         raise HubError('invalid_waiting_card', 400)
+    marker = clarification_marker(card)
+    if marker:
+        return 'clarify:' + marker['flow_id'] + ':' + marker['decision_id'], marker['requirement_revision']
     for element in elements:
         if type(element) is dict and element.get('tag') == 'button' and valid_plan_choice(element.get('value')):
             choice = element['value']
@@ -57,9 +60,13 @@ def _card_identity(card):
                   'expected_revision', 'progress_revision', 'verdict'}
     if type(value) is not dict:
         raise HubError('invalid_waiting_card', 400)
-    if (set(value) == plan and value['namespace'] == 'control-everything.automation.v1'
+    if (set(value) in (plan, plan | {'decision_id'}) and value['namespace'] == 'control-everything.automation.v1'
             and value['choice'] == '按已审方案实现' and text('task_id') and text('flow_id')
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
+        if 'decision_id' in value:
+            if not text('decision_id'):
+                raise HubError('invalid_waiting_card', 400)
+            return 'plan-release:' + value['flow_id'] + ':' + value['decision_id'], value['requirement_revision']
         return value['flow_id'], value['requirement_revision']
     if (set(value) == acceptance and value['namespace'] == 'control-everything.automation.v1'
             and value['verdict'] == 'approved' and all(text(key) for key in ('decision_id', 'task_id', 'delivery_id', 'flow_id'))
@@ -405,13 +412,15 @@ class RemoteHubService:
             return self._enqueue_acceptance_update(device, card['acceptance_update'])
         flow_id, revision = _card_identity(card)
         matches = self.automation_producers.for_device(device['device_id'], device['generation'])
-        if flow_id.startswith('plan-choice:'):
+        if flow_id.startswith(('plan-choice:', 'clarify:', 'plan-release:')) or 'project_id' in card:
             project_id = card.get('project_id')
             matches = [producer for producer in matches if producer['project_id'] == project_id]
             card = {key: value for key, value in card.items() if key != 'project_id'}
         if len(matches) != 1:
             raise HubError('producer_unavailable', 409)
         producer = matches[0]
+        if flow_id.startswith('clarify:'):
+            flow_id = clarification_route(producer) + flow_id.removeprefix('clarify:')
         encoded = json.dumps(card, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
         with self.store.transaction() as db:
             existing = db.execute('SELECT id, message_id, lease_id FROM automation_outbound_cards WHERE device_id=? AND flow_id=? AND requirement_revision=?',
@@ -502,8 +511,11 @@ class RemoteHubService:
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
-            row = db.execute("SELECT card_json FROM automation_outbound_cards WHERE producer_id=? AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%'",
-                             (config['producer_id'], body['message_id'])).fetchone()
+            row = db.execute("SELECT card_json FROM automation_outbound_cards WHERE producer_id=? AND device_id=? "
+                             "AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%' "
+                             "AND (flow_id NOT GLOB 'clarify:*' OR flow_id GLOB ?)",
+                             (config['producer_id'], config['device_id'], body['message_id'],
+                              clarification_route(config) + '*')).fetchone()
             if row is None:
                 return {'card': None}
             return {'card': json.loads(row['card_json'])}
@@ -516,6 +528,7 @@ class RemoteHubService:
             now = self.store.clock()
             row = db.execute('''SELECT q.id,q.flow_id,q.card_json FROM automation_outbound_cards AS q
                 WHERE q.producer_id=? AND q.message_id IS NULL
+                AND (q.flow_id NOT GLOB 'clarify:*' OR q.flow_id GLOB ?)
                 AND (q.lease_id IS NULL OR (q.flow_id LIKE 'acceptance-edit:%' AND q.leased_at<=?))
                 AND (q.flow_id NOT LIKE 'acceptance-edit:%' OR (q.device_id=?
                     AND json_extract(q.card_json,'$.generation')=? AND json_extract(q.card_json,'$.expires_at')>?
@@ -524,7 +537,7 @@ class RemoteHubService:
                     SELECT 1 FROM automation_outbound_cards AS prior WHERE prior.device_id=q.device_id
                     AND prior.flow_id=q.flow_id AND prior.requirement_revision<q.requirement_revision AND prior.message_id IS NULL)))
                 ORDER BY q.created_at,q.id LIMIT 1''',
-                (config['producer_id'], now - _EDIT_LEASE_SECONDS, config['device_id'], config['generation'], now,
+                (config['producer_id'], clarification_route(config) + '*', now - _EDIT_LEASE_SECONDS, config['device_id'], config['generation'], now,
                  config['generation'])).fetchone()
             if row is None:
                 return {'card': None}
@@ -546,6 +559,8 @@ class RemoteHubService:
             row = db.execute('SELECT message_id,lease_id,flow_id,card_json FROM automation_outbound_cards WHERE id=? AND producer_id=?',
                              (body['id'], config['producer_id'])).fetchone()
             if row is None or row['lease_id'] != body['lease_id']:
+                raise HubError('outbound_card_changed', 409)
+            if row['flow_id'].startswith('clarify:') and not row['flow_id'].startswith(clarification_route(config)):
                 raise HubError('outbound_card_changed', 409)
             if row['flow_id'].startswith(_ACCEPTANCE_EDIT):
                 content = json.loads(row['card_json'])

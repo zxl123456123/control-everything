@@ -41,6 +41,54 @@ class AutomationProducerHTTPTests(unittest.TestCase):
     def receive(self, body=None, **options):
         return self.request(RECEIVE, self.body if body is None else body, token=self.producer_token, **options)
 
+    def test_open_answers_are_bound_to_the_sent_question_and_producer_route(self):
+        from control_everything.integrations.remote_hub.automation_producer import AutomationProducers
+        producer = '/remote/producer/automation/outbound/'
+
+        def outbound(operation, **body):
+            return self.request(producer + operation, {'producer_id': self.config['producer_id'], **body},
+                                token=self.producer_token)
+
+        marker = dict(namespace='control-everything.automation.v1', task_id='task', flow_id='flow',
+                      decision_id='review1', requirement_revision=3, reason='plan_clarification')
+
+        def question(step):
+            elements = [{'tag': 'markdown', 'content': '保留多久？'},
+                        {'tag': 'button', 'value': {**marker, 'decision_id': step}}]
+            return {'schema': '2.0', 'project_id': 'project-a', 'body': {'elements': elements}}
+
+        path = '/remote/desktop/automation/card'
+        first = self.request(path, question('review1'))[1]
+        self.assertEqual(self.request(path, question('review1'))[1]['id'], first['id'])
+        second = self.request(path, question('review2'))[1]
+        self.assertNotEqual(second['id'], first['id'])
+        body = {key: value for key, value in self.body.items() if key != 'decision'}
+        body.update(event_id='om_reply', message_id='om_reply',
+                    plan_clarification={'parent_message_id': 'om_original', 'text': '按已审方案实现'})
+        self.assertEqual(self.receive(body)[0], 409)
+        claimed = outbound('claim')[1]
+        self.assertEqual(claimed['id'], first['id'])
+        self.assertEqual(outbound('sent', id=first['id'], lease_id=claimed['lease_id'], message_id='om_original')[0], 200)
+        self.assertEqual(outbound('lookup', message_id='om_original')[1]['card']['body']['elements'][1]['value'], marker)
+        received = self.receive(body)
+        self.assertEqual(received[0], 200)
+        self.assertEqual(self.receive(body)[1]['id'], received[1]['id'])
+        clarification = body['plan_clarification']
+        self.assertEqual(self.receive({**body, 'plan_clarification': {**clarification, 'text': 'different'}})[0], 409)
+        self.assertEqual(self.receive({**body, 'plan_clarification': {**clarification, 'decision_id': 'review2'}})[0], 400)
+        self.assertEqual(self.receive({**body, 'chat_id': 'elsewhere'})[0], 403)
+        previous = self.request(CLAIM)[1]['message']
+        self.assertEqual(previous['id'], self.received['id'])
+        self.assertEqual(self.request(ACK, {'message_id': previous['id'], 'lease_id': previous['lease_id']})[0], 200)
+        claimed_reply = self.request(CLAIM)[1]['message']['payload']
+        self.assertEqual(claimed_reply['kind'], 'feishu_plan_clarification')
+        self.assertEqual(claimed_reply['plan_clarification'], {
+            **{key: value for key, value in marker.items() if key != 'reason'}, **clarification})
+        self.hub.automation_producers = AutomationProducers([{**self.config, 'project_id': 'another-project'}])
+        self.assertIsNone(outbound('claim')[1]['card'])
+        self.assertIsNone(outbound('lookup', message_id='om_original')[1]['card'])
+        self.assertEqual(self.receive(body)[0], 409)
+
     def test_edits_the_original_acceptance_card_in_order_after_a_lost_receipt(self):
         now = self.hub.store.clock()
         self.hub.store.clock = lambda: now

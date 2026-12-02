@@ -22,6 +22,44 @@ def valid_plan_choice(value):
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0)
 
 
+def clarification_marker(card):
+    elements = card.get('body', {}).get('elements') if isinstance(card, dict) and isinstance(card.get('body'), dict) else None
+    if not isinstance(elements, list) or len(elements) != 2 or not isinstance(elements[1], dict):
+        return None
+    value = elements[1].get('value')
+    if (elements[1].get('tag') == 'button' and isinstance(value, dict)
+            and set(value) == (PLAN_CHOICE_FIELDS - {'choice_id'}) | {'reason'}
+            and value['namespace'] == 'control-everything.automation.v1' and value['reason'] == 'plan_clarification'
+            and all(_text(value[key]) for key in ('task_id', 'flow_id', 'decision_id'))
+            and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
+        return value
+    return None
+
+
+def clarification_route(config):
+    fields = ('producer_id', 'channel_account_id', 'app_id', 'chat_id', 'project_id', 'device_id', 'generation')
+    route = json.dumps([config[field] for field in fields], separators=(',', ':'))
+    return 'clarify:' + hashlib.sha256(route.encode()).hexdigest() + ':'
+
+
+def _clarification(mailbox, config, body):
+    reply = body['plan_clarification']
+    if (not isinstance(reply, dict) or set(reply) != {'parent_message_id', 'text'}
+            or not _text(reply['parent_message_id']) or reply['parent_message_id'] == body['message_id']
+            or body['message_id'] != body['event_id'] or not isinstance(reply['text'], str)
+            or not reply['text'].strip() or len(reply['text']) > 2000 or '\x00' in reply['text']):
+        raise HubError('invalid_producer_decision', 400)
+    with mailbox.store.transaction() as db:
+        rows = db.execute('SELECT card_json FROM automation_outbound_cards '
+                          'WHERE producer_id=? AND device_id=? AND message_id=? AND flow_id GLOB ? LIMIT 2',
+                          (config['producer_id'], config['device_id'], reply['parent_message_id'],
+                           clarification_route(config) + '*')).fetchall()
+    marker = clarification_marker(json.loads(rows[0]['card_json'])) if len(rows) == 1 else None
+    if not marker:
+        raise HubError('clarification_card_unavailable', 409)
+    return {**{key: value for key, value in marker.items() if key != 'reason'}, **reply}
+
+
 class AutomationProducers:
     def __init__(self, configs):
         fields = {'producer_id', 'token_sha256', 'channel_account_id', 'app_id', 'chat_id',
@@ -67,7 +105,7 @@ class AutomationProducers:
 
     def receive(self, mailbox, token, body):
         fields = {'producer_id', 'event_id', 'chat_id', 'message_id', 'actor_open_id'}
-        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice')
+        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice', 'plan_clarification')
         if (type(body) is not dict or not any(set(body) == fields | {action} for action in actions)
                 or not _text(body['producer_id'])):
             raise HubError('invalid_request_fields', 400)
@@ -88,12 +126,16 @@ class AutomationProducers:
                     or not assignment['text'].strip() or '\x00' in assignment['text']
                     or body['event_id'] != body['message_id']):
                 raise HubError('invalid_producer_decision', 400)
+        elif 'plan_clarification' in body:
+            clarification = _clarification(mailbox, config, body)
         elif 'plan_choice' in body:
             if not valid_plan_choice(body['plan_choice']):
                 raise HubError('invalid_producer_decision', 400)
         elif 'plan_release' in body:
             release = body['plan_release']
-            if (type(release) is not dict or set(release) != {'namespace', 'flow_id', 'text', 'requirement_revision'}
+            fields = {'namespace', 'flow_id', 'text', 'requirement_revision'}
+            if (type(release) is not dict or set(release) not in (fields, fields | {'decision_id'})
+                    or ('decision_id' in release and not _text(release['decision_id']))
                     or release['namespace'] != 'control-everything.automation.v1'
                     or not _text(release['flow_id']) or release['text'] != '按已审方案实现'
                     or type(release['requirement_revision']) is not int or release['requirement_revision'] < 0):
@@ -127,6 +169,9 @@ class AutomationProducers:
         if 'binding' in body:
             payload.update(kind='feishu_identity_binding', producer_id=config['producer_id'],
                            binding=dict(binding))
+        elif 'plan_clarification' in body:
+            payload.update(kind='feishu_plan_clarification', producer_id=config['producer_id'],
+                           plan_clarification=clarification)
         elif 'plan_release' in body:
             payload.update(kind='feishu_plan_release', producer_id=config['producer_id'],
                            plan_release=dict(release))

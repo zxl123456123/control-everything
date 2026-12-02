@@ -34,9 +34,10 @@ index 38b57a4..b16de52 100644
 +    automationIngress,
 diff --git a/extensions/feishu/src/automation-card-ingress.test.ts b/extensions/feishu/src/automation-card-ingress.test.ts
 new file mode 100644
+index 0000000..acc5f08
 --- /dev/null
 +++ b/extensions/feishu/src/automation-card-ingress.test.ts
-@@ -0,0 +1,564 @@
+@@ -0,0 +1,598 @@
 +import "./lifecycle.test-support.js";
 +import fs from "node:fs/promises";
 +import os from "node:os";
@@ -179,6 +180,40 @@ new file mode 100644
 +});
 +
 +describe("automation cards through the account monitor", () => {
++  it.each(["text", "post"])("retries a failed parent lookup from one durable %s delivery", async (kind) => {
++    const marker = { namespace: "control-everything.automation.v1", reason: "plan_clarification",
++      task_id: "task", flow_id: "flow", decision_id: "review", requirement_revision: 2 };
++    const lookup = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
++      .mockImplementation(() => Response.json({ card: { body: { elements: [{ tag: "button", value: marker }] } } }));
++    const posted: unknown[] = [];
++    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
++      const pathname = new URL(String(url)).pathname;
++      if (pathname.endsWith("/outbound/claim")) return Response.json({ card: null });
++      if (pathname.endsWith("/identity-send/claim")) return Response.json({ attempt: null });
++      if (pathname.endsWith("/outbound/lookup")) return lookup();
++      if (!pathname.endsWith("/automation/receive")) throw new Error("Unexpected test endpoint");
++      posted.push(JSON.parse(String(options?.body)));
++      return Response.json({ id: "receipt", state: "pending" });
++    });
++    const { transport, queue } = await startMonitor();
++    const id = "clarification-retry";
++    const row = [[{ tag: "at", user_id: "@_user_1", user_name: "bot", style: [] },
++      { tag: "text", text: " ", style: [] }, { tag: "text", text: "按已审方案实现", style: [] }]];
++    const delivery = { schema: "2.0", header: { event_id: id, event_type: "im.message.receive_v1" },
++      event: { sender: { sender_type: "user", sender_id: { open_id: "ou-operator" } },
++        message: { message_id: "om-reply", chat_id: "oc-chat", parent_id: "om-card", chat_type: "group",
++          message_type: kind, mentions: kind === "post" ? [{ key: "@_user_1", id: { open_id: "ou-bot" } }] : [],
++          content: JSON.stringify(kind === "post" ? { title: "", content: row, content_v2: row } : { text: "按已审方案实现" }) } } };
++    await transport.invoke(delivery, { needCheck: false });
++    await vi.waitFor(() => expect(posted).toHaveLength(1), { timeout: 20_000 });
++    expect(lookup).toHaveBeenCalledTimes(2);
++    expect(posted[0]).toMatchObject({ event_id: "om-reply", message_id: "om-reply",
++      plan_clarification: { parent_message_id: "om-card", text: "按已审方案实现" } });
++    expect(mocks.dispatchReplyFromConfigMock).not.toHaveBeenCalled();
++    await vi.waitFor(async () => expect(await queue.enqueue(id, {})).toMatchObject({ kind: "completed" }));
++    await transport.invoke(delivery, { needCheck: false });
++    expect(posted).toHaveLength(1);
++  }, 30_000);
 +  it("awaits the Hub receipt before completing the real durable SDK event", async () => {
 +    const received = createDeferred<void>();
 +    const response = createDeferred<Response>();
@@ -603,9 +638,10 @@ new file mode 100644
 +});
 diff --git a/extensions/feishu/src/automation-card-ingress.ts b/extensions/feishu/src/automation-card-ingress.ts
 new file mode 100644
+index 0000000..2a8c64b
 --- /dev/null
 +++ b/extensions/feishu/src/automation-card-ingress.ts
-@@ -0,0 +1,366 @@
+@@ -0,0 +1,431 @@
 +import { isRecord } from "openclaw/plugin-sdk/channel-secret-basic-runtime";
 +import type { ResolvedFeishuAccount } from "./types.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
@@ -634,6 +670,14 @@ new file mode 100644
 +  const identity = ["task_id", "flow_id", "decision_id", "choice_id"];
 +  return value.namespace === "control-everything.automation.v1" && Object.keys(value).length === 6 &&
 +    identity.every((key) => typeof value[key] === "string" && value[key].trim().length > 0 && value[key].trim().length <= 256) &&
++    Number.isSafeInteger(value.requirement_revision) && Number(value.requirement_revision) >= 0;
++}
++
++function isClarificationMarker(value: unknown): boolean {
++  if (!isRecord(value) || value.namespace !== "control-everything.automation.v1" ||
++      value.reason !== "plan_clarification" || Object.keys(value).length !== 6) return false;
++  return ["task_id", "flow_id", "decision_id"].every((key) =>
++    typeof value[key] === "string" && value[key].trim().length > 0 && value[key].length <= 256) &&
 +    Number.isSafeInteger(value.requirement_revision) && Number(value.requirement_revision) >= 0;
 +}
 +
@@ -738,7 +782,9 @@ new file mode 100644
 +    posted = { decision: body };
 +  } else if (
 +    decision.namespace === "control-everything.automation.v1" &&
-+    exact(["namespace", "task_id", "flow_id", "requirement_revision", "choice"]) &&
++    (exact(["namespace", "task_id", "flow_id", "requirement_revision", "choice"]) ||
++      (exact(["namespace", "task_id", "flow_id", "requirement_revision", "choice", "decision_id"]) &&
++        bounded("decision_id"))) &&
 +    bounded("task_id") &&
 +    bounded("flow_id") &&
 +    revision("requirement_revision") &&
@@ -748,10 +794,12 @@ new file mode 100644
 +      plan_release: {
 +        namespace: decision.namespace,
 +        flow_id: text(decision.flow_id),
++        ...("decision_id" in decision ? { decision_id: text(decision.decision_id) } : {}),
 +        text: plan,
 +        requirement_revision: decision.requirement_revision,
 +      },
 +    };
++  else if (isClarificationMarker(decision)) posted = {};
 +  else if (
 +    decision.namespace === "control-everything.automation.v1" &&
 +    exact(["namespace", "task_id", "text"]) &&
@@ -916,30 +964,69 @@ new file mode 100644
 +  return value;
 +}
 +
++function clarificationPostText(
++  body: unknown, mentions: FeishuMessageEvent["message"]["mentions"] = [], botOpenId?: string,
++): string | undefined {
++  if (!isRecord(body) || !Array.isArray(mentions) || mentions.length > 1) return;
++  const mention = mentions[0];
++  if (mentions.length === 1 && (!mention || !botOpenId || mention.id?.open_id !== botOpenId ||
++      typeof mention.key !== "string" || !mention.key.trim())) return;
++  let documents: unknown[] = [body];
++  if (!("content" in body)) {
++    if (!Object.keys(body).every((key) => /^[a-z]{2}_[a-z]{2}$/.test(key))) return;
++    documents = Object.values(body);
++  }
++  let answer: string | undefined;
++  for (const doc of documents) {
++    if (!isRecord(doc) || (doc.title !== undefined && doc.title !== "") ||
++        Object.keys(doc).some((key) => !["title", "content", "content_v2"].includes(key))) return;
++    // Feishu may flatten Markdown in content while retaining its original tag in content_v2.
++    for (const rows of "content_v2" in doc ? [doc.content, doc.content_v2] : [doc.content]) {
++      if (!Array.isArray(rows) || rows.length !== 1 || !Array.isArray(rows[0])) return;
++      const row = rows[0];
++      if (mention && (!isRecord(row[0]) || row[0].tag !== "at" ||
++          (row[0].user_id !== mention.key && row[0].user_id !== botOpenId))) return;
++      let line = "";
++      for (const node of mention ? row.slice(1) : row) {
++        if (!isRecord(node) || node.tag !== "text" || typeof node.text !== "string") return;
++        line += node.text;
++      }
++      if (/[\n-\r\u001c-\u001e\u0085\u2028\u2029]/u.test(line) || !line.isWellFormed()) return;
++      const normalized = line.trim();
++      if (!normalized || (answer !== undefined && answer !== normalized)) return;
++      answer = normalized;
++    }
++  }
++  return answer;
++}
++
 +export async function receiveAutomationReply(params: {
-+  event: { sender?: { sender_id?: { open_id?: string } }; message?: { content?: string; parent_id?: string; message_id?: string; chat_id?: string } };
++  event: FeishuMessageEvent;
++  botOpenId?: string;
 +  config?: Ingress;
 +  active: () => boolean;
 +  signal?: AbortSignal;
 +}): Promise<boolean> {
 +  const message = params.event.message;
-+  if (!params.config || !message || typeof message.content !== "string" || typeof message.parent_id !== "string") return false;
++  if (!params.config || params.event.sender.sender_type !== "user" || message.chat_type !== "group" ||
++      (message.message_type !== "text" && message.message_type !== "post") ||
++      typeof message.content !== "string" || typeof message.parent_id !== "string") return false;
 +  let text = "";
 +  try {
 +    const parsed = JSON.parse(message.content);
-+    text = typeof parsed.text === "string" ? parsed.text.trim() : "";
++    text = message.message_type === "post" ? clarificationPostText(parsed, message.mentions, params.botOpenId) ?? ""
++      : typeof parsed.text === "string" ? parsed.text.trim() : "";
 +  } catch {
 +    return false;
 +  }
 +  const parent = message.parent_id.trim();
 +  const actor = params.event.sender?.sender_id?.open_id?.trim() ?? "";
-+  if ((text !== PLAN && !ACCEPTANCE.has(text) && !CHOICE_REPLY.test(text)) || !parent || !actor ||
++  if (!text || text.includes("\0") || [...text].length > 2000 || !parent || !actor ||
 +      !message.message_id || message.chat_id !== params.config.chatId) return false;
-+  const origin = new URL(params.config.hubOrigin);
-+  if (!hubOriginAllowed(params.config.hubOrigin)) return false;
++  if (!hubOriginAllowed(params.config.hubOrigin)) throw new Error("Invalid automation Hub origin");
 +  let found: Response;
 +  try {
-+    found = await fetch(`${origin.origin}/remote/producer/automation/outbound/lookup`, {
++    found = await fetch(`${params.config.hubOrigin}/remote/producer/automation/outbound/lookup`, {
 +      method: "POST",
 +      redirect: "error",
 +      signal: params.signal ? AbortSignal.any([params.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
@@ -947,16 +1034,30 @@ new file mode 100644
 +      body: JSON.stringify({ producer_id: params.config.producerId, message_id: parent }),
 +    });
 +  } catch {
-+    return false;
++    throw new Error("Automation reply lookup transport failed");
 +  }
-+  if (found.status !== 200) return false;
++  if (found.status !== 200) throw new Error(`Automation reply lookup HTTP ${found.status}`);
 +  let payload: unknown;
 +  try {
 +    payload = await found.json();
 +  } catch {
-+    return false;
++    throw new Error("Invalid automation reply lookup");
 +  }
-+  if (!isRecord(payload)) return false;
++  if (!isRecord(payload)) throw new Error("Invalid automation reply lookup");
++  const card = payload.card;
++  if (card === null) return false;
++  if (!isRecord(card) || !isRecord(card.body) || !Array.isArray(card.body.elements)) {
++    throw new Error("Invalid automation reply lookup");
++  }
++  if (card.body.elements.some((element: unknown) => isRecord(element) &&
++      element.tag === "button" && isClarificationMarker(element.value))) {
++    await postAutomationEvent(params.config, params.active, params.signal, {
++      event_id: message.message_id, message_id: message.message_id, actor_open_id: actor, chat_id: message.chat_id,
++      plan_clarification: { parent_message_id: parent, text },
++    });
++    return true;
++  }
++  if (message.message_type === "post") return false;
 +  const value = replyButton(text, payload.card);
 +  if (!value) return false;
 +  await receiveAutomationCard({
@@ -1677,9 +1778,10 @@ new file mode 100644
 +}
 diff --git a/extensions/feishu/src/automation-reply.test.ts b/extensions/feishu/src/automation-reply.test.ts
 new file mode 100644
+index 0000000..742198d
 --- /dev/null
 +++ b/extensions/feishu/src/automation-reply.test.ts
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,387 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { receiveAutomationAssignment, receiveAutomationCard, receiveAutomationReply } from "./automation-card-ingress.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
@@ -1819,10 +1921,11 @@ new file mode 100644
 +  } }] },
 +};
 +
-+function event(text: string, parent = "om-card") {
++function event(text: string, parent = "om-card"): FeishuMessageEvent {
 +  return {
-+    sender: { sender_id: { open_id: "ou-operator" } },
++    sender: { sender_type: "user", sender_id: { open_id: "ou-operator" } },
 +    message: {
++      chat_type: "group", message_type: "text",
 +      message_id: "om-reply",
 +      parent_id: parent,
 +      chat_id: "oc-chat",
@@ -1832,14 +1935,173 @@ new file mode 100644
 +}
 +
 +describe("automation text replies", () => {
-+  it.each([["不错", "om-card"], ["constructor", "om-card"], ["按 增量 做", ""]])(
-+    "does not look up unrelated text %s", async (text, parent) => {
++  it.each([["不错", ""], ["按 增量 做", ""], ["   ", "om-card"], ["a\0b", "om-card"], ["💡".repeat(2001), "om-card"]])(
++    "requires a direct reply with a bounded answer", async (text, parent) => {
 +    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected lookup"));
 +    await expect(receiveAutomationReply({
 +      event: event(text, parent), config, active: () => true,
 +    })).resolves.toBe(false);
 +    expect(fetch).not.toHaveBeenCalled();
 +    fetch.mockRestore();
++  });
++
++  it.each(["机器人", "其他群", "私聊", "非文本"])("ignores an ineligible sender or message: %s", async (kind) => {
++    const incoming = event("补充一下");
++    if (kind === "机器人") incoming.sender.sender_type = "app";
++    if (kind === "其他群") incoming.message.chat_id = "other";
++    if (kind === "私聊") incoming.message.chat_type = "p2p";
++    if (kind === "非文本") incoming.message.message_type = "post";
++    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected network"));
++    try {
++      expect(await receiveAutomationReply({ event: incoming, config, active: () => true })).toBe(false);
++      expect(fetch).not.toHaveBeenCalled();
++    } finally {
++      fetch.mockRestore();
++    }
++  });
++
++  const marker = { namespace: "control-everything.automation.v1", task_id: "task", flow_id: "flow",
++    requirement_revision: 4, decision_id: "review-step", reason: "plan_clarification" };
++  const clarificationCard = { body: { elements: [
++    { tag: "markdown", content: "请回复这张卡" }, { tag: "button", value: marker },
++  ] } };
++
++  const botMention = { key: "@_user_1", id: { open_id: "ou-bot" }, name: "bot" };
++  const atBot = { tag: "at", user_id: botMention.key, user_name: "bot", style: [] };
++  const word = (text: string) => ({ tag: "text", text, style: [] });
++  function postReply(body: unknown, mentions: FeishuMessageEvent["message"]["mentions"] = []) {
++    const incoming = event("");
++    incoming.message.message_type = "post";
++    incoming.message.content = JSON.stringify(body);
++    incoming.message.mentions = mentions;
++    return { event: incoming, botOpenId: "ou-bot", config, active: () => true };
++  }
++  const plain = { title: "", content: [[word("飞书自动化验收")]] };
++  const realRow = [[atBot, word(" "), word("飞书自动化验收")]];
++
++  it.each([postReply(plain), postReply({ zh_cn: plain, en_us: plain }),
++    postReply({ title: "", content: realRow, content_v2: realRow }, [botMention])])(
++    "reads only the text from an unambiguous single-paragraph clarification", async (request) => {
++    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ card: clarificationCard }))
++      .mockResolvedValueOnce(Response.json({ id: "receipt", state: "pending" }));
++    try {
++      expect(await receiveAutomationReply(request)).toBe(true);
++      expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({
++        producer_id: "father", event_id: "om-reply", message_id: "om-reply", actor_open_id: "ou-operator",
++        chat_id: "oc-chat", plan_clarification: { parent_message_id: "om-card", text: "飞书自动化验收" },
++      });
++    } finally { fetch.mockRestore(); }
++  });
++
++  it.each([postReply({ ...plain, title: "heading" }), postReply({ content: [[], [word("x")]] }),
++    postReply({ content: [[word("x\n")]] }), postReply({ content: [[word("\u2028x")]] }),
++    ...["\v", "\f", "\u001c", "\u001d", "\u001e"].map((separator) => postReply({ content: [[word("x" + separator + "y")]] })),
++    postReply({ content: [[word("\uD800")]] }), postReply({ content: [[word("x\0")]] }),
++    postReply({ content: [[word("💡".repeat(2001))]] }), postReply({ content: [[word(" ")]] }),
++    postReply({ ...plain, content_v2: [[{ tag: "md", text: "飞书自动化验收" }]] }),
++    postReply({ ...plain, content_v2: [[word("other")]] }),
++    postReply({ zh_cn: plain, en_us: { content: [[word("other")]] } }),
++    postReply({ ...plain, zh_cn: plain }), postReply({ content: [[{ tag: "a", text: "link" }]] }),
++    postReply({ content: [[word(" "), atBot, word("x")]] }, [botMention]),
++    postReply({ content: [[atBot, atBot, word("x")]] }, [botMention]),
++    postReply({ content: realRow }, [botMention, botMention]), postReply(plain, [botMention]),
++    postReply({ content: realRow }), postReply({ content: realRow }, [{ ...botMention, id: { open_id: "ou-other" } }]),
++    postReply({ content: realRow }, [{ ...botMention, key: "@_user_2" }])])(
++    "declines ambiguous or non-text post content before looking up the card", async (request) => {
++    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected lookup"));
++    try {
++      expect(await receiveAutomationReply(request)).toBe(false);
++      expect(fetch).not.toHaveBeenCalled();
++    } finally { fetch.mockRestore(); }
++  });
++
++  it.each(["按已审方案实现", "通过验收", "按 增量 做"])("never treats a rich reply as an action: %s", async (text) => {
++    const request = postReply({ content: [[word(text)]] });
++    const button = { tag: "button", text: { content: text }, value: { namespace: marker.namespace,
++      task_id: "task", flow_id: "flow", delivery_id: "delivery", expected_revision: 1, progress_revision: 2,
++      requirement_revision: 2, decision_id: "review", choice_id: "incremental", verdict: "approved" } };
++    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(Response.json({ card: planCard }))
++      .mockResolvedValueOnce(Response.json({ card: { body: { elements: [button] } } }))
++      .mockResolvedValueOnce(Response.json({ card: clarificationCard }))
++      .mockResolvedValueOnce(Response.json({ id: "receipt", state: "pending" }));
++    try {
++      expect(await receiveAutomationReply(request)).toBe(false);
++      expect(await receiveAutomationReply(request)).toBe(false);
++      expect(await receiveAutomationReply(request)).toBe(true);
++      expect(fetch).toHaveBeenCalledTimes(4);
++      expect(JSON.parse(fetch.mock.calls[3][1]!.body as string).plan_clarification.text).toBe(text);
++    } finally { fetch.mockRestore(); }
++  });
++
++  it.each([() => Promise.reject(new Error("transport")), () => new Response(null, { status: 503 }),
++    () => new Response("broken"), () => Response.json({}), () => Response.json({ card: {} })])(
++    "keeps a reply retryable until its parent is classified", async (unavailable) => {
++    const incoming = event("使用已有路由");
++    const fetch = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => unavailable())
++      .mockResolvedValueOnce(Response.json({ card: clarificationCard }))
++      .mockResolvedValueOnce(Response.json({ id: "receipt", state: "acknowledged" }));
++    try {
++      const request = { event: incoming, config, active: () => true };
++      await expect(receiveAutomationReply(request)).rejects.toThrow(/reply lookup/);
++      expect(await receiveAutomationReply(request)).toBe(true);
++      expect(fetch).toHaveBeenCalledTimes(3);
++      expect(JSON.parse(fetch.mock.calls[2][1]!.body as string)).toMatchObject({
++        event_id: incoming.message.message_id, message_id: incoming.message.message_id,
++        plan_clarification: { parent_message_id: incoming.message.parent_id, text: "使用已有路由" },
++      });
++    } finally {
++      fetch.mockRestore();
++    }
++  });
++
++  it.each(["  保持已有布局  ", "按已审方案实现", "通过验收", "💡".repeat(2000)])(
++    "posts replies to the marked question as clarification only", async (text) => {
++    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
++      String(url).endsWith("/lookup") ? Response.json({ card: clarificationCard }) :
++        Response.json({ id: "receipt", state: "pending" }));
++    try {
++      expect(await receiveAutomationReply({ event: event(text), config, active: () => true })).toBe(true);
++      expect(fetch).toHaveBeenCalledTimes(2);
++      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toEqual({ producer_id: "father", message_id: "om-card" });
++      expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({
++        producer_id: "father", event_id: "om-reply", message_id: "om-reply", actor_open_id: "ou-operator",
++        chat_id: "oc-chat", plan_clarification: { parent_message_id: "om-card", text: text.trim() },
++      });
++    } finally {
++      fetch.mockRestore();
++    }
++  });
++
++  it.each([null, planCard, { body: { elements: [{ tag: "button", value: { ...marker, reason: "human_decision_required" } }] } }])(
++    "preserves ordinary replies to unmarked messages and cards", async (card) => {
++    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ card }));
++    try {
++      expect(await receiveAutomationReply({ event: event("改一下这段描述"), config, active: () => true })).toBe(false);
++      expect(fetch).toHaveBeenCalledTimes(1);
++      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toEqual({ producer_id: "father", message_id: "om-card" });
++    } finally {
++      fetch.mockRestore();
++    }
++  });
++
++  it("carries the reviewed step in both forms of explicit plan release", async () => {
++    const button = { value: { namespace: "control-everything.automation.v1",
++      task_id: "task", flow_id: "flow-1", requirement_revision: 3, choice: "按已审方案实现", decision_id: "latest-review" } };
++    const card = { body: { elements: [{}, button] } };
++    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) =>
++      String(url).endsWith("/lookup") ? Response.json({ card }) : Response.json({ id: "receipt", state: "pending" }));
++    try {
++      expect(await receiveAutomationReply({ event: event("按已审方案实现"), config, active: () => true })).toBe(true);
++      await receiveAutomationCard({ config, active: () => true, data: {
++        event_id: "click", context: { open_chat_id: "oc-chat", open_message_id: "om-card" },
++        operator: { open_id: "ou-operator" }, action: button,
++      } });
++      const releases = fetch.mock.calls.filter(([url]) => String(url).endsWith("/receive"));
++      expect(releases).toHaveLength(2);
++      for (const call of releases) expect(JSON.parse(call[1]!.body as string).plan_release.decision_id).toBe("latest-review");
++    } finally {
++      fetch.mockRestore();
++    }
 +  });
 +
 +  it("posts the plan release bound to the answered card", async () => {
@@ -2079,30 +2341,25 @@ diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/fei
 +      }
 +    }
 diff --git a/extensions/feishu/src/monitor.account.ts b/extensions/feishu/src/monitor.account.ts
+index 1cb5164..b138e94 100644
 --- a/extensions/feishu/src/monitor.account.ts
 +++ b/extensions/feishu/src/monitor.account.ts
-@@ -10,0 +11,3 @@
+@@ -10,0 +11,3 @@ import { raceWithTimeoutAndAbort } from "./async.js";
 +import { isAutomationCard, receiveAutomationAssignment, receiveAutomationCard, receiveAutomationReply } from "./automation-card-ingress.js";
 +import { runIdentitySender } from "./automation-identity-sender.js";
 +import { runOutboundSender } from "./automation-outbound-sender.js";
-@@ -178,0 +182 @@
+@@ -178,0 +182 @@ type RegisterEventHandlersContext = {
 +  automationIngress?: ResolvedFeishuAccount["automationIngress"];
-@@ -332 +336,13 @@
--      handleMessage: handleFeishuMessage,
-+      handleAutomationAssignment: (event, botOpenId, signal) => receiveAutomationAssignment(
-+        event, botOpenId, context.automationIngress, context.isAccountActive,
-+        signal && context.abortSignal ? AbortSignal.any([signal, context.abortSignal]) : signal ?? context.abortSignal,
-+      ),
-+      handleMessage: async (params) => {
-+        if (await receiveAutomationReply({
-+          event: params.event,
-+          config: context.automationIngress,
-+          active: context.isAccountActive,
-+          signal: context.abortSignal,
-+        })) return;
-+        await handleFeishuMessage(params);
+@@ -331,0 +336,8 @@ function registerEventHandlers(
++      handleAutomationMessage: (event, botOpenId, signal) => {
++        const active = context.isAccountActive;
++        const config = context.automationIngress;
++        const abort = signal && context.abortSignal ? AbortSignal.any([signal, context.abortSignal]) : signal ?? context.abortSignal;
++        return event.message.parent_id
++          ? receiveAutomationReply({ event, botOpenId, config, active, signal: abort })
++          : receiveAutomationAssignment(event, botOpenId, config, active, abort);
 +      },
-@@ -355,0 +372,12 @@
+@@ -355,0 +368,12 @@ function registerEventHandlers(
 +      if (isAutomationCard(data)) {
 +        const receipt = await receiveAutomationCard({
 +          data,
@@ -2115,7 +2372,7 @@ diff --git a/extensions/feishu/src/monitor.account.ts b/extensions/feishu/src/mo
 +        await context.resolveIngressLifecycle(data)?.onAdopted();
 +        return { kind: "automation-card", receipt };
 +      }
-@@ -474,0 +503,20 @@
+@@ -474,0 +499,20 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
 +    if (account.automationIngress) {
 +      trackTask(
 +        runIdentitySender({
@@ -2136,19 +2393,20 @@ diff --git a/extensions/feishu/src/monitor.account.ts b/extensions/feishu/src/mo
 +        }),
 +      );
 +    }
-@@ -485,0 +534 @@
+@@ -485,0 +530 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
 +      automationIngress: account.automationIngress,
 diff --git a/extensions/feishu/src/monitor.message-handler.ts b/extensions/feishu/src/monitor.message-handler.ts
+index 8b0236c..05228d0 100644
 --- a/extensions/feishu/src/monitor.message-handler.ts
 +++ b/extensions/feishu/src/monitor.message-handler.ts
-@@ -32,0 +33,2 @@
-+  handleAutomationAssignment?: (event: FeishuMessageEvent, botOpenId: string | undefined,
+@@ -32,0 +33,2 @@ type FeishuMessageReceiveHandlerContext = {
++  handleAutomationMessage?: (event: FeishuMessageEvent, botOpenId: string | undefined,
 +    signal: AbortSignal | undefined) => Promise<boolean>;
-@@ -137,0 +140 @@
-+  handleAutomationAssignment,
-@@ -404,0 +408,11 @@
+@@ -137,0 +140 @@ export function createFeishuMessageReceiveHandler({
++  handleAutomationMessage,
+@@ -404,0 +408,11 @@ export function createFeishuMessageReceiveHandler({
 +    try {
-+      if (await handleAutomationAssignment?.(event, botOpenId, turnAdoptionLifecycle?.abortSignal)) {
++      if (await handleAutomationMessage?.(event, botOpenId, turnAdoptionLifecycle?.abortSignal)) {
 +        if (claim.kind === "claimed") await claim.handle.commit();
 +        await completeSuppressedIngress();
 +        return undefined;

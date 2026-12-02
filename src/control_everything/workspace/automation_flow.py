@@ -10,9 +10,104 @@ from control_everything.workspace import dispatch
 from control_everything.workspace.automation_identities import decision_authorized
 from control_everything.workspace.native_progress import check_versions, digest, fail, packed, row_view, task_access, touch
 from control_everything.workspace.store import now_utc
-from control_everything.workspace.automation_planning import planning_outcome
+from control_everything.workspace.automation_planning import planning_outcome, stored_plan_release
 
 LEASE_SECONDS = 60
+SCOPE_FIELDS = ('runtimeId', 'environmentId', 'repoId', 'worktreeId', 'cwd')
+PLAN_REFERENCES = ('plan_step_id', 'review_step_id', 'plan_hash', 'review_hash', 'versions')
+
+
+def _native_scope(request):
+    params = request.get('params') or {}
+    return {key: params.get(key) for key in SCOPE_FIELDS}
+
+
+def _release_evidence(connection, locator, flow, decision_id, *, reserving=False):
+    if not isinstance(locator, dict) or set(locator) != {'hub_origin', 'device_id', 'generation', 'message_id', 'payload_hash'}:
+        return None
+    row = connection.execute('''SELECT payload_json,ack_state FROM automation_remote_inbox WHERE hub_origin=:hub_origin
+        AND device_id=:device_id AND generation=:generation AND message_id=:message_id AND payload_hash=:payload_hash''',
+        locator).fetchone()
+    release = stored_plan_release(row['payload_json']) if row else None
+    if (release and (not reserving or row['ack_state'] in ('pending', 'acknowledged'))
+            and digest(json.loads(row['payload_json'])) == locator['payload_hash']
+            and release['flow_id'] == flow['id'] and release['decision_id'] == decision_id
+            and release['requirement_revision'] == flow['context']['requirement_revision']
+            and release['trusted']['project_id'] == flow['project_id']):
+        return release
+    return None
+
+
+def _bound_scope(step, scope):
+    keys = ('runtimeId', 'environmentId', 'worktreeId')
+    binding = step.get('binding') or {}
+    observed = (step['result'].get('facts') or {}).get('binding') or {}
+    return (_native_scope(step['request']) == scope
+            and all(binding.get(key) == observed.get(key) == scope[key] for key in keys))
+
+
+def delivery_scopes_match(connection, flow, request, implement, plan, review):
+    reviewed = _native_scope(review['request'])
+    execution = request['scope']
+    if _native_scope(plan['request']) != reviewed or _native_scope(implement['request']) != execution:
+        return False
+    origin_id = request.get('scope_origin_step_id')
+    if execution == reviewed:
+        return not origin_id and not implement['request'].get('scope_origin_step_id') and 'runtime_rebind' not in implement['request']
+    if (not origin_id or origin_id != implement['request'].get('scope_origin_step_id')
+            or any(reviewed[k] != execution.get(k) for k in SCOPE_FIELDS[1:])):
+        return False
+    first = row_view(connection.execute('''SELECT * FROM automation_steps WHERE flow_id=? AND kind='implement'
+        ORDER BY ordinal LIMIT 1''', (flow['id'],)).fetchone())
+    if (not first or first['id'] != origin_id or first['ordinal'] != review['ordinal'] + 1
+            or first['status'] != 'completed' or first['request'].get('requires_code_review') is not True
+            or first['request'].get('scope_origin_step_id') != origin_id or first['request'].get('context') != flow['context']
+            or any(first['request'].get(k) != request.get(k) for k in PLAN_REFERENCES)
+            or not all(_bound_scope(step, scope) for step, scope in (
+                (first, execution), (implement, execution), (plan, reviewed), (review, reviewed)))):
+        return False
+    proof = first['request'].get('runtime_rebind') or {}
+    return (proof.get('reviewed_scope') == reviewed and proof.get('execution_scope') == execution
+            and bool(_release_evidence(connection, proof.get('release_receipt'), flow, review['id']))
+            and (implement['id'] == origin_id or ('runtime_rebind' not in implement['request']
+                 and bool(implement['request'].get('repair_of') or implement['request'].get('continuation_of')))))
+
+
+def code_review_matches(gate, verify, implement):
+    if (not gate or gate['kind'] != 'code_review' or gate['status'] != 'completed'
+            or gate['flow_id'] != verify['flow_id'] or gate['ordinal'] != verify['ordinal'] + 1
+            or gate['request'].get('verify_step_id') != verify['id']
+            or gate['request'].get('implement_step_id') != implement['id']
+            or gate['request'].get('implement_hash') != verify['request'].get('implement_hash')
+            or gate['request'].get('scope_origin_step_id') != verify['request'].get('scope_origin_step_id')
+            or not _bound_scope(gate, verify['request']['scope'])):
+        return False
+    params = gate['request']['params']
+    session = (gate['binding'] or {}).get('providerSession') or {}
+    facts = gate['result']['facts']
+    return (bool(session.get('id') and session.get('key'))
+            and session == facts['binding'].get('providerSession') and facts['status'].get('providerSession', session) == session
+            and session != (implement['binding'] or {}).get('providerSession')
+            and params.get('readOnly') is True and params.get('model') == 'gpt-6-astra'
+            and facts.get('status', {}).get('model') == params['model'])
+
+
+def _inherit_execution_scope(connection, previous, request):
+    if not previous:
+        fail('automation_step_changed')
+    if previous['kind'] not in ('implement', 'verify', 'code_review'):
+        return request
+    first = row_view(connection.execute("SELECT * FROM automation_steps WHERE flow_id=? AND kind='implement' "
+                                       "ORDER BY ordinal LIMIT 1", (previous['flow_id'],)).fetchone())
+    origin = previous['request'].get('scope_origin_step_id')
+    if not origin and (not first or 'runtime_rebind' not in first['request']):
+        return request
+    scope = previous['request'].get('scope') or _native_scope(previous['request'])
+    if (not first or origin != first['id'] or first['request'].get('scope_origin_step_id') != origin
+            or scope != _native_scope(first['request']) or scope != (first['request'].get('runtime_rebind') or {}).get('execution_scope')
+            or (request.get('scope') or _native_scope(request)) != scope):
+        fail('automation_step_changed')
+    return {**request, 'scope_origin_step_id': origin}
 
 
 def reviewer_may_integrate(connection, task_id, reviewer):
@@ -194,22 +289,32 @@ class AutomationQueue:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
             flow = connection.execute('SELECT * FROM automation_flows WHERE id=?', (previous['flow_id'],)).fetchone()
+            request = _inherit_execution_scope(connection, row_view(self._step(connection, previous['id'])), request)
             frozen = packed({'context': json.loads(flow['context_json']), **request})
             expected_status = 'running'
             if choice_authority is not None:
                 trusted, device = choice_authority
-                choice = request['plan_choice']
                 attention = json.loads(flow['attention_json'])
-                decision = attention.get('decision') or {}
                 continuation = kind == 'implement' and writes_project and previous['kind'] == 'implement'
                 replan = kind == 'plan' and not writes_project and previous['kind'] == 'plan_review'
-                if (not (continuation or replan) or flow['status'] != 'waiting_user'
+                if 'plan_choice' in request:
+                    choice = request['plan_choice']
+                    decision = attention.get('decision') or {}
+                    if (not (continuation or replan) or decision.get('decision_id') != choice['decision_id']
+                            or ('question' in choice and decision.get('question') != choice['question'])
+                            or not any(option == {'id': choice['choice_id'], 'label': choice['label'],
+                                                  'impact': choice['impact']} for option in decision.get('options', []))):
+                        fail('automation_step_changed')
+                else:
+                    choice = request['plan_clarifications'][-1]
+                    if (not replan or attention.get('clarification_step_id') != choice['decision_id']
+                            or attention.get('decision') or attention.get('release_ready') or attention.get('reason')
+                            or not attention.get('questions') or attention['questions'] != choice['questions']):
+                        fail('automation_step_changed')
+                if (flow['status'] != 'waiting_user'
                         or flow['task_id'] != choice['task_id']
-                        or previous['id'] != choice['decision_id'] or decision.get('decision_id') != choice['decision_id']
-                        or ('question' in choice and decision.get('question') != choice['question'])
+                        or previous['id'] != choice['decision_id']
                         or attention.get('versions', {}).get('requirement_revision') != choice['requirement_revision']
-                        or not any(option == {'id': choice['choice_id'], 'label': choice['label'],
-                                              'impact': choice['impact']} for option in decision.get('options', []))
                         or not decision_authorized(self.store, choice['actor_id'], task_id=flow['task_id'],
                                                    trusted=trusted, device=device)):
                     fail('automation_step_changed')
@@ -283,6 +388,7 @@ class AutomationQueue:
                 return None
             body = json.loads(current['request_json'])
             source = {'code_review_step_id': current['id'], 'verify_step_id': body.get('verify_step_id')} if review else {'verify_step_id': current['id']}
+            request = _inherit_execution_scope(connection, row_view(current), request)
             frozen = packed({'context': context, **request, 'repair_of': {**source, 'round': used + 1}})
             identity, stamp = str(uuid4()), now_utc()
             connection.execute('INSERT INTO automation_steps(id,flow_id,ordinal,kind,attempt,owner_generation,'
@@ -323,6 +429,7 @@ class AutomationQueue:
             source = current
             if current['kind'] == 'code_review':
                 source = row_view(self._step(connection, current['request']['verify_step_id']))
+            request = _inherit_execution_scope(connection, source, request)
             references = {key: source['request'][key] for key in
                           ('plan_step_id', 'review_step_id', 'plan_hash', 'review_hash', 'versions')}
             frozen = packed({'context': flow['context'], **request, 'repair_of': {
@@ -338,7 +445,7 @@ class AutomationQueue:
                                (stamp, flow_id))
             return row_view(self._step(connection, identity))
 
-    def release_reviewed_plan(self, lease, flow_id, request):
+    def release_reviewed_plan(self, lease, flow_id, request, *, release_receipt=None):
         """A human release starts implementation. It does not accept the delivery."""
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
@@ -347,23 +454,49 @@ class AutomationQueue:
             view = self._view(connection, flow_id)
             current = view['step']
             attention = view['flow']['attention'] or {}
-            if (flow['status'] != 'waiting_user' or not current or current['kind'] != 'plan_review'
+            if ('runtime_rebind' in request or 'scope_origin_step_id' in request
+                    or flow['status'] != 'waiting_user' or not current or current['kind'] != 'plan_review'
                     or current['status'] != 'completed' or attention.get('requires_code_review') is not True
-                    or attention.get('questions') or attention.get('decision')):
+                    or attention.get('release_ready') is not True or attention.get('questions') or attention.get('decision')
+                    or current['id'] != request.get('review_step_id')
+                    or any(attention.get(key) != request.get(key)
+                           for key in ('plan_step_id', 'review_step_id', 'plan_hash', 'review_hash', 'versions'))):
                 fail('automation_step_changed')
-            existing = connection.execute('SELECT * FROM automation_steps WHERE flow_id=? AND ordinal=?',
-                                          (flow_id, current['ordinal'] + 1)).fetchone()
-            if existing:
-                body = json.loads(existing['request_json'])
-                if existing['kind'] != 'implement' or body.get('requires_code_review') is not True:
-                    fail('automation_step_conflict')
-                return row_view(self._step(connection, existing['id']))
+            if connection.execute("SELECT 1 FROM automation_steps WHERE flow_id=? AND kind='implement'", (flow_id,)).fetchone():
+                fail('automation_step_conflict')
+            if connection.execute('''SELECT 1 FROM automation_steps s JOIN automation_flows f ON f.id=s.flow_id
+                    WHERE f.project_id=? AND s.writes_project=1 AND s.status IN
+                    ('reserved','dispatching','running','unknown','cancelling')''', (flow['project_id'],)).fetchone():
+                fail('automation_project_busy')
             context = json.loads(flow['context_json'])
             problem = self._input_problem(connection, flow['task_id'], context)
             if problem:
                 fail('automation_requirement_changed' if problem == 'requirement_changed' else problem)
-            frozen = packed({'context': context, **request, 'requires_code_review': True})
             identity, stamp = str(uuid4()), now_utc()
+            plan = row_view(self._step(connection, request['plan_step_id']))
+            reviewed, execution = _native_scope(current['request']), _native_scope(request)
+            if (not plan or plan['kind'] != 'plan' or plan['status'] != 'completed'
+                    or plan['request'].get('context') != context or current['request'].get('context') != context
+                    or _native_scope(plan['request']) != reviewed or digest(plan['result']['text']) != request['plan_hash']
+                    or digest(current['result']['text']) != request['review_hash']
+                    or request['versions'] != {k: context[k] for k in ('requirement_revision', 'brief_revision', 'policy_version')}
+                    or planning_outcome(plan, current).get('release_ready') is not True
+                    or not all(isinstance(v, str) and v.strip() for v in execution.values())
+                    or any(reviewed[k] != execution[k] for k in SCOPE_FIELDS[1:])):
+                fail('automation_plan_changed')
+            if release_receipt is not None:
+                release = _release_evidence(connection, release_receipt, view['flow'], attention.get('release_decision_id'),
+                                            reserving=True)
+                if not release or not decision_authorized(self.store, release['actor_id'], flow_id=flow_id,
+                                                         trusted=release['trusted'], device=release_receipt):
+                    fail('automation_step_changed')
+            if execution != reviewed:
+                if (not release_receipt or attention.get('release_decision_id') != current['id']
+                        or not _bound_scope(plan, reviewed) or not _bound_scope(current, reviewed)):
+                    fail('automation_step_changed')
+                request = {**request, 'scope_origin_step_id': identity, 'runtime_rebind': {
+                    'reviewed_scope': reviewed, 'execution_scope': execution, 'release_receipt': release_receipt}}
+            frozen = packed({'context': context, **request, 'requires_code_review': True})
             connection.execute('INSERT INTO automation_steps(id,flow_id,ordinal,kind,attempt,owner_generation,'
                 'writes_project,status,operation_id,request_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
                 (identity, flow_id, current['ordinal'] + 1, 'implement', 0, lease.generation, 1, 'reserved',
@@ -422,8 +555,8 @@ class AutomationQueue:
                     or any(implement['request'].get(key) != request.get(key) for key in
                            ('plan_step_id','review_step_id','plan_hash','review_hash','versions'))
                     or request['verification'] != context['input']['request'].get('verification')
-                    or any(request['scope'] != {key: record['request']['params'].get(key) for key in
-                           ('runtimeId','environmentId','repoId','worktreeId','cwd')} for record in records.values())
+                    or not delivery_scopes_match(connection, flow, request, implement, plan, review)
+                    or (review_gate and not code_review_matches(review_gate, current, implement))
                     or (planning_outcome(plan, review)['action'] != 'implement' and not (
                         review_gate and planning_outcome(plan, review).get('requires_code_review')
                         and review_gate['request'].get('implement_hash') == digest(implement['result']['text'])))):
@@ -440,6 +573,8 @@ class AutomationQueue:
             material = {**request, 'flow_id': flow['id'], 'verify_step_id': current['id'],
                         'receipt': receipt, 'verify_hash': digest(current['result']),
                         'output_dir': checked_result['output_dir'], 'identity_scope': 'declared_inputs'}
+            if review_gate:
+                material['code_review_step_id'] = review_gate['id']
             connection.execute('INSERT INTO task_deliveries(id,task_id,native_run_id,source,source_key,summary,'
                 'material_json,verification,created_at) VALUES(?,?,NULL,?,?,?,?,?,?)',
                 (identity,flow['task_id'],'automation_verify',current['id'],
@@ -447,7 +582,7 @@ class AutomationQueue:
             item = task_access(connection, flow['task_id'], writable=True)
             touch(connection, item, 'review', delivery_id=identity, accepted=False)
             attention = {'delivery_id':identity, 'expected_revision':item['revision']+1,
-                         'progress_revision':item['progress_revision']+1}
+                         'progress_revision':item['progress_revision']+1, 'card_retry_at': 0}
             connection.execute("UPDATE automation_flows SET status='awaiting_acceptance',phase='acceptance',"
                 'attention_json=?,revision=revision+1,updated_at=? WHERE id=?', (packed(attention),stamp,flow['id']))
             return {**self._view(connection,flow['id']), 'delivery': row_view(connection.execute(
@@ -671,7 +806,7 @@ class AutomationQueue:
                 view = self._view(connection, row[0])
                 flow, step = view['flow'], view['step']
                 attention = flow.get('attention') or {}
-                if attention.get('release_ready') is not True and not attention.get('decision'):
+                if not (attention.get('release_ready') or attention.get('decision') or attention.get('clarification_step_id')):
                     continue
                 problem = self._flow_input_problem(connection, flow)
                 if problem not in ('requirement_changed', 'project_directory_changed', 'project_unavailable'):
@@ -686,6 +821,8 @@ class AutomationQueue:
             return changed
 
     def wait(self, lease, step, status, phase, attention):
+        if status == 'waiting_user' and (attention.get('clarification_step_id') or attention.get('release_decision_id')):
+            attention = {**attention, 'card_retry_at': 0}
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
@@ -701,3 +838,26 @@ class AutomationQueue:
             connection.execute('UPDATE automation_flows SET status=?,phase=?,attention_json=?,revision=revision+1,'
                 'updated_at=? WHERE id=?', (status, phase, packed(attention), now_utc(), step['flow_id']))
             return self._view(connection, step['flow_id'])
+
+    def pending_card(self):
+        with self.store.connection() as db:
+            row = db.execute("""SELECT id FROM automation_flows WHERE status IN ('waiting_user','awaiting_acceptance')
+                AND json_extract(attention_json,'$.card_retry_at') <= ?
+                ORDER BY json_extract(attention_json,'$.card_retry_at'),updated_at,id LIMIT 1""", (self.clock(),)).fetchone()
+            if row is None:
+                return None
+            view = self._view(db, row['id'])
+            flow = view['flow']
+            if flow['status'] == 'awaiting_acceptance':
+                view['delivery'] = row_view(db.execute('SELECT * FROM task_deliveries WHERE task_id=? AND id=?',
+                    (flow['task_id'], flow['attention']['delivery_id'])).fetchone())
+            return view
+
+    def record_card_attempt(self, lease, flow, received):
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._guard(db, lease)
+            db.execute("""UPDATE automation_flows SET attention_json=CASE WHEN ?
+                THEN json_remove(attention_json,'$.card_retry_at') ELSE json_set(attention_json,'$.card_retry_at',?) END
+                WHERE id=? AND revision=? AND status=? AND json_type(attention_json,'$.card_retry_at') IS NOT NULL""",
+                (int(received), self.clock() + 30, flow['id'], flow['revision'], flow['status']))

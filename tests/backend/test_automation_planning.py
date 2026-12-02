@@ -42,6 +42,44 @@ class PlanningPolicyTests(unittest.TestCase):
         self.assertFalse(result['requires_code_review'])
         self.assertNotIn('accepted', result)
 
+    def test_release_summary_requires_approval_of_the_exact_public_text(self):
+        history = [{'text': 'Use the owner view. ' * 9}]
+        self.plan['request']['plan_clarifications'] = history
+        self.review['request']['plan_clarifications'] = list(history)
+        self.plan_result(shareable_summary='Only the owner view changes.')
+        self.review_result(shareable_summary_checked=False)
+        outcome = self.policy.planning_outcome(self.plan, self.review)
+        self.assertNotIn('reviewed_summary', outcome)
+        self.assertEqual(len(outcome['last_answer_excerpt']), 100)
+        self.review_result(shareable_summary_checked=True)
+        self.assertEqual(self.policy.planning_outcome(self.plan, self.review)['reviewed_summary'],
+                         'Only the owner view changes.')
+        self.plan['result']['text'] = self.plan['result']['text'].replace('owner view', 'public view')
+        with self.assertRaisesRegex(ProfileError, 'automation_plan_changed'):
+            self.policy.planning_outcome(self.plan, self.review)
+
+    def test_technical_material_is_omitted_from_the_release_card(self):
+        from control_everything.workspace.automation_human_decisions import waiting_card
+
+        history = [{'text': 'See C:\\private\\implementation.log'}]
+        self.plan['request']['plan_clarifications'] = history
+        self.review['request']['plan_clarifications'] = list(history)
+        self.plan_result(shareable_summary='Read /tmp/logs/error.log')
+        self.review_result(shareable_summary_checked=True)
+        outcome = self.policy.planning_outcome(self.plan, self.review)
+        self.assertTrue(outcome['release_ready'])
+        self.assertIsNone(outcome['last_answer_excerpt'])
+        self.assertIsNone(outcome['reviewed_summary'])
+        flow = {'id': 'flow', 'task_id': 'task', 'status': 'waiting_user', 'attention': outcome,
+                'context': {'input': {'title': 'User-visible task'}}}
+        card = waiting_card(flow)
+        visible = card['body']['elements'][0]['text']['content']
+        self.assertIn('未记录可分享的已审摘要', visible)
+        self.assertIn('原问题卡', visible)
+        self.assertNotIn('implementation.log', visible)
+        self.assertNotIn('error.log', visible)
+        self.assertEqual(card['body']['elements'][1]['value']['decision_id'], 'review')
+
     def test_feature_permission_or_complex_change_requires_human_even_if_ai_approves(self):
         for kind in ('feature', 'permission', 'complex'):
             for side in ('plan', 'review'):
@@ -76,6 +114,7 @@ class PlanningPolicyTests(unittest.TestCase):
         for mutate in (lambda: self.review.update(flow_id='other'),
                        lambda: self.review['request']['review_of'].update(step_id='another-plan'),
                        lambda: self.review['request']['context'].update(brief_revision=2),
+                       lambda: self.plan['request'].update(plan_clarifications=[{'text': 'new context'}]),
                        lambda: self.plan['result'].update(text=self.plan['result']['text'] + ' ')):
             with self.subTest(mutation=mutate):
                 original = copy.deepcopy((self.plan, self.review))

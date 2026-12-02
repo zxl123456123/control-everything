@@ -34,6 +34,10 @@ class PlanningHost(FakeHost):
             value['decision'] = self.decision
         if prompt.startswith('PLAN\n') and self.planner_decision is not None:
             value.update(needs_human=True, decision=self.planner_decision)
+        if prompt.startswith('PLAN\n') and '"shareable_summary"' in prompt:
+            value['shareable_summary'] = '仅在现有所有者视图中展示这个字段。'
+        if prompt.startswith('PLAN_REVIEW') and '"shareable_summary_checked"' in prompt:
+            value['shareable_summary_checked'] = True
         reply = copy.deepcopy(self.reply)
         reply['binding'] = copy.deepcopy(binding)
         message = self.code_text if prompt.startswith('CODE_REVIEW') and self.code_text else json.dumps(value)
@@ -115,7 +119,9 @@ class ConsumerTests(AutomationQueueFixture):
         waiting = self.pump()
         self.assertEqual(waiting['flow']['attention']['questions'], ['Which scope?'])
         value = cards[0]['body']['elements'][1]['value']
-        self.assertEqual(value['reason'], 'human_decision_required')
+        self.assertEqual(value['reason'], 'plan_clarification')
+        self.assertEqual(value['decision_id'], waiting['step']['id'])
+        self.assertEqual(cards[0]['project_id'], self.project['id'])
         self.assertEqual(value['flow_id'], waiting['flow']['id'])
         self.assertNotIn('choice', value)
 
@@ -750,6 +756,144 @@ class ConsumerTests(AutomationQueueFixture):
                                  'text': '按已审方案实现', 'requirement_revision': revision}}})
         self.consumer.current_binding = lambda: binding
 
+    def test_open_answers_replan_across_restart_and_require_the_latest_review_release(self):
+        from control_everything.workspace.automation_human_decisions import release_reply
+        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
+        from tests.backend.test_automation_queue import bind_actor, designate_actor
+
+        self.configure_verification()
+        self.host.questions = ['What text appears in the existing field?']
+        cards = []
+
+        def publish(card):
+            cards.append(card)
+            return {'id': 'queued-card', 'state': 'pending'}
+
+        self.consumer.on_wait = publish
+        first = self.pump()
+        binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
+                   'credential_revision': 1}
+        self.consumer.current_binding = lambda: binding
+        inbox = RemoteAutomationInbox(self.profile.store)
+        bind_actor(self.profile.store, self.project['id'], 'ou-owner')
+        bind_actor(self.profile.store, self.project['id'], 'ou-other')
+        designate_actor(self.profile.store, self.item['id'], 'ou-owner')
+
+        def store(message, kind, data, actor='ou-owner', project=None):
+            return inbox.receive(binding, {'id': 'hub-' + message, 'source': 'feishu:test', 'event_id': message,
+                'lease_id': 'lease', 'lease_expires_at': 10, 'payload': {
+                    'kind': 'feishu_' + kind, 'project_id': project or self.project['id'], 'app_id': 'app',
+                    'message_id': message, 'actor_open_id': actor, kind: data}})
+
+        def reply(card, parent, text):
+            value = dict(card['body']['elements'][1]['value'])
+            self.assertEqual(value.pop('reason'), 'plan_clarification')
+            return {**value, 'parent_message_id': parent, 'text': text}
+
+        first_answer = reply(cards[-1], 'om-first-question', '按已审方案实现')
+        store('om-wrong-person', 'plan_clarification', first_answer, actor='ou-other')
+        store('om-wrong-project', 'plan_clarification', first_answer, project='different')
+        store('om-wrong-version', 'plan_clarification', {**first_answer, 'requirement_revision': 99})
+        store('om-wrong-step', 'plan_clarification', {**first_answer, 'decision_id': 'another-step'})
+        self.assertEqual(self.pump(1)['step']['id'], first['step']['id'])
+
+        # Even an authentic old-format release must not approve the next reviewed version.
+        self._store_release(first['flow']['id'], first_answer['requirement_revision'])
+        self.host.questions = ['Which existing view should show this field?']
+        self.assertFalse(store('om-answer-1', 'plan_clarification', first_answer)['duplicate'])
+        self.assertTrue(store('om-answer-1', 'plan_clarification', first_answer)['duplicate'])
+        second = self.pump()
+        self.assertEqual(second['flow']['status'], 'waiting_user')
+        self.assertNotEqual(second['step']['id'], first['step']['id'])
+        self.assertEqual(len(self.host.calls), 4)
+        second_answer = reply(cards[-1], 'om-second-question', 'Only the current owner view.')
+        store('om-late', 'plan_clarification', {**first_answer, 'text': 'Another reply to the old question.'})
+        store('om-answer-2', 'plan_clarification', second_answer)
+        self.consumer = self.consumer_type(self.queue, self.host, on_wait=publish,
+                                          verification=self.consumer.verification,
+                                          check_verification=self.consumer.check_verification)
+        self.consumer.current_binding = lambda: binding
+        self.host.questions = []
+        reviewed = self.pump()
+        self.assertTrue(reviewed['flow']['attention']['release_ready'])
+        self.assertEqual(len(self.host.calls), 6)
+        self.assertTrue(all(call['readOnly'] for call in self.host.calls))
+        history = reviewed['step']['request']['plan_clarifications']
+        self.assertEqual([item['questions'] for item in history], [
+            first['flow']['attention']['questions'], second['flow']['attention']['questions']])
+        self.assertEqual([item['message_id'] for item in history], ['om-answer-1', 'om-answer-2'])
+        self.assertEqual([item['parent_message_id'] for item in history], ['om-first-question', 'om-second-question'])
+        for item in history:
+            self.assertIn(item['text'], self.host.calls[-1]['prompt'])
+        self.assertNotIn('ou-owner', self.host.calls[-1]['prompt'])
+        self.assertNotIn('Another reply to the old question.', self.host.calls[-1]['prompt'])
+        release = release_reply('按已审方案实现', cards[-1])
+        self.assertEqual(release['decision_id'], reviewed['step']['id'])
+        self.assertIn(self.item['title'], cards[-1]['header']['title']['content'])
+        description = cards[-1]['body']['elements'][0]['text']
+        self.assertEqual(description['tag'], 'plain_text')
+        self.assertIn(reviewed['flow']['attention']['plan_hash'][:12], description['content'])
+        self.assertIn('仅在现有所有者视图中展示这个字段。', description['content'])
+        self.assertIn(second_answer['text'], description['content'])
+        self.assertIn('2 条原卡答复', description['content'])
+        self.assertNotIn('ou-owner', description['content'])
+        store('om-stale-release', 'plan_release', {**release, 'decision_id': second['step']['id']})
+        self.assertEqual(self.pump(1)['step']['id'], reviewed['step']['id'])
+        store('om-release-current', 'plan_release', release)
+        from unittest.mock import patch
+        from control_everything.input_validation import ProfileError
+        from control_everything.workspace.automation_human_decisions import apply_plan_releases
+        from control_everything.workspace.native_progress import packed
+
+        original = self.host.prepare_scope(reviewed['flow']['context']['input']['directory']['path'], 'worktree')
+        replacement = {**original, 'runtimeId': 'restarted-runtime'}
+        for key in ('environmentId', 'repoId', 'worktreeId', 'cwd'):
+            with self.subTest(key=key), patch.object(self.host, 'prepare_scope', return_value={**replacement, key: 'different'}):
+                self.assertEqual(apply_plan_releases(self.profile.store, self.consumer, binding), [])
+                self.assertEqual(self.queue.get_step(reviewed['step']['id'])['kind'], 'plan_review')
+        other = self.profile.store.save_item({'title': 'Other task', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'busy-before-rebind'})
+        occupied = self.queue.claim(self.consumer.lease, event['id'])
+        with patch.object(self.host, 'prepare_scope', return_value=replacement):
+            self.assertEqual(apply_plan_releases(self.profile.store, self.consumer, binding), [])
+            self.consumer.launch.prepare(self.consumer.lease, occupied['step'])
+            released, = apply_plan_releases(self.profile.store, self.consumer, binding)
+            self.assertEqual(released['request']['runtime_rebind']['reviewed_scope'], original)
+            self.assertEqual(released['request']['runtime_rebind']['execution_scope'], replacement)
+        # This competing fixture must not supply steps to the rest of this task's scheduler.
+        with self.profile.store.connection() as db:
+            db.execute("UPDATE automation_flows SET status='cancelled' WHERE id=?", (occupied['flow']['id'],))
+        self.host.binding['runtimeId'] = replacement['runtimeId']
+        result = self.pump(flow_id=reviewed['flow']['id'])
+        self.assertEqual(result['flow']['status'], 'awaiting_acceptance')
+        self.assertTrue(self.host.calls[-1]['prompt'].startswith('CODE_REVIEW'))
+        self.assertEqual(len(self.verification_calls), 1)
+        self.service.check_verification = self.consumer.check_verification
+        item = self.profile.store.get_item(self.item['id'])
+        approval = {'expected_revision':item['revision'], 'progress_revision':item['progress_revision'],
+                    'delivery_id':item['current_delivery_id'], 'verdict':'approved', 'reason':'Checked delivery',
+                    'confirmed':True, 'client_token':'accepted-rebound'}
+        proof = released['request']['runtime_rebind']
+        for changed in ({**proof, 'release_receipt': {**proof['release_receipt'], 'message_id':'foreign'}},
+                        {**proof, 'execution_scope':original}, {**proof, 'reviewed_scope':replacement}):
+            with self.profile.store.connection() as db:
+                db.execute('UPDATE automation_steps SET request_json=? WHERE id=?',
+                           (packed({**released['request'], 'runtime_rebind':changed}), released['id']))
+            with self.assertRaisesRegex(ProfileError, 'automation_delivery_unverified'):
+                self.service.review_task_delivery(self.item['id'], approval)
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET request_json=? WHERE id=?', (packed(released['request']), released['id']))
+        self.service.review_task_delivery(self.item['id'], {**approval, 'verdict':'changes_requested',
+                                          'reason':'Refine the same field', 'client_token':'repair-rebound'})
+        repaired = self.pump(flow_id=reviewed['flow']['id'])
+        self.assertEqual(repaired['flow']['status'], 'awaiting_acceptance')
+        self.assertEqual(repaired['step']['request']['scope_origin_step_id'], released['id'])
+        self.assertEqual(repaired['step']['request']['params']['runtimeId'], replacement['runtimeId'])
+        item = self.profile.store.get_item(self.item['id'])
+        self.service.review_task_delivery(self.item['id'], {**approval, 'expected_revision':item['revision'],
+            'progress_revision':item['progress_revision'], 'delivery_id':item['current_delivery_id']})
+
     def test_plan_choice_resumes_only_the_current_decision_for_the_named_task(self):
         from control_everything.workspace.automation_human_decisions import apply_waiting_reply
         from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
@@ -1114,6 +1258,40 @@ class ConsumerTests(AutomationQueueFixture):
         self.assertEqual((output / 'stderr.log').read_bytes(), b'y' * 70000)
         self.assertEqual(self.verification_calls, [result['step']['id']])
         self.pump()
+        self.assertEqual(len(self.verification_calls), 1)
+
+    def test_restart_redelivers_same_acceptance_evidence_after_hub_receipt_loss(self):
+        self.configure_verification()
+        now = self.queue.clock()
+        self.queue.clock = lambda: now
+        first_attempts = []
+
+        def lost_response(card):
+            first_attempts.append(card)
+            raise OSError('response lost')
+
+        self.consumer.on_wait = lost_response
+        result = self.pump()
+        self.assertEqual(len(first_attempts), 1)
+        card = first_attempts[0]
+        description = card['body']['elements'][0]['content']
+        self.assertIn(result['flow']['attention']['delivery_id'], description)
+        self.assertIn('退出码为 0', description)
+        self.assertIn('1 个登记输入', description)
+        self.assertNotIn(str(self.root), description)
+        self.assertEqual(card['project_id'], self.project['id'])
+        self.assertIn(self.item['title'], card['header']['title']['content'])
+
+        received = []
+        def publish(card):
+            received.append(card)
+            return {'id': 'same-outbound', 'duplicate': True, 'state': 'sent'}
+
+        self.consumer = self.consumer_type(self.queue, self.host, on_wait=publish)
+        now += 31
+        result = self.pump()
+        self.assertEqual(received, first_attempts)
+        self.assertNotIn('card_retry_at', result['flow']['attention'])
         self.assertEqual(len(self.verification_calls), 1)
 
     def test_one_failed_verification_repairs_once_then_can_pass(self):

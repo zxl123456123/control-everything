@@ -4,7 +4,8 @@ from uuid import uuid4
 
 from control_everything.input_validation import ProfileError
 from control_everything.workspace import dispatch, task_messages
-from control_everything.workspace.automation_flow import AutomationQueue, reviewer_may_integrate
+from control_everything.workspace.automation_flow import (
+    AutomationQueue, code_review_matches, delivery_scopes_match, reviewer_may_integrate)
 from control_everything.workspace.automation_integration_targets import _target, _text, prepare_offer, project_target
 from control_everything.workspace.automation_planning import planning_outcome
 from control_everything.workspace.native_progress import body_fields, check_versions, digest, fail, packed, row_view, task_access, touch
@@ -62,14 +63,11 @@ def _delivery_verification(connection, delivery, latest):
     return latest
 
 
-def _review_approved(connection, verify):
+def _review_approved(connection, verify, implement):
     gate = row_view(connection.execute(
         'SELECT * FROM automation_steps WHERE flow_id=? AND ordinal=?',
         (verify['flow_id'], verify['ordinal'] + 1)).fetchone())
-    if (not gate or gate['kind'] != 'code_review' or gate['status'] != 'completed'
-            or gate['request'].get('verify_step_id') != verify['id']
-            or gate['request'].get('implement_step_id') != verify['request'].get('implement_step_id')
-            or gate['request'].get('implement_hash') != verify['request'].get('implement_hash')):
+    if not code_review_matches(gate, verify, implement):
         return False
     try:
         verdict = json.loads(gate['result'].get('text'))
@@ -106,13 +104,12 @@ def _evidence(connection, item, flow, verify, material, *, exclude_step_id=None)
             or any(implement['request'].get(key) != request.get(key) for key in
                    ('plan_step_id','review_step_id','plan_hash','review_hash','versions'))
             or request['verification'] != context['input']['request'].get('verification')
-            or any(request['scope'] != {key:record['request']['params'].get(key) for key in
-                   ('runtimeId','environmentId','repoId','worktreeId','cwd')} for record in records.values())
+            or not delivery_scopes_match(connection, flow, request, implement, plan, review)
             or verify['flow_id'] != flow['id']):
         fail('automation_delivery_unverified')
     outcome = planning_outcome(plan, review)
     if ((outcome['requires_code_review'] or request.get('requires_code_review') is True)
-            and not _review_approved(connection, verify)
+            and not _review_approved(connection, verify, implement)
             or outcome['action'] != 'implement' and outcome.get('release_ready') is not True):
         fail('automation_delivery_unverified')
     for record, model in ((plan,'gpt-6-astra'),(review,'gpt-6-astra'),(implement,'gpt-6.1-sol')):
