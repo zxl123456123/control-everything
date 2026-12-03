@@ -2,14 +2,18 @@
 
 import json
 import logging
+import random
 import threading
 
 from control_everything.input_validation import ProfileError
+from control_everything.workspace.automation_config import (
+    AGENT, CONSUMER_ALERT_AFTER, CONSUMER_BACKOFF_CAP_SECONDS, IMPLEMENT_MODEL, PLAN_MODEL,
+    STAGE_TIMEOUT_SECONDS, stage_age_seconds)
 from control_everything.workspace.automation_launch import AutomationLaunch, READ_ONLY_REFUSALS
 from control_everything.workspace.automation_events import apply_feishu_assignments
 from control_everything.workspace.automation_human_decisions import (
     acceptance_card, apply_acceptance_decisions, apply_plan_choices, apply_plan_clarifications,
-    apply_plan_releases, integration_failure_card, is_plan_release,
+    apply_plan_releases, apply_stage_actions, command_denial_card, integration_failure_card, is_plan_release,
     busy_card, callback_card, changed_plan_card, checker_card, directory_card, evidence_card,
     refusal_card,
     independent_review_card,
@@ -23,8 +27,9 @@ from control_everything.workspace.automation_human_decisions import (
     rejection_card, repair_budget_card,
     unavailable_card,
     requirement_card, target_wait_card,
+    stage_timeout_card,
     sync_acceptance_cards, verification_card, waiting_card)
-from control_everything.workspace.automation_flow import SCOPE_FIELDS, code_review_matches
+from control_everything.workspace.automation_flow import LEASE_SECONDS, SCOPE_FIELDS, code_review_matches
 from control_everything.workspace.automation_planning import (
     IMPLEMENT_DECISION_PROMPT, PLAN_DECISION_PROMPT, implementation_decision, planning_outcome, read_plan,
 )
@@ -44,6 +49,9 @@ class AutomationConsumer:
         self.recover_integration = recover_integration
         self.on_wait = on_wait
         self.prepare_integration = prepare_integration
+        self.stage_timeout = STAGE_TIMEOUT_SECONDS
+        self.verify_renew_interval = max(1, LEASE_SECONDS / 3)
+        self._denial_sent = set()
 
     def run_once(self, *, cancel_event=None):
         if cancel_event is not None and cancel_event.is_set():
@@ -52,6 +60,8 @@ class AutomationConsumer:
         self.lease = lease
         if lease is None:
             return None
+        for pending in self.queue.pending_cancels(lease):
+            self._complete_cancel(lease, pending)
         if self.check_verification is not None:
             for item in self.queue.awaiting_evidence():
                 try:
@@ -89,7 +99,8 @@ class AutomationConsumer:
                     sync_acceptance_cards(self.queue.store, binding, self.on_wait)
                 except Exception as error:
                     logging.getLogger(__name__).warning('Automation acceptance card sync failed: %s', type(error).__name__)
-            apply_feishu_assignments(self.queue.store, binding)
+            apply_stage_actions(self.queue.store, self, binding)
+            apply_feishu_assignments(self.queue.store, binding, on_deny=self._deny_command)
         if self.on_wait is not None:
             pending = self.queue.pending_card()
             if pending is not None:
@@ -157,7 +168,7 @@ class AutomationConsumer:
                 intent, answers = self._planning_intent(verify)
                 try:
                     return self.queue.reserve_change_repair(lease, view['flow']['id'], view['flow']['revision'], {**intent,
-                        'params': {**scope, 'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+                        'params': {**scope, 'contractVersion': 1, 'agent': AGENT, 'model': IMPLEMENT_MODEL,
                                    'prompt': prompt + answers + IMPLEMENT_DECISION_PROMPT},
                         'verification': verify['request']['verification']})
                 except ProfileError as error:
@@ -170,6 +181,10 @@ class AutomationConsumer:
                 continue
             if view['flow']['status'] != 'running':
                 return view
+            if (step['kind'] not in ('prepare', 'verify', 'integrate')
+                    and step['status'] in ('dispatching', 'running')
+                    and stage_age_seconds(step) >= self.stage_timeout):
+                return self._stage_timeout(lease, step)
             problem = self.queue.check_current(lease, step)
             if problem:
                 return self._wait(lease, step, {'reason': problem})
@@ -290,6 +305,8 @@ class AutomationConsumer:
             if flow['status'] == 'awaiting_acceptance':
                 approval = self.prepare_integration(flow) if self.prepare_integration else None
                 card = acceptance_card(flow, approval=approval, delivery=view['delivery'])
+            elif (flow.get('attention') or {}).get('reason') in ('stage_timeout', 'cancel_unconfirmed'):
+                card = stage_timeout_card(flow)
             else:
                 card = waiting_card(flow)
             reply = self.on_wait(card)
@@ -365,7 +382,8 @@ class AutomationConsumer:
             self.queue.renew(lease)
             step = self.queue.record(lease, step, 'dispatching')
             try:
-                result = self.verification(step, view['flow'])
+                result = self._while_leased(lease, lambda: self.verification(step, view['flow']),
+                                             cancel_event=cancel_event)
                 receipt = result['receipt']
                 status = ('completed' if receipt['status'] == 'passed' and receipt['exit_code'] == 0
                           and receipt['source_changed'] is False else
@@ -419,7 +437,7 @@ class AutomationConsumer:
         intent, answers = self._planning_intent(step)
         try:
             return self.queue.reserve_repair(lease, step, {**references, **intent, 'params': {**scope,
-                'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+                'contractVersion': 1, 'agent': AGENT, 'model': IMPLEMENT_MODEL,
                 'prompt': prompt + answers + IMPLEMENT_DECISION_PROMPT}, 'verification': step['request']['verification'],
                 'requires_code_review': step['request'].get('requires_code_review') is True})
         except ProfileError as error:
@@ -446,7 +464,7 @@ class AutomationConsumer:
         intent, answers = self._planning_intent(verify)
         try:
             return self.queue.reserve_repair(lease, step, {**references, **intent, 'params': {**scope,
-                'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+                'contractVersion': 1, 'agent': AGENT, 'model': IMPLEMENT_MODEL,
                 'prompt': prompt + answers + IMPLEMENT_DECISION_PROMPT},
                 'verification': verify['request']['verification'], 'requires_code_review': True})
         except ProfileError as error:
@@ -502,7 +520,7 @@ class AutomationConsumer:
                                    ('requirement_revision', 'brief_revision', 'policy_version')}}
         intent, answers = self._planning_intent(step)
         return self.queue.release_reviewed_plan(lease, flow_id, {**references, **intent, 'params': {**scope,
-            'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+            'contractVersion': 1, 'agent': AGENT, 'model': IMPLEMENT_MODEL,
             'prompt': prompt + answers + IMPLEMENT_DECISION_PROMPT}}, release_receipt=message.get('release_receipt'))
 
     def select_plan_option(self, choice, actor, trusted, binding):
@@ -568,7 +586,7 @@ class AutomationConsumer:
                             'implement_hash': digest(implement['result']['text'])}))
         scope = step['request']['scope']
         return self.queue.reserve_next(lease, step, 'code_review', {
-            'params': {**scope, 'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6-astra',
+            'params': {**scope, 'contractVersion': 1, 'agent': AGENT, 'model': PLAN_MODEL,
                        'readOnly': True, 'prompt': prompt},
             'verify_step_id': step['id'], 'implement_step_id': implement['id'],
             'implement_hash': digest(implement['result']['text']),
@@ -623,7 +641,7 @@ class AutomationConsumer:
         prompt += PLAN_DECISION_PROMPT
         if extra:
             prompt += '\nOriginal results: ' + packed(extra)
-        request = {'params': {**scope, 'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6-astra', 'readOnly': True,
+        request = {'params': {**scope, 'contractVersion': 1, 'agent': AGENT, 'model': PLAN_MODEL, 'readOnly': True,
                               'prompt': prompt}, 'plan_attempt': attempt}
         if kind == 'plan_review':
             request['review_of'] = {'step_id': step['id'], 'text_sha256': digest(step['result']['text'])}
@@ -713,17 +731,93 @@ class AutomationConsumer:
         references = {key: attention[key] for key in ('plan_step_id', 'review_step_id', 'plan_hash', 'review_hash', 'versions')}
         intent, answers = self._planning_intent(step)
         return self.queue.reserve_next(lease, step, 'implement', {**references, **intent, 'params': {**scope,
-            'contractVersion': 1, 'agent': 'codex', 'model': 'gpt-6.1-sol',
+            'contractVersion': 1, 'agent': AGENT, 'model': IMPLEMENT_MODEL,
             'prompt': prompt + answers + IMPLEMENT_DECISION_PROMPT}}, writes_project=True)
 
 
+    def _while_leased(self, lease, fn, *, cancel_event=None):
+        """Run a blocking call without letting the owner lease expire."""
+        done = threading.Event()
+        box = {}
+
+        def run():
+            try:
+                box['value'] = fn()
+            except Exception as error:
+                box['error'] = error
+            finally:
+                done.set()
+
+        worker = threading.Thread(target=run, name='automation-leased-call', daemon=True)
+        worker.start()
+        renew_error = None
+        while not done.wait(self.verify_renew_interval):
+            if cancel_event is not None and cancel_event.is_set():
+                continue
+            try:
+                self.queue.renew(lease)
+            except Exception as error:
+                renew_error = error
+                break
+        worker.join(timeout=1)
+        if renew_error is not None:
+            raise renew_error
+        if 'error' in box:
+            raise box['error']
+        return box.get('value')
+
+    def _stage_timeout(self, lease, step):
+        view = self.queue.hold_for_stage_timeout(lease, step)
+        if self.on_wait is not None:
+            self._publish_pending_card(view)
+        return view
+
+    def _deny_command(self, info):
+        event_id = info.get('event_id')
+        if not event_id or event_id in self._denial_sent or self.on_wait is None:
+            return
+        try:
+            self.on_wait(command_denial_card(info))
+        except Exception as error:
+            logging.getLogger(__name__).error('Automation command denial failed: %s', type(error).__name__)
+            return
+        self._denial_sent.add(event_id)
+
+    def retry_stage(self, action):
+        return self.queue.resume_timed_out_stage(
+            self.lease, action['flow_id'], action['step_id'], action['requirement_revision'])
+
+    def cancel_stage(self, action):
+        started = self.queue.begin_stage_cancel(
+            self.lease, action['flow_id'], action['step_id'], action['requirement_revision'])
+        if not started or started.get('done'):
+            return started
+        return self._complete_cancel(self.lease, started)
+
+    def _complete_cancel(self, lease, view):
+        step = view.get('step') or {}
+        binding = step.get('binding') or {}
+        stop = getattr(self.adapter, 'stop', None)
+        if binding and callable(stop):
+            try:
+                stop(binding)
+            except Exception as error:
+                failed = self.queue.fail_stage_cancel(lease, step, type(error).__name__)
+                if failed is not None and self.on_wait is not None:
+                    self._publish_pending_card(failed)
+                return failed
+        return self.queue.finish_stage_cancel(lease, step)
+
+
 class AutomationConsumerService:
-    """One cooperatively stopped worker; production assembly is a separate slice."""
+    """One cooperatively stopped worker. Unexpected errors back off instead of exiting."""
     def __init__(self, consumer):
         self.consumer = consumer
         self.stop_event, self.wake_event = threading.Event(), threading.Event()
         self.thread = None
         self.last_error = None
+        self.consecutive_failures = 0
+        self.failure_backoff = None
 
     def start(self):
         if self.thread is not None or self.stop_event.is_set():
@@ -734,25 +828,56 @@ class AutomationConsumerService:
     def wake(self):
         self.wake_event.set()
 
+    def status(self):
+        alive = self.thread is not None and self.thread.is_alive() and not self.stop_event.is_set()
+        failures = self.consecutive_failures
+        return {'running': alive, 'healthy': alive and failures == 0 and self.last_error is None,
+                'last_error': self.last_error, 'consecutive_failures': failures,
+                'alert': failures >= CONSUMER_ALERT_AFTER}
+
+    def _note_failure(self, error):
+        self.last_error = type(error).__name__
+        self.consecutive_failures += 1
+        logging.getLogger(__name__).error('Automation consumer failed: %s', self.last_error)
+        if self.consecutive_failures == CONSUMER_ALERT_AFTER:
+            logging.getLogger(__name__).error('automation_consumer_unhealthy: %s', self.last_error)
+
+    def _failure_delay(self):
+        if self.failure_backoff is not None:
+            return self.failure_backoff(self.consecutive_failures)
+        step = min(self.consecutive_failures, 5)
+        base = min(CONSUMER_BACKOFF_CAP_SECONDS, 2 ** step)
+        return base + random.random() * min(1.0, base * 0.25)
+
     def _run(self):
         while not self.stop_event.is_set():
             self.wake_event.clear()
             if self.stop_event.is_set():
                 break
+            failed = False
             try:
                 self.consumer.run_once(cancel_event=self.stop_event)
             except ProfileError as error:
                 if str(error) == 'automation_owner_lost':
                     self.consumer.lease = None
                 else:
-                    self.last_error = type(error).__name__
-                    logging.getLogger(__name__).error('Automation consumer failed: %s', self.last_error)
-                    break
+                    self._note_failure(error)
+                    failed = True
             except Exception as error:
-                self.last_error = type(error).__name__
-                logging.getLogger(__name__).error('Automation consumer failed: %s', self.last_error)
+                self._note_failure(error)
+                failed = True
+            else:
+                if self.consecutive_failures:
+                    logging.getLogger(__name__).info('Automation consumer recovered after %s failures',
+                                                     self.consecutive_failures)
+                self.consecutive_failures = 0
+                self.last_error = None
+            if self.stop_event.is_set():
                 break
-            self.wake_event.wait(1)
+            if failed:
+                self.stop_event.wait(self._failure_delay())
+            else:
+                self.wake_event.wait(1)
 
     def close(self):
         self.stop_event.set()

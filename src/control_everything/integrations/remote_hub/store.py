@@ -14,7 +14,7 @@ import uuid
 from .identity import HubError
 
 RECOVERABLE = ("pending", "provisioned", "online", "offline")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 # Heartbeat freshness window shared with the browser authorization path.
 ONLINE_WINDOW = 45
 # Copy of a pre-account-id database, written next to it before the first v3 migration.
@@ -23,6 +23,7 @@ MAILBOX_BACKUP_SUFFIX = ".pre-automation-inbox"
 IDENTITY_SEND_BACKUP_SUFFIX = ".pre-identity-send"
 CARD_BACKUP_SUFFIX = ".pre-outbound-card"
 LEASE_BACKUP_SUFFIX = ".pre-outbound-lease"
+RELIABILITY_BACKUP_SUFFIX = ".pre-automation-reliability"
 # v6 introduced the queue without a claim lease. Fresh databases use the current table instead.
 _OUTBOUND_V6 = """CREATE TABLE automation_outbound_cards(
         id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL, producer_id TEXT NOT NULL,
@@ -65,11 +66,13 @@ _TABLES = {
         id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL, producer_id TEXT NOT NULL,
         flow_id TEXT NOT NULL, requirement_revision INTEGER NOT NULL, card_json TEXT NOT NULL,
         message_id TEXT, lease_id TEXT, leased_at REAL, created_at REAL NOT NULL,
+        send_attempts INTEGER NOT NULL DEFAULT 0, last_failure TEXT, abandoned_at REAL,
         UNIQUE(device_id, flow_id, requirement_revision))""",
     "automation_inbox": """CREATE TABLE automation_inbox(id TEXT PRIMARY KEY NOT NULL,
         source TEXT NOT NULL, event_id TEXT NOT NULL, device_id TEXT NOT NULL REFERENCES devices(device_id),
         generation INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at REAL NOT NULL,
         lease_id TEXT, lease_until REAL, lease_revision INTEGER, acknowledged_at REAL,
+        dead_lettered_at REAL, dead_letter_reason TEXT,
         UNIQUE(source,event_id))""",
 }
 _INDEXES = (
@@ -133,9 +136,10 @@ class RemoteHubStore:
                 row = source.execute("SELECT version FROM schema_version").fetchone()
             except sqlite3.OperationalError:
                 return
-            if row is None or row[0] not in (1, 2, 3, 4, 5, 6):
+            if row is None or row[0] not in (1, 2, 3, 4, 5, 6, 7):
                 return
-            target_path = self.path + (LEASE_BACKUP_SUFFIX if row[0] == 6 else
+            target_path = self.path + (RELIABILITY_BACKUP_SUFFIX if row[0] == 7 else
+                                       LEASE_BACKUP_SUFFIX if row[0] == 6 else
                                        CARD_BACKUP_SUFFIX if row[0] == 5 else
                                        IDENTITY_SEND_BACKUP_SUFFIX if row[0] == 4 else
                                        MAILBOX_BACKUP_SUFFIX if row[0] == 3 else BACKUP_SUFFIX)
@@ -156,7 +160,7 @@ class RemoteHubStore:
     def _migrate(db):
         """Forward-only migrations in the caller's single transaction; a newer version is refused."""
         version = db.execute("SELECT version FROM schema_version").fetchall()[0][0]
-        if version not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+        if version not in (1, 2, 3, 4, 5, 6, 7, SCHEMA_VERSION):
             raise ValueError("unsupported_hub_schema")
         if version == 1:
             # v2: nullable mobile-facing metadata. Existing rows stay valid with NULLs.
@@ -187,6 +191,20 @@ class RemoteHubStore:
             db.execute("ALTER TABLE automation_outbound_cards ADD COLUMN lease_id TEXT")
             db.execute("ALTER TABLE automation_outbound_cards ADD COLUMN leased_at REAL")
             db.execute("UPDATE schema_version SET version=7")
+            version = 7
+        if version == 7:
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'send_attempts', 'INTEGER NOT NULL DEFAULT 0')
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'last_failure', 'TEXT')
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'abandoned_at', 'REAL')
+            RemoteHubStore._add_column(db, 'automation_inbox', 'dead_lettered_at', 'REAL')
+            RemoteHubStore._add_column(db, 'automation_inbox', 'dead_letter_reason', 'TEXT')
+            db.execute("UPDATE schema_version SET version=8")
+
+    @staticmethod
+    def _add_column(db, table, name, declaration):
+        present = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+        if name not in present:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {declaration}')
 
     @staticmethod
     def _migrate_account_ids(db):

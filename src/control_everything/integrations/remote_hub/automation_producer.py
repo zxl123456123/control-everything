@@ -105,7 +105,8 @@ class AutomationProducers:
 
     def receive(self, mailbox, token, body):
         fields = {'producer_id', 'event_id', 'chat_id', 'message_id', 'actor_open_id'}
-        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice', 'plan_clarification')
+        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice',
+                   'plan_clarification', 'stage_action')
         if (type(body) is not dict or not any(set(body) == fields | {action} for action in actions)
                 or not _text(body['producer_id'])):
             raise HubError('invalid_request_fields', 400)
@@ -152,6 +153,15 @@ class AutomationProducers:
                     or any(not _text(value) for value in binding.values())
                     or binding['namespace'] != 'control-everything.identity.v1'):
                 raise HubError('invalid_producer_binding', 400)
+        elif 'stage_action' in body:
+            stage = body['stage_action']
+            stage_fields = {'namespace', 'task_id', 'flow_id', 'step_id', 'requirement_revision', 'action'}
+            if (type(stage) is not dict or set(stage) != stage_fields
+                    or stage['namespace'] != 'control-everything.automation.v1'
+                    or stage['action'] not in ('retry', 'cancel')
+                    or any(not _text(stage[key]) for key in ('task_id', 'flow_id', 'step_id'))
+                    or type(stage['requirement_revision']) is not int or stage['requirement_revision'] < 0):
+                raise HubError('invalid_producer_decision', 400)
         else:
             decision = body['decision']
             decision_fields = {'namespace', 'decision_id', 'task_id', 'delivery_id', 'expected_revision',
@@ -178,6 +188,9 @@ class AutomationProducers:
         elif 'assignment' in body:
             payload.update(kind='feishu_assignment', producer_id=config['producer_id'],
                            assignment=dict(assignment))
+        elif 'stage_action' in body:
+            payload.update(kind='feishu_stage_action', producer_id=config['producer_id'],
+                           stage_action=dict(stage))
         elif 'new_task' in body:
             payload.update(kind='feishu_new_task', producer_id=config['producer_id'], assignment=dict(assignment))
         elif 'plan_choice' in body:
