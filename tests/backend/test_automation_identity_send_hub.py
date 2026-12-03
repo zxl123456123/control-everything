@@ -79,7 +79,7 @@ class IdentitySendTests(unittest.TestCase):
             self.assertNotIn('lease_id', names)
             self.assertEqual(backup.execute("SELECT id FROM automation_outbound_cards").fetchone()[0], 'card-v6')
         with store.transaction() as db:
-            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 7)
+            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 8)
             row = db.execute('SELECT card_json, lease_id, message_id FROM automation_outbound_cards WHERE id=?',
                              ('card-v6',)).fetchone()
             self.assertEqual((row['card_json'], row['lease_id'], row['message_id']), ('{"kept":true}', None, None))
@@ -102,7 +102,7 @@ class IdentitySendTests(unittest.TestCase):
             db.execute('UPDATE schema_version SET version=4')
         store = RemoteHubStore(path)
         with store.transaction() as db:
-            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 7)
+            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 8)
             self.assertEqual([tuple(row) for row in db.execute('SELECT * FROM automation_inbox')], before)
         with closing(sqlite3.connect(path + IDENTITY_SEND_BACKUP_SUFFIX)) as backup:
             self.assertEqual(backup.execute('SELECT version FROM schema_version').fetchone()[0], 4)

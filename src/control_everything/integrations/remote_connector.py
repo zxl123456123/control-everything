@@ -392,6 +392,18 @@ def _parse_identity_send_status(value, challenge_id, expected=None):
             'expires_at': value['expires_at'], 'context': context, 'message_id': message_id}
 
 
+def _mailbox_messages(response):
+    if not isinstance(response, dict):
+        raise ValueError('remote_mailbox_response_invalid')
+    if set(response) == {'message'}:
+        return [] if response['message'] is None else [response['message']]
+    if (set(response) == {'message', 'messages'} and isinstance(response.get('messages'), list)
+            and ((response['message'] is None and not response['messages'])
+                 or (response['messages'] and response['messages'][0] == response['message']))):
+        return list(response['messages'])
+    raise ValueError('remote_mailbox_response_invalid')
+
+
 class RemoteConnector:
     def __init__(self, config, store, *, peer=None, keys=None, tunnel_factory=RemoteTunnel,
                  now=time.monotonic, on_revoked=None, mailbox_sink=None):
@@ -902,33 +914,48 @@ class RemoteConnector:
         ack = None
         try:
             ack = self.mailbox_sink.pending_ack(binding)
+            messages = []
             if ack is None:
-                response = self.peer.request('POST', '/remote/desktop/automation/claim', {},
+                response = self.peer.request('POST', '/remote/desktop/automation/claim', {'limit': 8},
                                              credential['control_token'])
                 if not current():
                     return
-                if set(response) != {'message'}:
-                    raise ValueError('remote_mailbox_response_invalid')
-                if response['message'] is None:
+                messages = _mailbox_messages(response)
+                if not messages:
                     self.mailbox_code = None
                     return
-                ack = self.mailbox_sink.receive(binding, response['message'])['ack']
-                wake = getattr(self, 'on_mailbox', None)
-                if callable(wake):
+            else:
+                messages = [None]
+            for message in messages:
+                if not current():
+                    return
+                if ack is None:
                     try:
-                        wake()
-                    except Exception:
-                        self.mailbox_code = 'remote_mailbox_wake_failed'
-            if not current():
-                return
-            response = self.peer.request('POST', '/remote/desktop/automation/ack', ack,
-                                         credential['control_token'])
-            if not current():
-                return
-            if response != {'id': ack['message_id'], 'state': 'acknowledged'}:
-                raise ValueError('remote_mailbox_response_invalid')
-            self.mailbox_sink.acknowledge(binding, ack['message_id'], ack['lease_id'])
-            self.mailbox_code = None
+                        ack = self.mailbox_sink.receive(binding, message)['ack']
+                    except ValueError as error:
+                        if str(error) in ('remote_mailbox_conflict', 'remote_mailbox_message_invalid'):
+                            self._dead_letter(credential, message, str(error))
+                            self.mailbox_code = 'remote_mailbox_dead_lettered'
+                            ack = None
+                            continue
+                        raise
+                    wake = getattr(self, 'on_mailbox', None)
+                    if callable(wake):
+                        try:
+                            wake()
+                        except Exception:
+                            self.mailbox_code = 'remote_mailbox_wake_failed'
+                if not current():
+                    return
+                response = self.peer.request('POST', '/remote/desktop/automation/ack', ack,
+                                             credential['control_token'])
+                if not current():
+                    return
+                if response != {'id': ack['message_id'], 'state': 'acknowledged'}:
+                    raise ValueError('remote_mailbox_response_invalid')
+                self.mailbox_sink.acknowledge(binding, ack['message_id'], ack['lease_id'])
+                self.mailbox_code = None
+                ack = None
         except ConnectorError as error:
             if error.status in (401, 403, 410):
                 raise
@@ -942,6 +969,15 @@ class RemoteConnector:
         except Exception:
             # Receipt failure must not tear down a healthy tunnel or expose message data.
             self.mailbox_code = 'remote_mailbox_receipt_failed'
+
+    def _dead_letter(self, credential, message, reason):
+        if not isinstance(message, dict) or not isinstance(message.get('id'), str) or not isinstance(message.get('lease_id'), str):
+            raise ValueError('remote_mailbox_message_invalid')
+        response = self.peer.request('POST', '/remote/desktop/automation/reject',
+                                     {'message_id': message['id'], 'lease_id': message['lease_id'], 'reason': reason},
+                                     credential['control_token'])
+        if response != {'id': message['id'], 'state': 'dead_lettered'}:
+            raise ValueError('remote_mailbox_response_invalid')
 
     def _tunnel_config(self, config):
         host, user, port = config["ssh"]["host"], config["ssh"]["user"], config["ssh"]["port"]

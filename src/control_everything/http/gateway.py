@@ -356,6 +356,12 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
         if path.path == "/health" and not path.query:
             return self.reply(200, {"app": APP, "protocol_version": 1})
+        if path.path == "/api/automation/status" and not path.query:
+            service = self.server.__dict__.get("automation_consumer_service")
+            if service is None or not hasattr(service, "status"):
+                return self.reply(200, {"running": False, "healthy": False, "last_error": None,
+                                         "consecutive_failures": 0, "alert": False})
+            return self.reply(200, service.status())
         if path.path == "/progress" and not path.query and self.profile() is not None:
             self.send_response(302)
             self.send_header("Location", "/studio#projects")

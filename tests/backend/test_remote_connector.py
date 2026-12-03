@@ -543,6 +543,44 @@ class ConnectorTests(unittest.TestCase):
         self.connector.connect(8766, 12345)
         self.connector.on_mailbox.assert_not_called()
 
+    def test_conflict_is_dead_lettered_and_the_next_message_is_acked(self):
+        self.authorize()
+        self.connector.confirm()
+        sink = Mock()
+        sink.pending_ack.return_value = None
+
+        def receive(binding, message):
+            if message['id'] == 'poison':
+                raise ValueError('remote_mailbox_conflict')
+            return {'ack': {'message_id': message['id'], 'lease_id': message['lease_id']}}
+
+        sink.receive.side_effect = receive
+        self.connector.mailbox_sink = sink
+        original = self.peer.request
+        calls = []
+
+        def request(method, path, body=None, token=None, **kwargs):
+            if path.endswith('/automation/claim'):
+                calls.append(('claim', body.get('limit')))
+                poison = {'id': 'poison', 'lease_id': 'lease-poison', 'source': 's', 'event_id': 'e',
+                          'payload': {}, 'lease_expires_at': 1}
+                nxt = {'id': 'next', 'lease_id': 'lease-next', 'source': 's', 'event_id': 'f',
+                       'payload': {}, 'lease_expires_at': 1}
+                return {'message': poison, 'messages': [poison, nxt]}
+            if path.endswith('/automation/reject'):
+                calls.append(('reject', body['reason']))
+                return {'id': body['message_id'], 'state': 'dead_lettered'}
+            if path.endswith('/automation/ack'):
+                calls.append(('ack', body['message_id']))
+                return {'id': body['message_id'], 'state': 'acknowledged'}
+            return original(method, path, body, token, **kwargs)
+
+        self.peer.request = request
+        status = self.connector.connect(8766, 12345)
+        self.assertEqual(status['state'], 'online')
+        self.assertEqual(calls, [('claim', 8), ('reject', 'remote_mailbox_conflict'), ('ack', 'next')])
+        sink.acknowledge.assert_called_once()
+
     def test_received_mailbox_wakes_the_consumer_once(self):
         self.authorize()
         self.connector.confirm()

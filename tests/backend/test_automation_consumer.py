@@ -67,6 +67,55 @@ class ConsumerTests(AutomationQueueFixture):
                 flow_id = connection.execute('SELECT id FROM automation_flows').fetchone()[0]
             return self.queue._view(connection, flow_id)
 
+    def test_stage_timeout_can_resume_or_cancel_the_same_step(self):
+        from datetime import datetime, timedelta, timezone
+
+        def observe(binding, **kwargs):
+            reply = copy.deepcopy(self.host.reply)
+            reply['binding'] = copy.deepcopy(binding)
+            reply['status']['state'] = 'running'
+            return reply
+
+        self.host.observe = observe
+        cards = []
+        self.consumer.on_wait = cards.append
+        self.consumer.stage_timeout = 30 * 60
+        running = None
+        for _ in range(8):
+            self.consumer.run_once()
+            with self.profile.store.connection() as connection:
+                running = connection.execute(
+                    "SELECT id,flow_id FROM automation_steps WHERE status='running'").fetchone()
+            if running:
+                break
+        self.assertIsNotNone(running)
+        old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        with self.profile.store.connection() as connection:
+            connection.execute('UPDATE automation_steps SET updated_at=? WHERE id=?', (old, running['id']))
+        self.consumer.stage_timeout = 60
+        self.consumer.run_once()
+        with self.profile.store.connection() as connection:
+            view = self.queue._view(connection, running['flow_id'])
+        self.assertEqual(view['flow']['status'], 'waiting_external')
+        self.assertEqual(view['flow']['attention']['reason'], 'stage_timeout')
+        buttons = [element for element in cards[-1]['body']['elements'] if element.get('tag') == 'button']
+        self.assertEqual([button['value']['action'] for button in buttons], ['retry', 'cancel'])
+        self.assertNotIn('argv', buttons[0]['value'])
+        resumed = self.consumer.retry_stage(buttons[0]['value'])
+        self.assertEqual(resumed['flow']['status'], 'running')
+        self.assertEqual(resumed['step']['id'], running['id'])
+        attention = {**view['flow']['attention'], 'card_retry_at': 0}
+        with self.profile.store.connection() as connection:
+            connection.execute("UPDATE automation_flows SET status='waiting_external',attention_json=? WHERE id=?",
+                               (json.dumps(attention, ensure_ascii=False), running['flow_id']))
+        stopped = []
+        self.host.stop = stopped.append
+        cancelled = self.consumer.cancel_stage(buttons[1]['value'])
+        self.assertEqual(cancelled['flow']['status'], 'cancelled')
+        self.assertEqual(cancelled['step']['status'], 'cancelled')
+        self.assertEqual(cancelled['step']['id'], running['id'])
+        self.assertTrue(stopped)
+
     def test_small_implementation_is_unverified_and_restart_does_not_call(self):
         cards = []
         self.consumer.on_wait = cards.append

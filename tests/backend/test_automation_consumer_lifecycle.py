@@ -42,13 +42,27 @@ class ConsumerLifecycleTests(AutomationQueueFixture):
         with self.profile.store.connection() as connection:
             self.assertEqual(connection.execute('SELECT status FROM automation_steps').fetchone()[0], 'unknown')
 
-    def test_unexpected_error_stops_and_is_observable(self):
-        self.consumer.run_once = lambda **kwargs: (_ for _ in ()).throw(RuntimeError('synthetic'))
-        with self.assertLogs('control_everything.workspace.automation_consumer', level='ERROR'):
+    def test_unexpected_error_backs_off_and_stays_observable(self):
+        import time
+        calls = {'n': 0}
+
+        def run_once(**kwargs):
+            calls['n'] += 1
+            if calls['n'] < 4:
+                raise RuntimeError('synthetic')
+
+        self.consumer.run_once = run_once
+        self.service.failure_backoff = lambda failures: 0.01
+        with self.assertLogs('control_everything.workspace.automation_consumer', level='ERROR') as logs:
             self.service.start()
-            self.service.thread.join(1)
-        self.assertFalse(self.service.thread.is_alive())
-        self.assertEqual(self.service.last_error, 'RuntimeError')
+            deadline = time.time() + 1
+            while time.time() < deadline and self.service.consecutive_failures != 0:
+                time.sleep(0.01)
+        self.assertTrue(self.service.thread.is_alive())
+        self.assertGreaterEqual(calls['n'], 4)
+        self.assertIsNone(self.service.last_error)
+        self.assertEqual(self.service.status()['healthy'], True)
+        self.assertTrue(any('automation_consumer_unhealthy' in message for message in logs.output))
 
     def test_lost_owner_close_does_not_release_replacement(self):
         lease = self.queue.acquire()

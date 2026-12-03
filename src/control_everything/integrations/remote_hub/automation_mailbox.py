@@ -50,22 +50,32 @@ class AutomationMailbox:
         self.store.require_account_member(db, device['account_id'])
         return device
 
-    def claim(self, token):
-        """Lease one envelope; a lost response can replay after the lease expires."""
+    def claim(self, token, limit=1):
+        """Lease up to limit envelopes. A lost response can replay after the lease expires.
+
+        Dead-lettered rows are skipped so one deterministic rejection cannot block the queue.
+        """
+        if type(limit) is not int or not 1 <= limit <= 8:
+            raise HubError('invalid_mailbox_message', 400)
         with self.store.transaction() as db:
             device = self._control(db, token)
             now = self.store.clock()
-            row = db.execute('SELECT * FROM automation_inbox WHERE device_id=? AND generation=? '
-                             'AND acknowledged_at IS NULL AND (lease_until IS NULL OR lease_until<=? OR lease_revision!=?) '
-                             'ORDER BY created_at,id LIMIT 1',
-                             (device['device_id'], device['generation'], now, device['credential_revision'])).fetchone()
-            if row is None:
-                return None
-            lease_id, expires = secrets.token_urlsafe(32), now + 30
-            db.execute('UPDATE automation_inbox SET lease_id=?,lease_until=?,lease_revision=? WHERE id=?',
-                       (lease_id, expires, device['credential_revision'], row['id']))
-            return {'id': row['id'], 'source': row['source'], 'event_id': row['event_id'],
-                    'payload': json.loads(row['payload_json']), 'lease_id': lease_id, 'lease_expires_at': expires}
+            rows = db.execute('SELECT * FROM automation_inbox WHERE device_id=? AND generation=? '
+                              'AND acknowledged_at IS NULL AND dead_lettered_at IS NULL '
+                              'AND (lease_until IS NULL OR lease_until<=? OR lease_revision!=?) '
+                              'ORDER BY created_at,id LIMIT ?',
+                              (device['device_id'], device['generation'], now, device['credential_revision'], limit)).fetchall()
+            claimed = []
+            for row in rows:
+                lease_id, expires = secrets.token_urlsafe(32), now + 30
+                db.execute('UPDATE automation_inbox SET lease_id=?,lease_until=?,lease_revision=? WHERE id=?',
+                           (lease_id, expires, device['credential_revision'], row['id']))
+                claimed.append({'id': row['id'], 'source': row['source'], 'event_id': row['event_id'],
+                                'payload': json.loads(row['payload_json']), 'lease_id': lease_id,
+                                'lease_expires_at': expires})
+            if limit == 1:
+                return claimed[0] if claimed else None
+            return claimed
 
     def acknowledge(self, token, message_id, lease_id):
         """Confirm durable local receipt, not business approval or successful execution."""
@@ -77,9 +87,32 @@ class AutomationMailbox:
                              (message_id, device['device_id'], device['generation'])).fetchone()
             if row is None or row['lease_id'] != lease_id or row['lease_revision'] != device['credential_revision']:
                 raise HubError('mailbox_lease_changed', 409)
+            if row['dead_lettered_at'] is not None:
+                raise HubError('mailbox_lease_changed', 409)
             if row['acknowledged_at'] is None:
                 now = self.store.clock()
                 if row['lease_until'] is None or row['lease_until'] <= now:
                     raise HubError('mailbox_lease_expired', 409)
                 db.execute('UPDATE automation_inbox SET acknowledged_at=? WHERE id=?', (now, message_id))
             return {'id': message_id, 'state': 'acknowledged'}
+
+    def reject(self, token, message_id, lease_id, reason):
+        """Park a deterministic rejection so later messages can be claimed."""
+        if (any(not isinstance(value, str) or not value or len(value) > 128 for value in (message_id, lease_id))
+                or reason not in ('remote_mailbox_conflict', 'remote_mailbox_message_invalid')):
+            raise HubError('invalid_mailbox_ack', 400)
+        with self.store.transaction() as db:
+            device = self._control(db, token)
+            row = db.execute('SELECT * FROM automation_inbox WHERE id=? AND device_id=? AND generation=?',
+                             (message_id, device['device_id'], device['generation'])).fetchone()
+            if row is None or row['lease_id'] != lease_id or row['lease_revision'] != device['credential_revision']:
+                raise HubError('mailbox_lease_changed', 409)
+            if row['acknowledged_at'] is not None:
+                raise HubError('mailbox_lease_changed', 409)
+            if row['dead_lettered_at'] is None:
+                now = self.store.clock()
+                if row['lease_until'] is None or row['lease_until'] <= now:
+                    raise HubError('mailbox_lease_expired', 409)
+                db.execute('UPDATE automation_inbox SET dead_lettered_at=?,dead_letter_reason=? WHERE id=?',
+                           (now, reason, message_id))
+            return {'id': message_id, 'state': 'dead_lettered'}

@@ -521,3 +521,30 @@ class AutomationProducerHTTPTests(unittest.TestCase):
                     self.assertEqual(content, b'')
             finally:
                 connection.close()
+
+    def test_waiting_card_reclaims_after_the_lease_and_then_stops(self):
+        from control_everything.integrations.remote_hub.service import _CARD_LEASE_SECONDS, _CARD_SEND_ATTEMPTS
+        value = {'namespace': 'control-everything.automation.v1', 'task_id': 'task', 'flow_id': 'flow-retry',
+                 'requirement_revision': 3, 'reason': 'human_decision_required'}
+        card = {'schema': '2.0', 'body': {'elements': [{'tag': 'markdown', 'content': '等待'},
+                                                       {'tag': 'button', 'value': value}]}}
+        stored = self.request('/remote/desktop/automation/card', card)
+        self.assertEqual(stored[0], 200)
+        now = [self.hub.store.clock()]
+        self.hub.store.clock = lambda: now[0]
+        claim = '/remote/producer/automation/outbound/claim'
+        leases = []
+        for _ in range(_CARD_SEND_ATTEMPTS):
+            status, body, _ = self.request(claim, {'producer_id': 'producer-a'}, token=self.producer_token)
+            self.assertEqual(status, 200)
+            self.assertEqual(body['id'], stored[1]['id'])
+            leases.append(body['lease_id'])
+            now[0] += _CARD_LEASE_SECONDS + 1
+        with self.assertLogs('control_everything.integrations.remote_hub.service', level='ERROR') as logs:
+            exhausted = self.request(claim, {'producer_id': 'producer-a'}, token=self.producer_token)
+        self.assertIsNone(exhausted[1]['card'])
+        self.assertEqual(len(set(leases)), _CARD_SEND_ATTEMPTS)
+        self.assertTrue(any('automation_waiting_card_abandoned' in line for line in logs.output))
+        replay = self.request('/remote/desktop/automation/card', card)
+        self.assertEqual(replay[1]['state'], 'abandoned')
+        self.assertNotIn(card['body']['elements'][0]['content'], '\n'.join(logs.output))
