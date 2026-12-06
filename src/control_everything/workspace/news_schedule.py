@@ -4,6 +4,27 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 TOPICS = {'coding', 'agents', 'claude', 'models', 'tibo'}
+HOT_SCHEDULE = {'enabled': True, 'mode': 'daily', 'times': ['06:31'], 'timezone': 'Asia/Shanghai'}
+
+
+def hot_cutoff(now):
+    local = now.astimezone(ZoneInfo(HOT_SCHEDULE['timezone']))
+    return datetime.combine(local.date(), datetime.strptime(HOT_SCHEDULE['times'][0], '%H:%M').time(), local.tzinfo)
+
+
+def poll_slot(now):
+    utc = now.astimezone(timezone.utc)
+    return utc.replace(minute=(utc.minute // 30) * 30, second=0, microsecond=0).isoformat()
+
+
+def due_hot_date(now, status, *, retry=False):
+    local = now.astimezone(ZoneInfo(HOT_SCHEDULE['timezone']))
+    date = local.date().isoformat()
+    if local.strftime('%H:%M') < HOT_SCHEDULE['times'][0] or (status['date'] and status['date'] > date):
+        return None
+    if status['date'] == date and not (retry and status['state'] == 'failed'):
+        return None
+    return date
 
 
 def validate_schedule(value):

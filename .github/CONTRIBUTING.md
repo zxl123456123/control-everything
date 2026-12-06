@@ -186,7 +186,15 @@ python tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/pr
 
 入口先绑定平台端口，再显式准备自有运行时，获得确切 WebSocket 地址后才提供页面。打开 `http://127.0.0.1:8769/studio`；端口不决定环境继承，配置由服务启动方式决定，浏览器不持有owner凭据。退出时只回收本次管理的进程，失败保留证据。页面可打开不代表个人项目、模型付费调用、Android或自建账号现场已通过。
 
-`preview_studio.py` 仅供静态资源检查，不提供业务 API，页面会明确显示数据加载失败，不能将其作为融合验收。定向验证：
+在本地网关打开 `/studio#news`，工作台的「新闻」直接展示热点榜。点击事件可在工作台内查看代表报道、报道时间线和已有的每日热度记录，点击来源原文会另开窗口。「来源与更新」可管理本机订阅。`/hot` 提供同一期榜单的独立入口。
+
+本机网关每半小时调用 `ProfileFeedBatch` 读取启用的 RSS/Atom 和 Hacker News。`news_hot_history` 在当前 profile 中保存成功读取的报道和首次发现时间。每天北京时间 06:31 汇总前一日 06:31（含）到当日 06:31（不含）首次发现的文章，应用当前启用来源及其筛选规则。若网关晚于该时刻恢复，仍按同一窗口补发。有时间戳的报道按原文时间计算热度，缺少时间戳时使用首次发现时间。
+
+`workspace/news_hot.py` 从窗口内的候选中筛选近期 AI 报道，按规范化的原文链接去重，以标题和摘要的 TF-IDF 查找可能相关的报道，再比较标题中的动作、数字与文字重合情况来归并事件。近 48 小时内每个独立原文域名取最新一次报道，按 24 小时半衰期加权求和，最多展示十个事件。网关把榜单和事件详情保存在当前 profile 的 `news-reader/hot-editions.sqlite3`。当期窗口没有可用的来源记录时，页面可以继续显示已发布的一期和实际出榜日期。
+
+运行 `python tools/scripts/preview_studio.py --port 8786`，打开 `http://127.0.0.1:8786/hot` 可查看固定样本。此预览从 `web/workspace/hot-data.js`、`hot-story-data.json` 读取榜单与事件详情。验证每日更新请启动本地网关。
+
+`preview_studio.py` 也可用于 Studio 静态资源检查。Studio 依赖业务 API 的部分会显示数据加载失败。定向验证：
 
 ```powershell
 node --test tests/frontend/test_orca_surface.cjs
@@ -509,7 +517,7 @@ Ctrl+C 停网关即可停本批查询，原 Claude/SSH/Zellij 对话继续运行
 
 ### 新闻阅读器
 
-Studio 首页和手机顶部通过 `#news` 在当前工作台内打开新闻；`/news` 保留独立入口。新闻实例由 `news-surface.js` 挂载并保留阅读状态，来源设置由 `news-settings.js` 管理。旧 `news.ts/news.js` 与固定 RSS API 保持兼容；阅读展示在 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。隐藏蜘蛛只停止动画展示，不停止阅读或已启用的更新。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包，不作为 HTTP 静态文件提供；普通阅读和 RSS 无需 Node。
+Studio 首页和手机菜单通过 `#news` 进入每日热点榜，由 `news-surface.js` 挂载。工作台内的来源管理复用 `news-settings.js`。独立阅读器 `/news` 与固定 RSS API 供已有客户端使用，其阅读展示在 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包。普通阅读和 RSS 无需 Node。
 
 “来源与更新”支持内置来源启停、公开 HTTPS RSS/Atom/RSSHub 订阅地址、分组及包含/排除关键词。不连接私网、localhost、带凭据地址或自签名服务，不自动部署 RSSHub。筛选只影响阅读视图，停用来源保留旧内容；已读、收藏、归档仍使用当前浏览器按 reader 身份保存的阅读记录。订阅正文按源实际内容展示；摘要不会被标为全文，自定义来源不自动抓取任意网页正文。
 

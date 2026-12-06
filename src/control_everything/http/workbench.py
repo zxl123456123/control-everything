@@ -145,12 +145,12 @@ def handle_get(handler, path):
                 body = re.sub(br'(<body)(?=[\s>])', br'\1 data-integration-admin="true"', body, count=1, flags=re.I)
             if path.path in ("/studio", "/studio-shell") and manager is not None:
                 body = body.replace(b'id="ce-studio"', b'id="ce-studio" data-isolated-preview="true"', 1)
-            # Only the fixed same-origin news document may be embedded by standalone Studio.
+            # Limit standalone Studio frames to the news reader and published hot-news pages.
             csp = STUDIO_CSP
             if path.path in ("/studio", "/studio-shell"):
                 origin = (remote_context.access_for(handler.server).public_origin
                           if remote_context.remote_request(handler) else handler.server.origin)
-                csp = csp.replace("frame-src 'none'", f"frame-src {origin}/news")
+                csp = csp.replace("frame-src 'none'", f"frame-src {origin}/news {origin}/hot {origin}/hot/story/")
             handler.reply(200, body, resource[1], csp=csp)
         except (OSError, ValueError, WorkbenchUnavailable):
             handler.reject(503, "studio_assets_unavailable")

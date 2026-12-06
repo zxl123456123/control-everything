@@ -261,7 +261,9 @@ def probe(args):
             and batch.process is None and batch.job is None and not frames, 'owned_job_cleanup')
     # No public feed is fetched in this HTTP/resource contract.
     collector = Collector(launch=lambda slot: collector.finish(slot, [], 'worker_failed', True))
-    server, desktop = build_probe_server(payload, profile, result, NewsSource(collector))
+    from unittest.mock import patch
+    with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+        server, desktop = build_probe_server(payload, profile, result, NewsSource(collector))
     legacy, thread, legacy_thread = None, None, None
     try:
         server.start_observer()

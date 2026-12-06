@@ -305,7 +305,9 @@ class WorkbenchHTTPTests(unittest.TestCase):
                     self.assertEqual(policy.replace(" 'wasm-unsafe-eval'", ''), expected)
         for route in ('/studio-shell', '/workspace-admin'):
             self.assertEqual(self.request(route)[0], 200)
-            expected = STUDIO_CSP.replace("frame-src 'none'", f"frame-src {self.server.origin}/news") if route == '/studio-shell' else STUDIO_CSP
+            origin = self.server.origin
+            frames = f"frame-src {origin}/news {origin}/hot {origin}/hot/story/"
+            expected = STUDIO_CSP.replace("frame-src 'none'", frames) if route == '/studio-shell' else STUDIO_CSP
             self.assertEqual(self.last_handler.reply.call_args.kwargs['csp'], expected)
             self.assertNotIn("'wasm-unsafe-eval'", STUDIO_CSP)
             self.assertNotIn("'unsafe-eval'", STUDIO_CSP)
@@ -319,7 +321,8 @@ class WorkbenchHTTPTests(unittest.TestCase):
         handler = SimpleNamespace(server=self.server, headers=headers, reply=Mock(), reject=Mock())
         self.assertTrue(handle_get(handler, urlsplit('/studio-shell')))
         policy = handler.reply.call_args.kwargs['csp']
-        self.assertEqual(policy, STUDIO_CSP.replace("frame-src 'none'", 'frame-src https://workbench.example.test/news'))
+        origin = 'https://workbench.example.test'
+        self.assertEqual(policy, STUDIO_CSP.replace("frame-src 'none'", f"frame-src {origin}/news {origin}/hot {origin}/hot/story/"))
 
     def test_studio_entry_keeps_manifest_checks_and_resolves_fixed_asset_urls(self):
         files = {"web-index.html": b'<script type="module" src="./assets/main.js"></script><link rel="stylesheet" href="./assets/main.css">',

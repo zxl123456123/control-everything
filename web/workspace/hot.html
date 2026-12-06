@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#faf9f6">
+  <title>AI 热点榜 · Control Everything</title>
+  <link rel="icon" href="/favicon.ico">
+  <link rel="stylesheet" href="/hot.css">
+  <link rel="stylesheet" href="/hot-cards.css">
+  <link rel="stylesheet" href="/hot-story.css">
+  <link rel="stylesheet" href="/hot-source-settings.css">
+  <script defer src="/hot-story-data.js"></script>
+  <script defer src="/hot-data.js"></script>
+  <script defer src="/hot-story.js"></script>
+  <script defer src="/hot-daily.js"></script>
+  <script defer src="/news-settings.js"></script>
+  <script defer src="/hot-source-settings.js"></script>
+  <script defer src="/hot.js"></script>
+</head>
+<body>
+  <!-- Navigation glyphs adapted from AIHOT. See MIT notice in hot.css. -->
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" class="icons"><defs>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-picks"><path d="M13 2.5L4.5 13.5H11l-1 8L19.5 10.5H13z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-list"><path d="M8 6h13M8 12h13M8 18h13" /><circle cx="3.5" cy="6" r="1" /><circle cx="3.5" cy="12" r="1" /><circle cx="3.5" cy="18" r="1" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-flame"><path d="M12 22c4 0 7-2.7 7-7 0-3.6-2.4-6.2-4-8-.5 2-1.6 3.4-3 4 .3-3-1-6-4-8 0 4-4 6.5-4 11 0 4.3 3 8 8 8z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-doc"><rect x="5" y="3.5" width="14" height="17" rx="2" /><path d="M8.5 8h7M8.5 12h7M8.5 16h4" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-bars"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-user"><circle cx="12" cy="8" r="3.8" /><path d="M4.8 20.2c.9-3.5 3.8-5.7 7.2-5.7s6.3 2.2 7.2 5.7" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-grid"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="3.5" width="7" height="7" rx="1.5" /><rect x="3.5" y="13.5" width="7" height="7" rx="1.5" /><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-bookmark"><path d="M6 3.5h12v17l-6-4-6 4z" fill="none" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-clock"><path d="M3.5 12a8.5 8.5 0 102.5-6" /><path d="M3.5 4v4h4" /><path d="M12 8v4l2.5 2" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-gift"><rect x="3.5" y="8" width="17" height="4" rx="1" /><path d="M5 12v7.5a1 1 0 001 1h12a1 1 0 001-1V12M12 8v12.5" /><path d="M12 8C10.8 5 7.6 4.3 7.1 6.1 6.7 7.6 9 8 12 8zM12 8c1.2-3 4.4-3.7 4.9-1.9.4 1.5-1.9 1.9-4.9 1.9z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-plug"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 01-10 0zM12 16v5" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-heart"><path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0112 7.3a4.3 4.3 0 017.5 2.5C19.5 15.4 12 20 12 20z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-sparkles"><path d="M11 3.5l1.7 4.8 4.8 1.7-4.8 1.7L11 16.5l-1.7-4.8L4.5 10l4.8-1.7z" /><path d="M18 14.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" id="icon-message"><path d="M4 5h16v11H9l-5 4z" /></symbol>
+    <symbol viewBox="0 0 24 24" fill="currentColor" id="icon-github"><path d="M12 2.2a9.8 9.8 0 00-3.1 19.1c.5.1.7-.2.7-.5v-1.7c-2.7.6-3.3-1.3-3.3-1.3-.4-1.1-1.1-1.4-1.1-1.4-.9-.6.1-.6.1-.6 1 .1 1.5 1 1.5 1 .9 1.5 2.3 1.1 2.9.8.1-.6.3-1.1.6-1.3-2.2-.3-4.5-1.1-4.5-4.9 0-1.1.4-2 1-2.7-.1-.3-.4-1.3.1-2.6 0 0 .8-.3 2.7 1a9.3 9.3 0 014.9 0c1.9-1.3 2.7-1 2.7-1 .5 1.3.2 2.3.1 2.6.6.7 1 1.6 1 2.7 0 3.8-2.3 4.6-4.5 4.9.4.3.7.9.7 1.9v2.8c0 .3.2.6.7.5A9.8 9.8 0 0012 2.2z" /></symbol>
+    <symbol id="icon-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9v.4"/></symbol>
+    <symbol id="icon-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="icon-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20.5 13A8.5 8.5 0 0 1 11 3.5a8.5 8.5 0 1 0 9.5 9.5Z"/></symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></symbol>
+    <symbol id="icon-monitor" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></symbol>
+  </defs></svg>
+  <a class="skip-link" href="#main">跳到正文</a>
+  <div id="refresh-progress" hidden></div>
+  <div class="shell">
+    <aside class="sidebar" aria-label="网站导航">
+      <a class="wordmark" href="/" aria-label="Control Everything 首页">CE<span>H</span><i aria-hidden="true"></i>T</a>
+      <nav id="side-nav" aria-label="主导航"></nav>
+      <footer class="side-foot">
+        <div class="foot-buttons">
+          <a class="round" href="https://github.com/zxl123456123/control-everything" target="_blank" rel="noopener noreferrer" aria-label="项目 GitHub 仓库"><span data-icon="github"></span></a>
+          <button type="button" id="settings-trigger" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings">更多</button>
+        </div>
+        <div class="credits"><a href="https://github.com/KKKKhazix/AIHOT" target="_blank" rel="noopener noreferrer">参考项目 · AIHOT</a><a href="https://aihot.news/hot" target="_blank" rel="noopener noreferrer">查看原站热点榜</a></div>
+      </footer>
+    </aside>
+    <aside class="rail"><a class="rail-home" href="/" aria-label="Control Everything 首页">CE</a><nav id="rail-nav" aria-label="主导航"></nav></aside>
+    <main id="main" tabindex="-1">
+      <div class="page">
+        <header class="phone-bar"><a id="phone-story-back" href="/hot" hidden><span aria-hidden="true">‹</span> 热点榜</a><strong id="phone-title" aria-hidden="true">热点</strong><button id="show-method" type="button"><span data-icon="info"></span>怎么算</button></header>
+        <div id="ranking" hidden>
+          <header class="intro">
+            <div><div class="live" title="本期采用固定的本地样本"><i aria-hidden="true"></i>榜单快照</div>
+              <h1>AI 热点榜</h1>
+              <p>过去 48 小时，AI 圈讨论最多的 10 件事<span class="phone-date"> · <time datetime="2026-11-30T09:45:00+08:00">11月30日 09:45</time> 快照</span></p>
+            </div>
+            <p class="desktop-date"><time datetime="2026-11-30T09:45:00+08:00">11月30日 09:45</time> 快照 · 按讨论热度排序</p>
+            <button type="button" id="hot-source-settings" hidden>来源与更新</button>
+          </header>
+          <div id="hot-load-status" role="status" hidden><span></span> <button type="button" hidden>重新读取</button></div>
+          <div id="hot-list"></div>
+          <details id="hot-method">
+            <summary><span data-icon="info"></span>热度是怎么算的？<span class="summary-end"><span class="when-closed">了解榜单</span><span class="when-open">收起</span><span data-icon="down"></span></span></summary>
+            <div class="method-copy">
+              <p>热度统计过去 48 小时内讨论同一事件的账号和机构。同一家重复讨论只计一次，离现在越近权重越高，每过 24 小时权重减半。</p>
+              <p>走势比较持续跟踪的同一批来源。缺少可比较的历史数据时，榜单会省略走势线。热度反映讨论的活跃程度。</p>
+              <p>来源列表展示公开报道，参与者还包括其他参与讨论的账号。同一机构跨平台发布会合并计数。点击事件可以查看报道。本页使用固定的本地示例数据。</p>
+              <dl class="legend"><div><dt>爆</dt><dd>讨论快速增加</dd></div><div><dt>新</dt><dd>首报 6 小时内</dd></div><div><dt>发酵中</dt><dd>讨论仍在增加</dd></div></dl>
+            </div>
+          </details>
+        </div>
+        <div id="story-root" hidden></div>
+        <noscript>请启用 JavaScript 阅读热点榜和事件详情。</noscript>
+      </div>
+    </main>
+  </div>
+  <nav id="phone-nav" class="phone-nav" aria-label="底部导航"></nav>
+  <button type="button" id="back-top" aria-label="回到顶部" hidden><span data-icon="up"></span></button>
+  <div id="settings" role="dialog" aria-label="更多" hidden>
+    <button type="button" class="setting-row account-row" id="account-trigger"><span id="account-label">登录</span><small>换设备不丢收藏和卡册</small></button>
+    <div class="setting-row"><span id="appearance">外观</span>
+      <div class="theme-options" role="group" aria-labelledby="appearance">
+        <button type="button" data-choice="dark" aria-label="深色" title="深色"><span data-icon="moon"></span></button>
+        <button type="button" data-choice="system" aria-label="跟随系统" title="跟随系统"><span data-icon="monitor"></span></button>
+        <button type="button" data-choice="light" aria-label="浅色" title="浅色"><span data-icon="sun"></span></button>
+      </div>
+    </div>
+    <div class="setting-row"><label for="font-choice">字体</label><select id="font-choice"><option value="system">网站字体</option><option value="browser">浏览器字体</option></select></div>
+    <div class="setting-row"><span>语言</span><div class="language-options"><span aria-current="true">中文</span><a href="https://aihot.news/en/hot" lang="en" hreflang="en">English</a></div></div>
+  </div>
+  <dialog id="account" aria-labelledby="account-title">
+    <header><h2 id="account-title">登录</h2><button type="button" id="close-account" aria-label="关闭">×</button></header>
+    <div class="account-body">
+      <p id="account-context">本地演示使用示例邮箱。点击后可查看演示验证码。</p>
+      <form id="account-form">
+        <label for="example-email">邮箱</label><input type="email" id="example-email" value="reader@example.invalid" readonly>
+        <div id="code-step" hidden><label for="example-code">演示验证码 · 123456</label><input id="example-code" inputmode="numeric" autocomplete="off" maxlength="6"></div>
+        <p id="account-feedback" role="status"></p>
+        <button type="submit" id="account-action">获取演示验证码</button>
+      </form>
+    </div>
+  </dialog>
+  <div id="status" class="sr-only" role="status" aria-live="polite"></div>
+</body>
+</html>

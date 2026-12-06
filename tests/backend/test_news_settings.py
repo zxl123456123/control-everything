@@ -20,7 +20,24 @@ class SettingsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             self.assertEqual(settings.load(folder), self.current)
             self.assertEqual(list(Path(folder).iterdir()), [])
-        self.assertEqual([s['id'] for s in self.current['sources']], ['qbitai', 'aiera', 'infoq_cn', 'msr', 'hn'])
+        self.assertEqual([s['id'] for s in self.current['sources']],
+                         ['qbitai', 'aiera', 'infoq_cn', 'msr', 'hn', 'openai', 'deepmind', 'huggingface'])
+
+    def test_existing_profile_keeps_custom_feed_and_disable_choices_on_upgrade(self):
+        with tempfile.TemporaryDirectory() as folder:
+            saved = copy.deepcopy(self.current)
+            saved['revision'] = 7
+            saved['sources'] = saved['sources'][:5] + [
+                {**saved['sources'][5], 'id': 'feed_' + 'a' * 32, 'include': ['研究']}]
+            for source in saved['sources']:
+                source['enabled'] = False
+            settings.save(folder, saved)
+            upgraded = settings.load(folder)
+            self.assertEqual(upgraded['revision'], 7)
+            self.assertEqual(upgraded['sources'][:6], saved['sources'])
+            self.assertEqual([s['id'] for s in upgraded['sources'][6:]], ['deepmind', 'huggingface'])
+            self.assertFalse(any(s['enabled'] for s in upgraded['sources']))
+            self.assertEqual(settings.validate_settings(body(upgraded), upgraded)['sources'], upgraded['sources'])
 
     def test_new_identity_stable_on_rename_url_and_disable(self):
         candidate = body(self.current)

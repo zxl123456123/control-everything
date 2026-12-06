@@ -1,16 +1,30 @@
 """Authenticated news-reader routes; browser and extraction work stays in workspace."""
+import json
 import re
+import sqlite3
 import threading
 from urllib.parse import parse_qs
 
 from control_everything.paths import web_root
-from control_everything.workspace import news_catalog, news_feeds
+from control_everything.workspace import news_catalog, news_feeds, news_hot
 from control_everything.workspace.news_reader import NewsReader
 from control_everything.workspace.news_sections import SectionError
 from control_everything.workspace.news_runtime import NewsBusy, NewsUnavailable, RevisionConflict
 
 PREFIX = '/api/workspace/news/'
 ASSETS = {'/news': ('news-reader.html', 'text/html; charset=utf-8'),
+          '/hot': ('hot.html', 'text/html; charset=utf-8'),
+          '/hot-story-data.json': ('hot-story-data.json', 'application/json; charset=utf-8'),
+          '/hot-story-data.js': ('hot-story-data.js', 'text/javascript; charset=utf-8'),
+          '/hot-story.js': ('hot-story.js', 'text/javascript; charset=utf-8'),
+          '/hot-story.css': ('hot-story.css', 'text/css; charset=utf-8'),
+          '/hot.css': ('hot.css', 'text/css; charset=utf-8'),
+          '/hot-cards.css': ('hot-cards.css', 'text/css; charset=utf-8'),
+          '/hot-data.js': ('hot-data.js', 'text/javascript; charset=utf-8'),
+          '/hot-daily.js': ('hot-daily.js', 'text/javascript; charset=utf-8'),
+          '/hot-source-settings.js': ('hot-source-settings.js', 'text/javascript; charset=utf-8'),
+          '/hot-source-settings.css': ('hot-source-settings.css', 'text/css; charset=utf-8'),
+          '/hot.js': ('hot.js', 'text/javascript; charset=utf-8'),
           '/news-reader.js': ('news-reader.js', 'text/javascript; charset=utf-8'),
           '/news-reader.css': ('news-reader.css', 'text/css; charset=utf-8'),
           '/news-sections.css': ('news-sections.css', 'text/css; charset=utf-8'),
@@ -74,16 +88,55 @@ def handle_get(handler, path):
         # The standalone page has no icon file; answer with an empty success so the browser stops logging a 404.
         handler.reply(204, b'', 'image/x-icon')
         return True
-    if path.path in ASSETS:
-        embedded = path.path == '/news' and path.query == 'embedded=1'
-        if path.query and not embedded:
+    asset_path = path.path
+    daily = asset_path == '/hot'
+    if asset_path.startswith('/hot/story/'):
+        event_id = asset_path.removeprefix('/hot/story/')
+        daily = re.fullmatch('[0-9a-f]{24}', event_id) is not None
+        try:
+            if daily:
+                if news_hot.story(handler.server.news_reader_root, event_id) is None:
+                    return False
+            else:
+                events = json.loads((web_root() / 'workspace' / 'hot-story-data.json').read_bytes())['events']
+                if event_id not in events:
+                    return False
+        except (OSError, ValueError, KeyError, sqlite3.Error):
+            handler.reject(503, 'hot_stories_unavailable')
+            return True
+        asset_path = '/hot'
+    if asset_path in ASSETS:
+        embedded = asset_path in ('/news', '/hot') and path.query == 'embedded=1'
+        if path.query and not embedded and not path.path.startswith('/hot/story/'):
             handler.reject(400, 'invalid_query')
         else:
-            name, mime = ASSETS[path.path]
-            handler.reply(200, (web_root() / 'workspace' / name).read_bytes(), mime,
+            name, mime = ASSETS[asset_path]
+            body = (web_root() / 'workspace' / name).read_bytes()
+            if daily:
+                body = body.replace(b'<html ', b'<html data-daily-hot ', 1)
+            handler.reply(200, body, mime,
                           csp=CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") if embedded else CSP)
         return True
     route = path.path.removeprefix(PREFIX)
+    if path.path.startswith(PREFIX) and (route == 'hot' or route.startswith('hot/')):
+        if path.query:
+            handler.reject(400, 'invalid_query')
+            return True
+        try:
+            if route == 'hot':
+                reader = _reader(handler.server)
+                with reader.runtime.lock:
+                    result = {'edition': news_hot.current(reader.root), 'status': reader.runtime.hot_snapshot()}
+                handler.reply(200, result)
+            else:
+                event_id = route.removeprefix('hot/')
+                event = news_hot.story(handler.server.news_reader_root, event_id) if re.fullmatch('[0-9a-f]{24}', event_id) else None
+                handler.reply(200 if event else 404, {'story': event} if event else {'error': 'unknown_event'})
+        except ConnectionError:
+            pass
+        except (ValueError, KeyError, OSError, sqlite3.Error):
+            handler.reject(503, 'hot_stories_unavailable')
+        return True
     if not path.path.startswith(PREFIX) or route not in {'settings', 'reader', 'article', 'research', 'research/latest', 'research-frame', 'catalog'}:
         return False
     try:

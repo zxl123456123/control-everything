@@ -1,5 +1,6 @@
 """HTTP boundary checks for the standalone developer preview."""
 
+import json
 from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 import threading
@@ -57,12 +58,40 @@ class StudioPreviewServerTests(unittest.TestCase):
                 self.assertEqual(status, 404)
                 self.assertNotIn(b"synthetic", content)
 
+    def test_story_url_can_be_reopened_but_unknown_events_are_not_published(self):
+        path = "/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69"
+        events = json.loads(self.request("/hot-story-data.json")[2])["events"]
+        shell = self.request("/hot")[2]
+        for story_id in events:
+            with self.subTest(story_id=story_id):
+                status, headers, body = self.request("/hot/story/" + story_id + "?tab=timeline")
+                self.assertEqual(status, 200)
+                self.assertEqual(body, shell)
+                self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
+        for unknown in ("/hot/story/", "/hot/story/missing?tab=timeline", path + "/extra"):
+            self.assertEqual(self.request(unknown)[0], 404)
+
+    def test_only_explicit_published_hot_pages_can_be_embedded(self):
+        story = "/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69"
+        for page in ("/hot", story):
+            plain = self.request(page)[1]["Content-Security-Policy"]
+            self.assertIn("frame-ancestors 'none'", plain)
+            self.assertIn("frame-src 'none'", plain)
+            status, headers, _ = self.request(page + "?embedded=1")
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Content-Security-Policy"], plain.replace("frame-ancestors 'none'", "frame-ancestors 'self'"))
+        for path in ("/hot.js?embedded=1", "/hot?embedded=1&extra=1", "/hot/story/missing?embedded=1"):
+            self.assertEqual(self.request(path)[0], 404)
+        self.assertIn("frame-ancestors 'none'", self.request(story + "?embedded=1&extra=1")[1]["Content-Security-Policy"])
+
     def test_head_and_csp_do_not_enable_outer_business_requests(self):
         status, headers, content = self.request("/", "HEAD")
         self.assertEqual(status, 200)
         self.assertEqual(content, b"")
         self.assertIn("connect-src 'none'", headers["Content-Security-Policy"])
-        self.assertIn("frame-src 'none'", headers["Content-Security-Policy"])
+        origin = f"http://127.0.0.1:{self.server.server_port}"
+        self.assertIn(f"frame-src {origin}/hot {origin}/hot/story/;", headers["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'none'", headers["Content-Security-Policy"])
         self.assertEqual(self.request("/", "POST")[0], 501)
 
 

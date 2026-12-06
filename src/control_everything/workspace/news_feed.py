@@ -6,10 +6,13 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
+import selectors
 import socket
 import ssl
+import subprocess
 import sys
 import time
 from urllib.parse import urljoin, urlsplit
@@ -278,12 +281,61 @@ class ProfileFeedBatch(OwnedBatch):
         atomic_bytes(self.request_path, json.dumps(self.request, ensure_ascii=False).encode())
         try:
             self._validate_request(strict_json(self.request_path.read_bytes()))
+            if os.name == 'posix' and self.api is None:
+                return self._run_posix()
             self.api = self.api or ProfileFeedAPI(self.request_path)
             return super().run()
         finally:
             # A live or unverified worker may still be reading its request.
             if self.process is None and self.job is None:
                 self.request_path.unlink(missing_ok=True)
+
+    def _run_posix(self):
+        # The feed worker uses threads only. Killing and reaping this child also
+        # bounds DNS lookups which cannot be interrupted from another Python thread.
+        if getattr(sys, 'frozen', False):
+            # A frozen GUI executable cannot interpret a Python worker script.
+            return [], 'platform_unsupported', True
+        reason = None
+        try:
+            self.process = subprocess.Popen(
+                [sys.executable, '-I', '-B', '-X', 'utf8', str(Path(__file__).resolve()),
+                 '1', self.token, str(self.request_path)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            with selectors.DefaultSelector() as selector:
+                selector.register(self.process.stdout, selectors.EVENT_READ)
+                while not self.stop.is_set() and self.clock() < self.deadline:
+                    if not selector.select(min(.1, max(0, self.deadline - self.clock()))):
+                        continue
+                    data = os.read(self.process.stdout.fileno(), 65536)
+                    if not data:
+                        break
+                    self.frames.feed(data)
+                else:
+                    raise TimeoutError()
+            while self.process.poll() is None:
+                remaining = self.deadline - self.clock()
+                if remaining <= 0 or self.stop.wait(min(.05, remaining)):
+                    raise TimeoutError()
+            if self.process.returncode or not self.frames.done or self.frames.pending:
+                reason = 'worker_failed'
+        except (TimeoutError, subprocess.TimeoutExpired):
+            reason = 'timeout'
+        except (OSError, ValueError, TypeError, KeyError):
+            reason = 'worker_failed'
+        return self.frames.frames, reason, self.cleanup()
+
+    def cleanup(self):
+        if isinstance(self.process, subprocess.Popen):
+            try:
+                if self.process.poll() is None:
+                    self.process.kill()
+                self.process.wait(timeout=2)
+                self.process.stdout.close()
+                self.process = None
+            except (OSError, subprocess.TimeoutExpired):
+                return False
+        return super().cleanup()
 
 
 def main(argv=None):

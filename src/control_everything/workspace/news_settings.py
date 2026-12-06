@@ -13,7 +13,13 @@ from .news_schedule import validate_schedule
 from .news_worker import FEEDS, HN
 
 MAX_BYTES = 65536
-BUILTINS = {row[0]: row for row in (*FEEDS, HN)}
+PROFILE_FEEDS = (
+    ('openai', 'OpenAI News', 'https://openai.com/news/rss.xml'),
+    ('deepmind', 'Google DeepMind', 'https://deepmind.google/blog/rss.xml'),
+    ('huggingface', 'Hugging Face Blog', 'https://huggingface.co/blog/feed.xml'),
+)
+BUILTINS = {row[0]: row for row in (*FEEDS, HN, *PROFILE_FEEDS)}
+MAX_SOURCES = 24
 
 
 def normalize_url(value):
@@ -57,7 +63,7 @@ def validate_settings(body, current):
     if type(body['expected_revision']) is not int or body['expected_revision'] < 0:
         raise ValueError('expected_revision')
     sources, seen, urls = body['sources'], set(), set()
-    if not isinstance(sources, list) or not 4 <= len(sources) <= 24:
+    if not isinstance(sources, list) or not 4 <= len(sources) <= MAX_SOURCES:
         raise ValueError('sources.count')
     known = {s['id']: s for s in current['sources']}
     normalized = []
@@ -127,8 +133,18 @@ def load(root):
         raise ValueError('settings_invalid')
     candidate = validate_settings({'expected_revision': value['revision'], **{k: value[k] for k in ('sources', 'view', 'schedule')}}, baseline)
     candidate['revision'] = value['revision']
-    if not set(BUILTINS) <= {s['id'] for s in candidate['sources']}:
+    sources = candidate['sources']
+    ids = {s['id'] for s in sources}
+    if not {row[0] for row in (*FEEDS, HN)} <= ids:
         raise ValueError('settings_invalid')
+    # Existing subscriptions keep their identity, filters and explicit opt-outs.
+    urls = {normalize_url(s['url']) for s in sources}
+    enabled = any(s['enabled'] for s in sources)
+    for source in default_settings()['sources']:
+        if len(sources) >= MAX_SOURCES:
+            break
+        if source['id'] not in ids and source['url'] not in urls:
+            sources.append({**source, 'enabled': enabled})
     return candidate
 
 

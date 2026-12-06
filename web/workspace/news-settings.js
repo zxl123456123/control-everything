@@ -37,7 +37,7 @@
     if (runtime.result === 'failed' || runtime.result === 'partial' || runtime.result === 'interrupted') return ({failed:'上次更新失败',partial:'上次更新部分失败',interrupted:'上次更新已中断'}[runtime.result]) + (runtime.reason ? '：' + runtime.reason : '');
     return runtime.next_run_at ? '下次更新：' + new Date(runtime.next_run_at).toLocaleString('zh-CN', {timeZone:settings.schedule.timezone}) + ' · ' + settings.schedule.timezone : '等待服务计算下次更新';
   }
-  function mount(root, {request, onSettings = () => {}}) {
+  function mount(root, {request, onSettings = () => {}, dailyHot = false}) {
     const document = root.ownerDocument, dialog = document.createElement('dialog'); dialog.className = 'news-settings-dialog'; dialog.setAttribute('aria-label', '来源与更新'); root.append(dialog);
     let current, draft, runtime, destroyed = false, saving = false;
     const make = (tag, text) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; };
@@ -46,12 +46,29 @@
       if (type === 'checkbox') input.checked = !!value; else input.value = value ?? '';
       input.addEventListener('input', () => change(type === 'checkbox' ? input.checked : input.value)); label.append(input); parent.append(label); return input;
     }
+    function renderSchedule() {
+      const plan = make('section'); plan.append(make('h3','定时更新'));
+      field(plan,'启用定时更新',draft.schedule.enabled,value=>{draft.schedule.enabled=value;},'checkbox');
+      const mode = make('label','更新方式'), select=make('select');
+      for (const [value,title] of [['interval','间隔频率'],['daily','每日时刻']]) { const option=make('option',title); option.value=value; select.append(option); }
+      select.value=draft.schedule.mode; select.onchange=()=>{draft.schedule.mode=select.value;render();};mode.append(select);plan.append(mode);
+      if(draft.schedule.mode==='interval') field(plan,'间隔分钟（15至10080）',draft.schedule.interval_minutes,value=>{draft.schedule.interval_minutes=value===''?null:Number(value);},'number');
+      else field(plan,'每日时刻（HH:MM，逗号分隔）',draft.schedule.times.join(', '),value=>{draft.schedule.times=value.split(/[,，]/).map(time=>time.trim()).filter(Boolean);});
+      field(plan,'时区',draft.schedule.timezone,value=>{draft.schedule.timezone=value;});
+      field(plan,'将公开浏览采集纳入计划',draft.schedule.browser.enabled,value=>{draft.schedule.browser.enabled=value;render();},'checkbox');
+      if(draft.schedule.browser.enabled){ const label=make('label','浏览主题'), topic=make('select'); for(const [value,title] of [['','请选择'],['coding','AI Coding'],['agents','Agent'],['claude','Claude Code'],['models','模型'],['tibo','Tibo']]) {const option=make('option',title);option.value=value;topic.append(option);}topic.value=draft.schedule.browser.topic||'';topic.onchange=()=>{draft.schedule.browser.topic=topic.value||null;};label.append(topic);plan.append(label);field(plan,'浏览关键词',draft.schedule.browser.query,value=>{draft.schedule.browser.query=value;});}
+      plan.append(make('p','计划更新本设置中启用的来源；专栏来源仍按需刷新。关闭网页后服务继续执行，退出服务后停止。保存设置不会立即采集。'));dialog.append(plan);
+    }
     function render() {
       if (!draft) return;
       dialog.replaceChildren(); dialog.append(make('h2', '来源与更新'));
-      const status = make('p', runtimeText(runtime, current)); status.setAttribute('role','status'); dialog.append(status);
-      if(runtime?.next_run_at && current.schedule.enabled) dialog.append(make('p','下次更新：'+new Date(runtime.next_run_at).toLocaleString('zh-CN',{timeZone:current.schedule.timezone})+' · '+current.schedule.timezone));
-      if(runtime?.last_attempt_at) {const last=make('details');last.append(make('summary','上次更新'),make('p',new Date(runtime.last_attempt_at).toLocaleString('zh-CN',{timeZone:current.schedule.timezone})+' · '+({success:'成功',partial:'部分失败',failed:'失败',skipped:'未执行',interrupted:'已中断'}[runtime.result] || '状态待确认')));if(runtime.reason)last.append(make('p',runtime.reason));dialog.append(last);}
+      if (dailyHot) {
+        dialog.append(make('p', '每半小时读取已启用的来源，每天北京时间 06:31 用过去 24 小时收录的文章更新热点榜。'));
+      } else {
+        const status = make('p', runtimeText(runtime, current)); status.setAttribute('role','status'); dialog.append(status);
+        if(runtime?.next_run_at && current.schedule.enabled) dialog.append(make('p','下次更新：'+new Date(runtime.next_run_at).toLocaleString('zh-CN',{timeZone:current.schedule.timezone})+' · '+current.schedule.timezone));
+        if(runtime?.last_attempt_at) {const last=make('details');last.append(make('summary','上次更新'),make('p',new Date(runtime.last_attempt_at).toLocaleString('zh-CN',{timeZone:current.schedule.timezone})+' · '+({success:'成功',partial:'部分失败',failed:'失败',skipped:'未执行',interrupted:'已中断'}[runtime.result] || '状态待确认')));if(runtime.reason)last.append(make('p',runtime.reason));dialog.append(last);}
+      }
       const sources = make('section'); sources.append(make('h3','新闻来源'));
       const groups = new Map();
       for (const source of draft.sources) {
@@ -66,18 +83,8 @@
         groups.get(name).append(group);
       }
       const add = make('button','添加订阅'); add.type='button'; add.disabled=draft.sources.length>=24;
-      add.onclick=()=>{draft.sources.push({id:null,kind:'rss',url:'',name:'',enabled:true,group:'',include:[],exclude:[]});render();}; sources.append(add,make('p','停用和筛选保留历史，已读、收藏和归档仍可找到。')); dialog.append(sources);
-      const plan = make('section'); plan.append(make('h3','定时更新'));
-      field(plan,'启用定时更新',draft.schedule.enabled,value=>{draft.schedule.enabled=value;},'checkbox');
-      const mode = make('label','更新方式'), select=make('select');
-      for (const [value,title] of [['interval','间隔频率'],['daily','每日时刻']]) { const option=make('option',title); option.value=value; select.append(option); }
-      select.value=draft.schedule.mode; select.onchange=()=>{draft.schedule.mode=select.value;render();};mode.append(select);plan.append(mode);
-      if(draft.schedule.mode==='interval') field(plan,'间隔分钟（15至10080）',draft.schedule.interval_minutes,value=>{draft.schedule.interval_minutes=value===''?null:Number(value);},'number');
-      else field(plan,'每日时刻（HH:MM，逗号分隔）',draft.schedule.times.join(', '),value=>{draft.schedule.times=value.split(/[,，]/).map(time=>time.trim()).filter(Boolean);});
-      field(plan,'时区',draft.schedule.timezone,value=>{draft.schedule.timezone=value;});
-      field(plan,'将公开浏览采集纳入计划',draft.schedule.browser.enabled,value=>{draft.schedule.browser.enabled=value;render();},'checkbox');
-      if(draft.schedule.browser.enabled){ const label=make('label','浏览主题'), topic=make('select'); for(const [value,title] of [['','请选择'],['coding','AI Coding'],['agents','Agent'],['claude','Claude Code'],['models','模型'],['tibo','Tibo']]) {const option=make('option',title);option.value=value;topic.append(option);}topic.value=draft.schedule.browser.topic||'';topic.onchange=()=>{draft.schedule.browser.topic=topic.value||null;};label.append(topic);plan.append(label);field(plan,'浏览关键词',draft.schedule.browser.query,value=>{draft.schedule.browser.query=value;});}
-      plan.append(make('p','计划更新本设置中启用的来源；专栏来源仍按需刷新。关闭网页后服务继续执行，退出服务后停止。保存设置不会立即采集。'));dialog.append(plan);
+      add.onclick=()=>{draft.sources.push({id:null,kind:'rss',url:'',name:'',enabled:true,group:'',include:[],exclude:[]});render();}; sources.append(add); if (!dailyHot) sources.append(make('p','停用和筛选保留历史，已读、收藏和归档仍可找到。')); dialog.append(sources);
+      if (!dailyHot) renderSchedule();
       const error=make('p');error.setAttribute('role','alert');dialog.append(error);
       const footer=make('footer'), save=make('button','保存设置'), cancel=make('button','取消'), reload=make('button','重载服务配置');save.type=cancel.type=reload.type='button';
       save.disabled=saving;
@@ -97,6 +104,7 @@
       };
       cancel.onclick=()=>{if(!destroyed)dialog.close();};reload.onclick=()=>{if(!destroyed){draft=clone(current);render();}};footer.append(save,cancel,reload);dialog.append(footer);
     }
+    dialog.addEventListener('close', () => { draft = null; });
     return {close(){if(!destroyed)dialog.close();},open(){if(destroyed || !current)return;draft ||= clone(current);render();dialog.showModal();},setSnapshot(value){if(destroyed)return;current=value.settings;runtime=value.runtime;onSettings(value);},setRuntime(value){if(!destroyed)runtime=value;},destroy(){if(destroyed)return;destroyed=true;dialog.close();dialog.remove();}};
   }
   window.NewsSettings = {mount, matches, validateDraft, runtimeText};

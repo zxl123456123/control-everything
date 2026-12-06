@@ -104,6 +104,175 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(reader.runtime.status['next_run_at'], due)
             reader.close()
 
+    def test_half_hour_history_survives_restart_and_supplies_0631_edition(self):
+        from control_everything.workspace.news_hot import current
+        now = datetime.fromisoformat('2026-11-29T06:00:00+08:00')
+        calls = []
+
+        class Batch:
+            def __init__(self, root, sources, *args):
+                self.sources = sources
+
+            def run(self):
+                calls.append(now)
+                frames = []
+                for source in self.sources:
+                    items = []
+                    if len(calls) == 1 and source == self.sources[0]:
+                        items.append({'id': 'a'*24, 'source_id': source['id'], 'source_name': source['name'],
+                                      'title': 'Qwen 发布编程模型', 'url': 'https://example.org/early',
+                                      'fetched_at': now.isoformat()})
+                    frames.append({'source_id': source['id'], 'reason': None, 'fetched_at': now.isoformat(),
+                                   'result': {'items': items}})
+                return frames, None, True
+
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, clock=lambda: now, runner=Batch)
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            reader.runtime.tick()
+            reader.runtime.worker.join(3)
+            self.assertEqual(len(calls), 1)
+            self.assertIsNone(current(reader.root))
+            self.assertEqual(reader.runtime.hot_snapshot()['next_run_at'], '2026-11-28T22:31:00+00:00')
+            now += timedelta(minutes=30)
+            reader.runtime.tick()
+            reader.runtime.worker.join(3)
+            self.assertEqual(len(calls), 2)
+            self.assertIsNone(current(reader.root))
+            reader.close()
+
+            reader = self.make_reader(folder, clock=lambda: now, runner=Batch)
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            now += timedelta(minutes=1)
+            reader.runtime.tick()
+            edition = current(reader.root)
+            self.assertEqual(edition['date'], '2026-11-29')
+            self.assertEqual(edition['stories'][0]['title'], 'Qwen 发布编程模型')
+            self.assertEqual(reader.runtime.hot_snapshot()['state'], 'published')
+            reader.runtime.tick()
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(current(reader.root), edition)
+            reader.close()
+
+    def test_late_start_uses_historical_window_and_preserves_previous_edition_on_failure(self):
+        from control_everything.workspace import news_hot, news_hot_history
+        now = datetime.fromisoformat('2026-11-29T23:59:00+08:00')
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, clock=lambda: now)
+            sources = reader.runtime.settings['sources']
+            prior = news_hot.publish(reader.root, [], now - timedelta(days=1))
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            with patch.object(reader.runtime, '_begin') as begin:
+                reader.runtime.tick()
+                self.assertEqual(news_hot.current(reader.root), prior)
+                self.assertEqual(reader.runtime.hot_snapshot()['reason'], 'no_window_observations')
+                first_attempt = reader.runtime.hot_snapshot()['last_attempt_at']
+                now += timedelta(seconds=10)
+                reader.runtime.tick()
+                self.assertEqual(reader.runtime.hot_snapshot()['last_attempt_at'], first_attempt)
+                self.assertTrue(all(call.args[0] == 'poll' for call in begin.call_args_list))
+            observed = now.replace(hour=5).isoformat()
+            news_hot_history.record_frames(reader.root, sources, [
+                {'source_id': sources[0]['id'], 'fetched_at': observed, 'reason': None,
+                 'result': {'items': [{**self.item(), 'url':'https://example.org/early', 'title':'新款 AI 模型'}]}},
+                {'source_id': sources[1]['id'], 'fetched_at': now.isoformat(), 'reason': None,
+                 'result': {'items': [{**self.item(), 'url':'https://example.org/late', 'title':'OpenAI 发布新工具'}]}}])
+            with patch.object(reader.runtime, '_begin'):
+                reader.runtime.request_feed()
+            edition = news_hot.current(reader.root)
+            self.assertEqual([s['title'] for s in edition['stories']], ['新款 AI 模型'])
+            self.assertEqual(datetime.fromisoformat(edition['generated_at']), now)
+            self.assertEqual(reader.runtime.hot_snapshot()['successful_sources'], 1)
+            self.assertEqual(reader.runtime.hot_snapshot()['state'], 'partial')
+            reader.close()
+
+    def test_0630_feed_in_flight_defers_publication_and_keeps_cutoff(self):
+        from control_everything.workspace.news_hot import current
+        now = datetime.fromisoformat('2026-11-29T06:30:00+08:00')
+        entered, resume = threading.Event(), threading.Event()
+
+        class Batch:
+            def __init__(self, root, sources, *args):
+                self.sources = sources
+
+            def run(self):
+                first_stamp = now.isoformat()
+                entered.set()
+                if not resume.wait(3):
+                    raise RuntimeError('test worker timed out')
+                frames = []
+                for index, source in enumerate(self.sources):
+                    observed = first_stamp if index == 0 else now.isoformat()
+                    row = {'id': source['id'], 'source_id': source['id'], 'source_name': source['name'],
+                           'title': 'Qwen 芯片编号 ' + str(index), 'url': 'https://example.org/' + str(index),
+                           'fetched_at': observed}
+                    frames.append({'source_id': source['id'], 'reason': None, 'fetched_at': observed,
+                                   'result': {'items': [row]}})
+                return frames, None, True
+
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, clock=lambda: now, runner=Batch)
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            reader.runtime.request_feed()
+            self.assertTrue(entered.wait(3))
+            now += timedelta(minutes=1)
+            reader.runtime.tick()
+            self.assertIsNone(current(reader.root))
+            with self.assertRaises(NewsBusy):
+                reader.runtime.request_feed()
+            resume.set()
+            reader.runtime.worker.join(3)
+            reader.runtime.tick()
+            self.assertEqual([s['title'] for s in current(reader.root)['stories']], ['Qwen 芯片编号 0'])
+            now += timedelta(days=1)
+            with patch.object(reader.runtime, '_begin'):
+                reader.runtime.tick()
+            self.assertEqual({s['title'] for s in current(reader.root)['stories']},
+                             {'Qwen 芯片编号 ' + str(i) for i in range(1, len(reader.runtime.settings['sources']))})
+            reader.close()
+
+    def test_restart_after_edition_commit_reconciles_published_state(self):
+        from control_everything.workspace.news_hot import publish
+        now = datetime.fromisoformat('2026-11-30T06:45:00+08:00')
+        with tempfile.TemporaryDirectory() as folder:
+            first = self.make_reader(folder, clock=lambda: now)
+            first.runtime.hot.update(state='running', date='2026-11-30', last_attempt_at=now.isoformat())
+            publish(first.root, [], now)
+            first.close()
+            reader = self.make_reader(folder, clock=lambda: now)
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            with patch.object(reader.runtime, '_publish_hot') as publish_again, patch.object(reader.runtime, '_begin'):
+                reader.runtime.tick()
+                publish_again.assert_not_called()
+            self.assertEqual(reader.runtime.hot_snapshot()['state'], 'published')
+            self.assertFalse(reader.runtime.status['pending_due'])
+            reader.close()
+
+    def test_partial_window_without_ranked_events_preserves_prior_complete_window_can_publish_empty(self):
+        from control_everything.workspace import news_hot, news_hot_history
+        now = datetime.fromisoformat('2026-11-29T06:31:00+08:00')
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, clock=lambda: now)
+            sources = reader.runtime.settings['sources']
+            prior = news_hot.publish(reader.root, [], now - timedelta(days=1))
+            frames = [{'source_id': s['id'], 'reason': None, 'result': {'items': []},
+                       'fetched_at': (now - timedelta(minutes=1)).isoformat()} for s in sources]
+            news_hot_history.record_frames(reader.root, sources, frames[:1])
+            reader.runtime._publish_hot(now)
+            self.assertEqual(reader.runtime.hot_snapshot()['reason'], 'partial_no_eligible_articles')
+            self.assertEqual(news_hot.current(reader.root), prior)
+            news_hot_history.record_frames(reader.root, sources, frames[1:])
+            reader.runtime._publish_hot(now)
+            self.assertEqual(reader.runtime.hot_snapshot()['state'], 'published')
+            self.assertEqual(news_hot.current(reader.root)['date'], '2026-11-29')
+            self.assertEqual(news_hot.current(reader.root)['stories'], [])
+            reader.close()
+
     def item(self):
         url = 'https://openai.com/index/sample'
         return {'id': hashlib.sha256(('openai:' + url).encode()).hexdigest()[:24], 'source_id': 'openai',

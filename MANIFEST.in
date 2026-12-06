@@ -24,6 +24,9 @@ include web/workspace/task-center.js
 include web/workspace/project-space.js web/workspace/execution.js web/workspace/observation.js
 include web/workspace/news.js web/workspace/quota.js
 include web/workspace/news-reader.html web/workspace/news-reader.css web/workspace/news-reader.js
+include web/workspace/hot.html web/workspace/hot.css web/workspace/hot-cards.css web/workspace/hot-data.js web/workspace/hot.js
+include web/workspace/hot-story-data.js web/workspace/hot-story-data.json web/workspace/hot-story.js web/workspace/hot-story.css
+include web/workspace/hot-daily.js web/workspace/hot-source-settings.js web/workspace/hot-source-settings.css
 include web/workspace/news-sections.css web/workspace/news-sections.js web/workspace/news-section-editor.js web/workspace/news-search.js
 include web/workspace/news-settings.js web/workspace/news-surface.js
 include web/workspace/news-spider.js web/workspace/news-browser.js web/workspace/news-public-embed.js
