@@ -13,8 +13,7 @@ from control_everything.workspace.news_sections import SectionError
 from control_everything.workspace.news_runtime import NewsBusy, NewsUnavailable, RevisionConflict
 
 PREFIX = '/api/workspace/news/'
-ASSETS = {'/news': ('news-reader.html', 'text/html; charset=utf-8'),
-          '/hot': ('hot.html', 'text/html; charset=utf-8'),
+ASSETS = {'/news': ('hot.html', 'text/html; charset=utf-8'),
           '/hot-story-data.json': ('hot-story-data.json', 'application/json; charset=utf-8'),
           '/hot-story-data.js': ('hot-story-data.js', 'text/javascript; charset=utf-8'),
           '/hot-story.js': ('hot-story.js', 'text/javascript; charset=utf-8'),
@@ -96,7 +95,7 @@ def _hot_document(handler, *, daily, embedded, event_id=None):
                 exists = event_id in json.loads((root / 'hot-story-data.json').read_bytes())['events']
             if not exists:
                 return False
-        name, mime = ASSETS['/hot']
+        name, mime = ASSETS['/news']
         marker = b'<html'
         if daily:
             marker += b' data-daily-hot'
@@ -117,7 +116,9 @@ def handle_get(handler, path):
         # The standalone page has no icon file; answer with an empty success so the browser stops logging a 404.
         handler.reply(204, b'', 'image/x-icon')
         return True
-    if path.path == '/news' and path.query not in ('', 'embedded=1'):
+    if path.path == '/news':
+        if path.query in ('', 'embedded=1'):
+            return _hot_document(handler, daily=True, embedded=bool(path.query))
         try:
             keys = ('embedded', 'view', 'event') if 'event' in parse_qs(path.query) else ('embedded', 'view')
             values = _params(path.query, keys)
@@ -131,21 +132,29 @@ def handle_get(handler, path):
             if not _hot_document(handler, daily=True, embedded=True, event_id=event_id):
                 handler.reject(404, 'unknown_event')
         return True
-    if path.path == '/hot' or path.path.startswith('/hot/story/'):
-        if path.path == '/hot' and path.query not in ('', 'embedded=1'):
+    if path.path == '/hot':
+        if path.query not in ('', 'embedded=1'):
             handler.reject(400, 'invalid_query')
             return True
-        event_id = path.path.removeprefix('/hot/story/') if path.path != '/hot' else None
-        daily = event_id is None or EVENT_ID.fullmatch(event_id) is not None
+        embedded = path.query == 'embedded=1'
+        handler.send_response(302)
+        handler.send_header('Location', '/news?embedded=1' if embedded else '/news')
+        handler.send_header('Content-Length', '0')
+        handler.send_header('Cache-Control', 'no-store')
+        handler.send_header('Content-Security-Policy', EMBEDDED_CSP if embedded else CSP)
+        handler.end_headers()
+        return True
+    if path.path.startswith('/hot/story/'):
+        event_id = path.path.removeprefix('/hot/story/')
+        daily = EVENT_ID.fullmatch(event_id) is not None
         return _hot_document(handler, daily=daily, embedded=path.query == 'embedded=1', event_id=event_id)
     if path.path in ASSETS:
-        embedded = path.path == '/news' and path.query == 'embedded=1'
-        if path.query and not embedded:
+        if path.query:
             handler.reject(400, 'invalid_query')
         else:
             name, mime = ASSETS[path.path]
             body = (web_root() / 'workspace' / name).read_bytes()
-            handler.reply(200, body, mime, csp=EMBEDDED_CSP if embedded else CSP)
+            handler.reply(200, body, mime, csp=CSP)
         return True
     route = path.path.removeprefix(PREFIX)
     if path.path.startswith(PREFIX) and (route == 'hot' or route.startswith('hot/')):

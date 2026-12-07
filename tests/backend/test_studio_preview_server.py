@@ -73,7 +73,7 @@ class StudioPreviewServerTests(unittest.TestCase):
 
     def test_only_explicit_published_hot_pages_can_be_embedded(self):
         story = "/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69"
-        for page in ("/hot", story):
+        for page in ("/news", "/hot", story):
             plain = self.request(page)[1]["Content-Security-Policy"]
             self.assertIn("frame-ancestors 'none'", plain)
             self.assertIn("frame-src 'none'", plain)
@@ -81,7 +81,9 @@ class StudioPreviewServerTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(headers["Content-Security-Policy"], plain.replace("frame-ancestors 'none'", "frame-ancestors 'self'"))
         embed = "/news?embedded=1&view=hot"
+        self.assertEqual(self.request("/news")[2], self.request("/hot")[2])
         status, headers, body = self.request(embed)
+        self.assertEqual(body, self.request("/news?embedded=1")[2])
         self.assertEqual(status, 200)
         self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
         self.assertIn(b'data-hot-embedded', body)

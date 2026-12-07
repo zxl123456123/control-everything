@@ -186,7 +186,7 @@ python tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/pr
 
 入口先绑定平台端口，再显式准备自有运行时，获得确切 WebSocket 地址后才提供页面。打开 `http://127.0.0.1:8769/studio`；端口不决定环境继承，配置由服务启动方式决定，浏览器不持有owner凭据。退出时只回收本次管理的进程，失败保留证据。页面可打开不代表个人项目、模型付费调用、Android或自建账号现场已通过。
 
-在本地网关打开 `/studio#news`，工作台的「新闻」直接展示热点榜。点击事件可在工作台内查看代表报道、报道时间线和已有的每日热度记录，点击来源原文会另开窗口。「来源与更新」可管理本机订阅。`/hot` 提供同一期榜单的本机独立入口。工作台榜单的“新闻阅读室”链接打开已有 `/news`，可继续使用搜索、收藏和归档。远程工作台通过既有 `/news` 文档权限打开榜单与详情，部署资源清单按实际发布版本同步登记热点 JS/CSS。
+在本地网关打开 `/studio#news`，工作台的「新闻」直接展示 AI 热点榜。已有 `/news` 书签打开同一个榜单，本机旧地址 `/hot` 转到 `/news`。点击事件可查看代表报道、报道时间线及每日热度，选中来源原文会另开窗口。「来源与更新」可管理本机订阅。远程工作台使用既有 `/news` 文档权限打开榜单与详情，部署资源清单按实际发布版本登记热点 JS/CSS。
 
 本机网关每半小时调用 `ProfileFeedBatch` 读取启用的 RSS/Atom 和 Hacker News。`news_hot_history` 在当前 profile 中保存成功读取的报道和首次发现时间。每天北京时间 06:31 汇总前一日 06:31（含）到当日 06:31（不含）首次发现的文章，应用当前启用来源及其筛选规则。若网关晚于该时刻恢复，仍按同一窗口补发。有时间戳的报道按原文时间计算热度，缺少时间戳时使用首次发现时间。
 
@@ -517,7 +517,7 @@ Ctrl+C 停网关即可停本批查询，原 Claude/SSH/Zellij 对话继续运行
 
 ### 新闻阅读器
 
-Studio 首页和手机菜单通过 `#news` 进入每日热点榜，由 `news-surface.js` 挂载。工作台内的来源管理复用 `news-settings.js`。独立阅读器 `/news` 与固定 RSS API 供已有客户端使用，其阅读展示在 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包。普通阅读和 RSS 无需 Node。
+Studio 首页和手机菜单通过 `#news` 进入 AI 热点榜，由 `news-surface.js` 挂载。来源管理复用 `news-settings.js`。下述阅读器界面和采集契约供维护旧版本及现有客户端使用，相关代码位于 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包。普通阅读和 RSS 无需 Node。
 
 “来源与更新”支持内置来源启停、公开 HTTPS RSS/Atom/RSSHub 订阅地址、分组及包含/排除关键词。不连接私网、localhost、带凭据地址或自签名服务，不自动部署 RSSHub。来源关键词筛选会影响阅读视图以及热点榜的入选范围，停用来源保留旧内容；已读、收藏、归档仍使用当前浏览器按 reader 身份保存的阅读记录。订阅正文按源实际内容展示；摘要不会被标为全文，自定义来源不自动抓取任意网页正文。
 

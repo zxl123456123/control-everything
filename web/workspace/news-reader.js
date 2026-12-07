@@ -442,9 +442,18 @@
     if (focus) $('article-title').focus({preventScroll:true});
   }
   function docFor(item) { const entry = documents.get(item.id); return entry?.signature === itemSignature(item) ? entry : null; }
+  function coverSummary(item, entry = docFor(item)) {
+    if (entry?.content_kind !== 'summary' || !Array.isArray(entry.images) ||
+        !entry.images.some(image => image?.kind === 'cover' && safeUrl(image.url))) return '';
+    return entry.blocks.find(block => block.type === 'p' && block.text.trim())?.text ||
+      (typeof item.summary === 'string' ? item.summary.trim() : '');
+  }
   function bodyBlocks(item) {
     const entry = docFor(item);
-    const blocks = entry?.content_kind === 'full_text' ? entry.blocks : item.body_blocks?.length ? item.body_blocks : entry?.blocks || [];
+    const summary = coverSummary(item, entry);
+    const summaryBlocks = summary && !entry.blocks.some(block => block.type === 'p' && block.text.trim()) ? [{type:'p', text:summary}] : [];
+    const blocks = entry?.content_kind === 'full_text' ? entry.blocks : item.body_blocks?.length ? item.body_blocks
+      : summaryBlocks.length ? summaryBlocks : entry?.blocks || [];
     const normalize = text => String(text || '').normalize('NFKC').replace(/[\s\p{P}\p{S}]+/gu, '').toLocaleLowerCase();
     const titles = new Set([normalize(item.title), normalize(entry?.title)].filter(Boolean));
     return blocks.filter(block => {
@@ -568,7 +577,7 @@
     $('image-previous').disabled = imageIndex <= 0; $('image-next').disabled = imageIndex >= images.length - 1;
   }
   function validDocument(value, item) {
-    return value && value.id === item.id && ['full_text', 'summary'].includes(value.content_kind) && Array.isArray(value.blocks) && value.blocks.every(block => block && ['p', 'h2', 'h3', 'h4', 'li', 'quote', 'code'].includes(block.type) && typeof block.text === 'string');
+    return value && value.id === item.id && ['full_text', 'feed_content', 'summary'].includes(value.content_kind) && Array.isArray(value.blocks) && value.blocks.every(block => block && ['p', 'h2', 'h3', 'h4', 'li', 'quote', 'code'].includes(block.type) && typeof block.text === 'string');
   }
   function cancelArticleRetry() {
     clearTimeout(articleRetry?.timer);
@@ -586,7 +595,8 @@
       if (!canPoll() || generation !== activityGeneration || !articles.has(item.id) ||
           itemSignature(articles.get(item.id)) !== signature) return;
       documents.set(item.id, {...value, signature});
-      if (value.content_kind !== 'full_text' && !value.feed_content && value.reason !== 'reader_busy' && !item.body_blocks?.length) { state(item.id).unavailable_signature = signature; save(); }
+      if (value.content_kind === 'summary' && !value.feed_content && value.reason !== 'reader_busy' &&
+          !item.body_blocks?.length && !coverSummary(item, value)) { state(item.id).unavailable_signature = signature; save(); }
       if (value.reason === 'reader_busy' && (articleAttempts.get(requestKey) || 0) < 12) {
         articleAttempts.set(requestKey, (articleAttempts.get(requestKey) || 0) + 1);
         cancelArticleRetry();

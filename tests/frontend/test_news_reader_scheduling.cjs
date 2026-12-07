@@ -243,6 +243,56 @@ test('news card empty states distinguish search results from an empty collection
   assert.equal(f.node('clear-search').hidden,false);
 });
 
+test('a cover from the article endpoint keeps a source summary readable without hiding real failures', async () => {
+  const f = fixture();
+  await flush();
+  f.node('date-range').value = 'all';
+  const snapshot = sample(false);
+  const image = {url:'https://assets.example.org/article.png',kind:'cover'};
+  const articles = [
+    {id:'1'.repeat(24), summary:'Publisher summary remains available.', body_blocks:[]},
+    {id:'2'.repeat(24), summary:'RSS body preview', content_kind:'feed_content', body_blocks:[{type:'p',text:'Publisher RSS body.'}]},
+    {id:'3'.repeat(24), summary:null, body_blocks:[]},
+    {id:'4'.repeat(24), summary:'Invalid picture', body_blocks:[]},
+  ].map(article => ({...article,title:'Article ' + article.id[0],source_id:'fixture',source_name:'Example',url:'https://example.org/' + article.id[0]}));
+  snapshot.sample.streams.ai.items = articles;
+  f.state.feed = url => {
+    const item = articles.find(article => url.includes(article.id));
+    if (!item) return snapshot;
+    const blocks = item.body_blocks;
+    const images = item === articles[3] ? [{...image,url:'javascript:invalid'}] : [image];
+    return {id:item.id,content_kind:item.content_kind || 'summary',
+      reason:item.content_kind === 'feed_content' ? null : 'extraction_insufficient',blocks,images};
+  };
+  f.window.NewsReader.applySnapshot(snapshot);
+  const cards = f.node('title-list').children;
+  cards[0].listeners.click();
+  await flush();
+  assert.equal(f.window.NewsReader.inspect().readingView, 'article');
+  assert.match(f.node('article-body').textContent, /Publisher summary remains available\./);
+  assert.equal(f.node('article-end').hidden, true);
+  assert.equal(f.node('article-cover').querySelector('img').src, image.url);
+  assert.equal(f.node('media-toolbar').hidden, false);
+  f.document.querySelector('button[data-media-view="gallery"]').listeners.click();
+  assert.equal(f.node('article-content').dataset.mediaView, 'gallery');
+  assert.equal(f.node('gallery-image').querySelector('img').src, image.url);
+  f.document.querySelector('button[data-media-view="article"]').listeners.click();
+  assert.equal(f.node('article-content').dataset.mediaView, 'article');
+  f.node('back-to-list').listeners.click();
+  cards[1].listeners.click();
+  await flush();
+  assert.match(f.node('article-body').textContent, /Publisher RSS body\./);
+  assert.equal(f.node('article-cover').querySelector('img').src, image.url);
+  assert.equal(f.calls.filter(call => call.url.includes(articles[1].id)).length, 1);
+  f.node('back-to-list').listeners.click();
+  for (const failing of cards.slice(2)) {
+    failing.listeners.click();
+    await flush();
+    assert.equal(f.window.NewsReader.inspect().readingView, 'list');
+    assert.equal(failing.hidden, true);
+  }
+});
+
 test('full news cascade gives list cards intrinsic rows without changing the compact reader directory',async()=>{
   const {pathToFileURL}=require('node:url');
   const {Window}=await import(pathToFileURL(path.join(root,'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);

@@ -229,6 +229,7 @@
         <section class="hs-panel hs-overview" id="event-overview" tabindex="-1">
           <header><h2>先了解这件事</h2><small>事件摘要</small></header>
           <div class="hs-digest">${detail.overview.map((p) => `<p>${esc(p)}</p>`).join("")}</div>
+          ${detail.daily ? '<div class="hs-cover" hidden></div>' : ""}
           ${detail.daily ? representativeLink(detail.representative) : newest ? `<div class="hs-latest"><div><strong>最新进展</strong> <time datetime="${esc(reportAt(newest))}">${dateTime(reportAt(newest))}</time></div>
           <a href="#event-report-0">${esc(newest.title)} <span aria-hidden="true">›</span></a></div>` : ""}
         </section>
@@ -248,6 +249,7 @@
           <div><dt>${first.publishedAt ? "最早报道" : "最早记录"}</dt><dd>${dateTime(reportAt(first))}</dd></div>
           <div><dt>最近更新</dt><dd>${dateTime(reportAt(newest))}</dd></div></dl></section>` : ""}
       </aside></div>`;
+    if (detail.daily) window.HotDaily.updateCover(root.querySelector(".hs-cover"), story, {linkOriginal:true});
     const rows = root.querySelector(".hs-report-list");
     const order = root.querySelector(".hs-timeline select");
     showReports(rows, reports, true);

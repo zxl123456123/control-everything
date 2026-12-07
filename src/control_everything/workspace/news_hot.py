@@ -14,6 +14,8 @@ import unicodedata
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
 
+from .news_article import cover_image_url
+from .news_hot_covers import feed_cover
 from .news_parse import safe_news_url
 
 BEIJING = ZoneInfo('Asia/Shanghai')
@@ -224,6 +226,9 @@ def _report(item, now):
     report = {'url': item['url'], 'title': title, 'summary': summary, 'source': source, 'site': host,
               'activityAt': stamp.isoformat(), 'timeKind': kind, 'observedAt': observed.isoformat(),
               'publishedAt': stamp.isoformat() if kind == 'published' else None}
+    cover = cover_image_url(item.get('cover_candidate'), report['url']) or feed_cover(item)
+    if cover:
+        report['cover_candidate'] = cover
     return url_key, report
 
 
@@ -295,19 +300,38 @@ def _edition(db):
     return {'date': row[0], 'generated_at': row[1], 'stories': [json.loads(s[0]) for s in stories]}
 
 
-def _read(root, fn):
+def _read(root, fn, *, timeout=5):
     path = Path(root).absolute() / DB
     if not path.is_file():
         return None
-    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=timeout)) as db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='editions'").fetchone():
             return None
         return fn(db)
 
 
-def current(root):
+def current(root, *, timeout=5):
     """Read the last completed edition, including a successfully published empty edition."""
-    return _read(root, _edition)
+    return _read(root, _edition, timeout=timeout)
+
+
+def store_covers(root, day, covers):
+    """Complete pending covers in the latest edition without waiting for a writer."""
+    path = Path(root).absolute() / DB
+    with closing(sqlite3.connect(path.as_uri() + '?mode=rw', uri=True, timeout=0)) as db, db:
+        db.execute('BEGIN IMMEDIATE')
+        if db.execute('SELECT MAX(day) FROM editions').fetchone()[0] != day:
+            return
+        rows = db.execute('SELECT event_id, body FROM ranking WHERE day=?', (day,)).fetchall()
+        for event_id, raw in rows:
+            if event_id not in covers:
+                continue
+            story = json.loads(raw)
+            if 'cover' in story:
+                continue
+            story['cover'] = covers[event_id]
+            db.execute('UPDATE ranking SET body=? WHERE day=? AND event_id=?',
+                       (json.dumps(story, ensure_ascii=False), day, event_id))
 
 
 def story(root, event_id):

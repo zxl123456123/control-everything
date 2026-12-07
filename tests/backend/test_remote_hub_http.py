@@ -442,14 +442,17 @@ class RemoteHubHTTPTests(unittest.TestCase):
 
         page_context = doc[2]["X-CE-Page-Context"]
         scope = doc[2]["X-CE-Storage-Scope"]
-        for path in (ranking, detail):
+        for path in ("/news", "/news?embedded=1", ranking, detail):
             with self.subTest(path=path):
                 status, body, headers = edge(path)
                 self.assertEqual(status, 200)
-                self.assertIn(b"data-daily-hot data-hot-embedded", body)
+                self.assertIn(b"data-daily-hot", body)
+                self.assertNotIn(b"news-reader-root", body)
+                self.assertEqual(b"data-hot-embedded" in body, path != "/news")
                 self.assertIn(b'name="ce-remote-context"', body)
                 self.assertIn(scope.encode(), body)
-                self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+                policy = "frame-ancestors 'none'" if path == "/news" else "frame-ancestors 'self'"
+                self.assertIn(policy, headers["Content-Security-Policy"])
         self.assertEqual(edge(detail + "&event=" + "0" * 24)[0], 400)
         self.assertEqual(edge(ranking + "&event=" + "0" * 24)[0], 404)
         for asset in ("/hot.js", "/hot.css", "/hot-story.js"):
@@ -457,7 +460,7 @@ class RemoteHubHTTPTests(unittest.TestCase):
             self.assertEqual(static[0], 200)
             self.assertNotIn("X-CE-Page-Context", static[2])
             self.assertEqual(edge(asset)[0], 200)
-        for path in ("/hot", "/hot.html", "/hot/story/" + story["id"],
+        for path in ("/hot", "/hot?embedded=1", "/hot.html", "/hot/story/" + story["id"],
                      "/api/workspace/news/hot", "/news-browser.js", "/news-public-embed.js"):
             self.assertEqual(edge(path)[0], 403)
         for worker in ("/news-browser.js", "/news-public-embed.js"):
