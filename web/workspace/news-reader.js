@@ -570,6 +570,10 @@
   function validDocument(value, item) {
     return value && value.id === item.id && ['full_text', 'summary'].includes(value.content_kind) && Array.isArray(value.blocks) && value.blocks.every(block => block && ['p', 'h2', 'h3', 'h4', 'li', 'quote', 'code'].includes(block.type) && typeof block.text === 'string');
   }
+  function cancelArticleRetry() {
+    clearTimeout(articleRetry?.timer);
+    articleRetry = null;
+  }
   async function loadArticle(item, retry = false) {
     if (!canPoll()) return;
     const signature = itemSignature(item), requestKey = item.id + signature, generation = activityGeneration;
@@ -579,22 +583,24 @@
       const response = await readerFetch('/article?id=' + encodeURIComponent(item.id) + (retry ? '&retry=1' : ''));
       if (!response.ok) throw new Error('正文读取未完成');
       const value = await response.json(); if (!validDocument(value, item)) throw new Error('正文格式不可用');
-      if (!canPoll() || generation !== activityGeneration) return;
-      if (articles.has(item.id) && itemSignature(articles.get(item.id)) === signature) documents.set(item.id, {...value, signature});
+      if (!canPoll() || generation !== activityGeneration || !articles.has(item.id) ||
+          itemSignature(articles.get(item.id)) !== signature) return;
+      documents.set(item.id, {...value, signature});
       if (value.content_kind !== 'full_text' && !value.feed_content && value.reason !== 'reader_busy' && !item.body_blocks?.length) { state(item.id).unavailable_signature = signature; save(); }
       if (value.reason === 'reader_busy' && (articleAttempts.get(requestKey) || 0) < 12) {
         articleAttempts.set(requestKey, (articleAttempts.get(requestKey) || 0) + 1);
-        clearTimeout(articleRetry);
-        articleRetry = setTimeout(() => {
+        cancelArticleRetry();
+        articleRetry = {id:item.id, timer:setTimeout(() => {
+          articleRetry = null;
           if (canPoll() && articles.has(item.id) && itemSignature(articles.get(item.id)) === signature) { documents.delete(item.id); if (currentId === item.id || pendingOpen?.id === item.id) void loadArticle(item); }
-        }, 1500);
+        }, 1500)};
       }
     } catch {
       if (!canPoll() || generation !== activityGeneration) return;
       if (articles.has(item.id) && itemSignature(articles.get(item.id)) === signature) { documents.set(item.id, {id:item.id, signature, blocks:[], images:[], content_kind:'summary', reason:'unavailable'}); if (!item.body_blocks?.length && !item.feed_content) { state(item.id).unavailable_signature = signature; save(); } }
     } finally {
       loading.delete(requestKey);
-      if (destroyed) return;
+      if (destroyed || !articles.has(item.id)) return;
       if (pendingOpen?.id !== item.id) nodes.get(item.id)?.removeAttribute('aria-busy');
       if (pendingOpen?.id === item.id && canPoll() && generation !== activityGeneration) { void loadArticle(item); return; }
       if (pendingOpen?.id === item.id && canPoll() && (docFor(item)?.reason !== 'reader_busy' || articleAttempts.get(requestKey) >= 12)) {
@@ -648,6 +654,38 @@
     try { if (engine.capture({id, element:$('arrival-title'), label:displayTitle(item)})) { tasks.set(id, {kind:'arrival', node:$('arrival-title'), articleId:item.id}); $('spider-state').textContent = '新信息正在入站'; return; } } catch {}
     $('arrival-title').hidden = true; $('reader-state').hidden = false;
   }
+  function adoptLegacyArticle(item, incoming, oldIds) {
+    const legacy = item.legacy_id;
+    if (typeof legacy !== 'string' || !/^[a-f0-9]{24}$/.test(legacy) || legacy === item.id) return;
+    if (incoming.get(legacy)?.url === item.url) incoming.delete(legacy);
+    const previous = records[legacy], previousItem = articles.get(legacy);
+    if (!previous && !previousItem) return;
+    if ((previousItem && previousItem.url !== item.url) || (previous?.snapshot && previous.snapshot.url !== item.url)) return;
+
+    const migrateState = previous && !Object.hasOwn(records, item.id);
+    if (migrateState) records[item.id] = {...previous, snapshot:item};
+    if (undo) {
+      undo = undo.filter(row => row.id !== legacy || migrateState)
+        .map(row => row.id === legacy ? {...row, id:item.id} : row);
+    }
+    delete records[legacy];
+    articles.delete(legacy);
+    documents.delete(legacy);
+    nodes.get(legacy)?.remove();
+    nodes.delete(legacy);
+    cancelTask(legacy);
+    if (tasks.has('arrival:' + legacy)) cancelTask('arrival:' + legacy);
+    arrivalQueue = arrivalQueue.filter(row => row.id !== legacy);
+    if (articleRetry?.id === legacy) cancelArticleRetry();
+    for (const key of articleAttempts.keys()) if (key.startsWith(legacy)) articleAttempts.delete(key);
+    if (pendingOpen?.id === legacy) pendingOpen = null;
+    if (currentId === legacy) {
+      currentId = item.id;
+      renderedKey = ''; mediaKey = ''; imageIndex = 0;
+      stopTranslation();
+    }
+    oldIds.add(item.id);
+  }
   function applySnapshot(value, animate = false, append = false) {
     if (destroyed || window.CERemoteContext?.active === false) return;
     if (!value?.sample?.streams || !Array.isArray(value.sample.sources)) throw new Error('本次采集未返回可用内容。');
@@ -659,6 +697,7 @@
     const covers = new Map((value.covers?.items || []).map(item => [item.id, item]));
     const incoming = new Map(), oldIds = new Set(articles.keys());
     for (const [name, envelope] of Object.entries(value.sample.streams)) for (const raw of envelope.items || []) { const item = {...raw, stream:name, images:Array.isArray(raw.images) ? raw.images : [], body_blocks:Array.isArray(raw.body_blocks) ? raw.body_blocks : [], cover_url:covers.get(raw.id)?.url || raw.cover_url || null}; if (validItem(item)) incoming.set(item.id, item); }
+    for (const item of incoming.values()) adoptLegacyArticle(item, incoming, oldIds);
     const failedSources = new Set(value.sample.sources.filter(source => source.enabled !== false && settings?.sources.find(row => row.id === (source.source_id || source.id))?.enabled !== false && source.reason !== 'disabled' && source.reason).map(source => source.source_id || source.id));
     const retained = [];
     for (const [id, item] of articles) if (!incoming.has(id)) { const row = state(id); if (!sectionIds.has(item.stream)) { cancelTask(id); nodes.get(id)?.remove(); nodes.delete(id); documents.delete(id); } else if (append || failedSources.has(item.source_id) || row.read_at || row.archived_at || row.saved || tasks.has(id)) retained.push([id, {...item, cached:true}]); else { cancelTask(id); nodes.get(id)?.remove(); nodes.delete(id); documents.delete(id); delete records[id]; } }
@@ -1008,7 +1047,7 @@
   function syncActivity() {
     if (destroyed) return;
     syncMotion();
-    if (!canPoll()) { activityGeneration++; sections.editor?.close(false); search.close(); clearTimeout(researchTimer); clearTimeout(feedTimer); clearTimeout(articleRetry); clearTimeout(dayTimer); clearTimeout(settingsTimer); settingsUI?.close(); reactor.cancelPending(); return; }
+    if (!canPoll()) { activityGeneration++; sections.editor?.close(false); search.close(); clearTimeout(researchTimer); clearTimeout(feedTimer); cancelArticleRetry(); clearTimeout(dayTimer); clearTimeout(settingsTimer); settingsUI?.close(); reactor.cancelPending(); return; }
     scheduleDayChange();
     renderFilters(); void readSettings();
     if (documents.get(currentId)?.reason === 'reader_busy') documents.delete(currentId);
@@ -1018,7 +1057,7 @@
     if (researchBusy) void pollResearch();
   }
   listen(document, 'visibilitychange', syncActivity);
-  const destroy = () => { if (destroyed) return; destroyed = true; lifecycle.abort(); mounted.delete(root); settingsUI?.destroy(); clearTimeout(settingsTimer); sections.destroy?.(); search.destroy?.(); if (pendingOpen) nodes.get(pendingOpen.id)?.removeAttribute('aria-busy'); pendingOpen = null; reactor.cancelPending(); $('research-panel').dataset.motion = 'paused'; wheel?.destroy(); unsubscribePrefs?.(); unmountAppearance(); if ($('research-panel').open) $('research-panel').close(); clearTimeout(researchTimer); clearTimeout(feedTimer); clearTimeout(articleRetry); clearTimeout(dayTimer); if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl); stopTranslation(); statusFeed?.stop(); statusFeed = null; engine?.destroy(); researchEngine?.destroy(); };
+  const destroy = () => { if (destroyed) return; destroyed = true; lifecycle.abort(); mounted.delete(root); settingsUI?.destroy(); clearTimeout(settingsTimer); sections.destroy?.(); search.destroy?.(); if (pendingOpen) nodes.get(pendingOpen.id)?.removeAttribute('aria-busy'); pendingOpen = null; reactor.cancelPending(); $('research-panel').dataset.motion = 'paused'; wheel?.destroy(); unsubscribePrefs?.(); unmountAppearance(); if ($('research-panel').open) $('research-panel').close(); clearTimeout(researchTimer); clearTimeout(feedTimer); cancelArticleRetry(); clearTimeout(dayTimer); if (frameObjectUrl) URL.revokeObjectURL(frameObjectUrl); stopTranslation(); statusFeed?.stop(); statusFeed = null; engine?.destroy(); researchEngine?.destroy(); };
   window.CERemoteContext?.onInactive(destroy);
   listen(window, 'pagehide', event => { if (event.persisted) { suspended = true; unmountAppearance(); syncActivity(); } else destroy(); });
   listen(window, 'pageshow', event => { if (event.persisted && !destroyed) { suspended = false; mountTheme(); syncActivity(); } });

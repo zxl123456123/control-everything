@@ -13,6 +13,8 @@ import threading
 import time
 from urllib.parse import urljoin, urlsplit
 
+from .news_parse import article_id
+
 HOSTS = {'google_ai': 'blog.google', 'openai': 'openai.com', 'huggingface': 'huggingface.co', 'qbitai': 'www.qbitai.com', 'aiera': 'aiera.com.cn', 'infoq_cn': 'www.infoq.cn', 'msr': 'www.microsoft.com'}
 MAX_BYTES = 3 * 1024 * 1024
 TIMEOUT = 12
@@ -258,51 +260,63 @@ def extract_images(html, source_url):
     return images
 
 
-def load_article(item, cache_root, *, retry=False, commit_cache):
+def read_article_cache(item, cache_root):
+    cache = Path(cache_root) / (item['id'] + '.json')
+    identity = item['id']
+    legacy = item.get('legacy_id')
+    if not cache.is_file() and isinstance(legacy, str) and re.fullmatch('[a-f0-9]{24}', legacy):
+        identity = legacy
+        cache = cache.with_name(legacy + '.json')
+    if cache.is_file():
+        saved = json.loads(cache.read_text(encoding='utf-8'))
+        if isinstance(saved, dict) and saved.get('source_url') == item['url'] and saved.get('id') == identity:
+            return {**saved, 'id': item['id']}, cache
+    return None, cache
+
+
+def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cache):
     """Accept a server-selected feed item, never a user-submitted URL parameter."""
     if not isinstance(item, dict) or not re.fullmatch('[a-f0-9]{24}', str(item.get('id', ''))):
         raise ValueError('invalid_item')
     source_url = item.get('url', '')
-    expected = hashlib.sha256((str(item.get('source_id')) + ':' + source_url).encode()).hexdigest()[:24]
+    expected = article_id(str(item.get('source_id')), source_url)
     if item['id'] != expected or not isinstance(item.get('title'), str):
         raise ValueError('invalid_item')
-    cache_root = Path(cache_root)
-    cache = cache_root / (item['id'] + '.json')
     summary = item.get('summary')
     summary_blocks = [{'type': 'p', 'text': summary}] if isinstance(summary, str) and summary else []
     feed_blocks = [{'type': 'p', 'text': text} for text in item.get('feed_content', '').split('\n\n') if text.strip()]
     fallback_blocks = feed_blocks or summary_blocks
-    if cache.is_file():
-        saved = json.loads(cache.read_text(encoding='utf-8'))
-        if saved.get('source_url') == source_url and saved.get('id') == item['id']:
-            # Feed metadata can change without changing the source URL or article ID.
-            current = {**saved, 'title': item['title'], 'feed_fetched_at': item.get('fetched_at')}
-            if saved.get('content_kind') == 'full_text':
-                html_cache = cache.with_suffix('.html')
-                if saved.get('images_version') != IMAGE_EXTRACTION_VERSION and html_cache.is_file():
-                    try:
-                        current['images'] = extract_images(html_cache.read_bytes(), saved.get('resolved_url', source_url))
-                        current['images_version'] = IMAGE_EXTRACTION_VERSION
-                        if not commit_cache(item['id'], (json.dumps(current, ensure_ascii=False) + '\n').encode('utf-8'), None):
-                            return {**current, 'reason': 'reader_closed'}
-                    except (OSError, ValueError):
-                        pass
-                return current
-            try:
-                age = (datetime.fromisoformat(_now()) - datetime.fromisoformat(saved['fetched_at'])).total_seconds()
-            except (KeyError, TypeError, ValueError):
-                age = FAILURE_RETRY_SECONDS
-            if not retry and (saved.get('reason') == 'unsupported_source' and item.get('source_id') != 'hn'
-                              or saved.get('reason') != 'unsupported_source' and 0 <= age < FAILURE_RETRY_SECONDS):
-                # Keep the attempt time; a new feed sample must not extend the cooldown.
-                return {**current, 'blocks': fallback_blocks, 'feed_content': bool(feed_blocks),
-                        'feed_content_truncated': item.get('feed_content_truncated', False)}
+    saved, cache = read_article_cache(item, cache_root)
+    if saved is not None:
+        # Feed metadata can change without changing the source URL or article ID.
+        current = {**saved, 'title': item['title'], 'feed_fetched_at': item.get('fetched_at')}
+        if saved.get('content_kind') == 'full_text':
+            html_cache = cache.with_suffix('.html')
+            if saved.get('images_version') != IMAGE_EXTRACTION_VERSION and html_cache.is_file():
+                try:
+                    current['images'] = extract_images(html_cache.read_bytes(), saved.get('resolved_url', source_url))
+                    current['images_version'] = IMAGE_EXTRACTION_VERSION
+                    if cache.stem == item['id'] and not commit_cache(
+                            item['id'], (json.dumps(current, ensure_ascii=False) + '\n').encode('utf-8'), None):
+                        return {**current, 'reason': 'reader_closed'}
+                except (OSError, ValueError):
+                    pass
+            return current
+        try:
+            age = (datetime.fromisoformat(_now()) - datetime.fromisoformat(saved['fetched_at'])).total_seconds()
+        except (KeyError, TypeError, ValueError):
+            age = FAILURE_RETRY_SECONDS
+        if not retry and (saved.get('reason') == 'unsupported_source' and item.get('source_id') != 'hn'
+                          or saved.get('reason') != 'unsupported_source' and 0 <= age < FAILURE_RETRY_SECONDS):
+            # Keep the attempt time; a new feed sample must not extend the cooldown.
+            return {**current, 'blocks': fallback_blocks, 'feed_content': bool(feed_blocks),
+                    'feed_content_truncated': item.get('feed_content_truncated', False)}
     result = {'id': item['id'], 'title': item['title'],
               'blocks': fallback_blocks, 'feed_content': bool(feed_blocks),
               'feed_content_truncated': item.get('feed_content_truncated', False),
               'images': [], 'content_kind': 'summary', 'reason': None,
               'source_url': source_url, 'fetched_at': _now()}
-    host = HOSTS.get(item.get('source_id'))
+    host = HOSTS.get(source_alias or item.get('source_id'))
     if item.get('source_id') == 'hn':
         host = urlsplit(source_url).hostname
     html_candidate = None

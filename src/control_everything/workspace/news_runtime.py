@@ -4,13 +4,14 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import os
+import sqlite3
 import sys
 import threading
 import time
 import uuid
 
-from . import news_settings
-from .news_schedule import next_due
+from . import news_hot_history, news_settings
+from .news_schedule import HOT_RETRY_DELAYS, HOT_SCHEDULE, due_hot_date, hot_cutoff, next_due, poll_slot
 
 # Failed cleanup must retain the OS owner handle even after server disposal/GC.
 _RETAINED_OWNERS = []
@@ -61,6 +62,12 @@ def _schedule_key(schedule):
     return hashlib.sha256(json.dumps(schedule, sort_keys=True).encode()).hexdigest()
 
 
+def _sqlite_busy(error):
+    code = getattr(error, 'sqlite_errorcode', None)
+    return (isinstance(error, sqlite3.Error) and code is not None
+            and (code & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED))
+
+
 class NewsRuntime:
     def __init__(self, reader, *, clock=None, owner=None, feed_runner=None):
         self.reader, self.lock = reader, reader.lock
@@ -73,8 +80,12 @@ class NewsRuntime:
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = self.worker = self.batch = None
         self.slot = None
+        self.last_poll_slot = None
         self.settings = news_settings.default_settings()
         self.settings_error = None
+        self.hot = {'state': 'idle', 'date': None, 'last_attempt_at': None, 'last_success_at': None,
+                    'source_count': 0, 'successful_sources': 0, 'reason': None,
+                    'attempts': 0, 'retry_at': None, 'collection_reason': None}
         self.status = {'schema': 1, 'state': 'disabled', 'run_id': None, 'trigger': None, 'scheduled_for': None,
                        'settings_revision': 0, 'started_at': None, 'finished_at': None, 'last_attempt_at': None,
                        'last_success_at': None, 'next_run_at': None, 'pending_due': False, 'result': None, 'reason': None}
@@ -115,9 +126,30 @@ class NewsRuntime:
                     self.settings_error = 'settings_invalid'
             return {'reader_id': self.reader.reader_id, 'settings': copy.deepcopy(self.settings), 'runtime': self.snapshot()}
 
+    def hot_snapshot(self):
+        with self.lock:
+            now = self.clock()
+            value = dict(self.hot, next_run_at=next_due(HOT_SCHEDULE, now).isoformat())
+            if self.closed or self.blocked or self.owner != 'owned':
+                value.update(state='blocked', reason=self.settings_error or self.status['reason'] or 'reader_unavailable')
+            elif self.started and due_hot_date(now, self.hot):
+                value.update(state='pending', reason=None)
+            elif self.hot['state'] == 'retry_wait' and self.hot['date'] < hot_cutoff(now).date().isoformat():
+                reason = 'publish_failed' if self.hot['reason'] == 'publish_busy' else self.hot['reason']
+                value.update(state='failed', reason=reason, retry_at=None)
+            return value
+
     def _persist(self):
         self.require_owner_open()
-        news_settings.atomic_bytes(self.reader.root / 'runtime.json', (json.dumps(self.status, ensure_ascii=False, indent=2) + '\n').encode())
+        news_settings.atomic_bytes(self.reader.root / 'runtime.json', (json.dumps({**self.status, 'hot': self.hot, 'last_poll_slot': self.last_poll_slot}, ensure_ascii=False, indent=2) + '\n').encode())
+
+    def _persist_hot(self):
+        try:
+            self._persist()
+        except OSError:
+            self.blocked = True
+            self.status.update(state='blocked', reason='runtime_write_failed')
+            raise
 
     def save_settings(self, body):
         with self.lock:
@@ -153,11 +185,20 @@ class NewsRuntime:
             prior = self.reader._read('runtime.json', {})
             if not isinstance(prior, dict):
                 prior = {}
+            self.last_poll_slot = prior.get('last_poll_slot')
+            prior_hot = prior.get('hot')
+            if isinstance(prior_hot, dict):
+                self.hot.update({k: prior_hot[k] for k in self.hot if k in prior_hot})
+                if 'attempts' not in prior_hot and self.hot['state'] == 'failed':
+                    self.hot['attempts'] = 1
+                if self.hot['state'] == 'running':
+                    self._reconcile_hot(self.clock())
             key = _schedule_key(schedule)
             if prior.get('schema') == 1 and prior.get('schedule_key') == key:
                 self.status.update({k: prior[k] for k in self.status if k in prior})
                 if self.status['state'] == 'running':
-                    self.status.update(result='interrupted', reason='service_interrupted', pending_due=schedule['enabled'])
+                    pending = self.status['pending_due'] or self.status['trigger'] in (None, 'scheduled')
+                    self.status.update(result='interrupted', reason='service_interrupted', pending_due=schedule['enabled'] and pending)
             else:
                 due = next_due(schedule, self.clock())
                 self.status.update(next_run_at=due.isoformat() if due else None, pending_due=False)
@@ -179,29 +220,48 @@ class NewsRuntime:
                 self.tick()
             except (OSError, ValueError):
                 with self.lock:
-                    self.blocked = True
-                    self.status.update(state='blocked', reason='runtime_failed')
+                    if not self.blocked:
+                        self.blocked = True
+                        self.status.update(state='blocked', reason='runtime_failed')
             self.wake.wait(30)
 
     def tick(self, now=None):
         with self.lock:
-            if self.closed or self.blocked or self.owner != 'owned' or not self.settings['schedule']['enabled']:
+            if self.closed or self.blocked or self.owner != 'owned':
                 return
             now = now or self.clock()
-            stamp = self.status['next_run_at']
-            due = datetime.fromisoformat(stamp) if stamp else None
-            if due and due <= now:
-                future = next_due(self.settings['schedule'], now, anchor=due)
-                self.status.update(pending_due=True, scheduled_for=stamp, next_run_at=future.isoformat())
-                if self.slot:
-                    self.status['state'] = 'pending'
-                self._persist()
-            if self.status['pending_due'] and self.slot is None:
+            self._advance_schedule(now)
+            if self.slot is not None:
+                return
+            if self.started and self.hot['state'] == 'running' and self._reconcile_hot(now):
+                self._persist_hot()
+            if self.started and due_hot_date(now, self.hot):
+                self._publish_hot(now)
+            if self.status['pending_due']:
                 self._begin('scheduled', 'feed', None)
+            elif self.started and self.last_poll_slot != poll_slot(now):
+                self._begin('poll', 'feed', None)
+
+    def _advance_schedule(self, now):
+        stamp = self.status['next_run_at']
+        due = datetime.fromisoformat(stamp) if stamp else None
+        if self.settings['schedule']['enabled'] and due and due <= now:
+            future = next_due(self.settings['schedule'], now, anchor=due)
+            self.status.update(pending_due=True, scheduled_for=stamp, next_run_at=future.isoformat())
+            if self.slot:
+                self.status['state'] = 'pending'
+            self._persist()
 
     def request_feed(self):
         with self.lock:
-            self._begin('manual', 'feed', None)
+            self.require_owner_open()
+            if self.started and self.slot is None:
+                now = self.clock()
+                self._advance_schedule(now)
+                if due_hot_date(now, self.hot, manual=True):
+                    self._publish_hot(now)
+            trigger = 'scheduled' if self.started and self.status['pending_due'] else 'manual'
+            self._begin(trigger, 'feed', None)
         self.reader.refresh_sections()
         return self.reader.sample()
 
@@ -241,7 +301,10 @@ class NewsRuntime:
         run = {'id': uuid.uuid4().hex, 'trigger': trigger, 'kind': kind, 'payload': payload,
                'settings': copy.deepcopy(self.settings), 'schedule_key': _schedule_key(self.settings['schedule'])}
         self.slot = run
-        now = self.clock().isoformat()
+        started = self.clock()
+        now = started.isoformat()
+        if kind == 'feed' and self.started:
+            self.last_poll_slot = poll_slot(started)
         self.status.update(state='running', run_id=run['id'], trigger=trigger, pending_due=False, started_at=now,
                            scheduled_for=self.status['scheduled_for'] if trigger == 'scheduled' else None,
                            finished_at=None, last_attempt_at=now, settings_revision=self.settings['revision'], result=None, reason=None)
@@ -271,6 +334,79 @@ class NewsRuntime:
             raise NewsUnavailable('worker_start_failed') from None
         return job
 
+    def _publish_hot(self, now):
+        cutoff = hot_cutoff(now)
+        date = cutoff.date().isoformat()
+        attempts = self.hot['attempts'] + 1 if self.hot['date'] == date else 1
+        sources = [s for s in self.settings['sources'] if s['enabled']]
+        self.hot.update(state='running', date=date, last_attempt_at=now.isoformat(), attempts=attempts,
+                        retry_at=None, reason=None, source_count=len(sources), successful_sources=0)
+        self._persist_hot()
+        self._attempt_hot(now, cutoff, sources)
+        self._persist_hot()
+
+    def _attempt_hot(self, now, cutoff, sources):
+        from .news_hot import publish
+
+        try:
+            items, successful = news_hot_history.window(self.reader.root, sources, cutoff)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            self._hot_publish_error(error, now)
+            return
+        if not successful:
+            self.hot.update(state='failed', reason='no_window_observations' if sources else 'no_enabled_sources')
+            return
+        self.hot['successful_sources'] = len(successful)
+        # Keep coverage if SQLite commits before the terminal runtime status is saved.
+        self._persist_hot()
+        try:
+            edition = publish(self.reader.root, items, cutoff, generated_at=now, allow_empty=len(successful) == len(sources))
+        except (OSError, sqlite3.Error, ValueError) as error:
+            self._hot_publish_error(error, now)
+            return
+        if edition is None:
+            self.hot.update(state='failed', reason='partial_no_eligible_articles')
+        else:
+            self._complete_hot(edition)
+
+    def _hot_publish_error(self, error, now):
+        if _sqlite_busy(error):
+            self._wait_for_hot_retry(max(now, self.clock()), 'publish_busy', 'publish_failed')
+        else:
+            self.hot.update(state='failed', reason='publish_failed')
+
+    def _wait_for_hot_retry(self, now, reason, terminal_reason):
+        attempts = self.hot['attempts']
+        if 1 <= attempts <= len(HOT_RETRY_DELAYS):
+            retry_at = now + HOT_RETRY_DELAYS[attempts - 1]
+            if hot_cutoff(retry_at).date().isoformat() == self.hot['date']:
+                self.hot.update(state='retry_wait', reason=reason, retry_at=retry_at.isoformat())
+                return
+        self.hot.update(state='failed', reason=terminal_reason, retry_at=None)
+
+    def _complete_hot(self, edition):
+        # Older running records lacked a persisted coverage checkpoint.
+        partial = self.hot['attempts'] > 0 and self.hot['successful_sources'] < self.hot['source_count']
+        self.hot.update(state='partial' if partial else 'published', last_success_at=edition['generated_at'],
+                        reason='partial_sources' if partial else None, retry_at=None)
+
+    def _reconcile_hot(self, now):
+        from .news_hot import current
+
+        try:
+            edition = current(self.reader.root)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            if _sqlite_busy(error) and self.hot['date'] == hot_cutoff(now).date().isoformat():
+                return False
+            self.hot.update(state='failed', reason='publish_failed', retry_at=None)
+        else:
+            if edition and edition['date'] == self.hot['date']:
+                self._complete_hot(edition)
+            else:
+                self.hot['attempts'] = max(1, self.hot['attempts'])
+                self._wait_for_hot_retry(now, 'service_interrupted', 'service_interrupted')
+        return True
+
     def _run(self, run, job):
         results, reason, cleaned = [], None, True
         try:
@@ -282,6 +418,14 @@ class NewsRuntime:
                 frames, reason, cleaned = self.batch.run()
                 with self.lock:
                     if not self.closed and not self.blocked and cleaned:
+                        enabled = {(s['id'], s['url']) for s in self.settings['sources'] if s['enabled']}
+                        eligible = [s for s in sources if (s['id'], s['url']) in enabled]
+                        try:
+                            news_hot_history.record_frames(self.reader.root, eligible, frames)
+                        except (OSError, sqlite3.Error):
+                            self.hot['collection_reason'] = 'hot_history_write_failed'
+                        else:
+                            self.hot['collection_reason'] = None
                         self.reader.accept_feeds(sources, frames, reason)
                 results.extend('success' if f['reason'] is None else 'failed' for f in frames)
                 if len(frames) != len(sources) or reason:
@@ -353,7 +497,7 @@ class NewsRuntime:
             if self.owner == 'owned':
                 self.status.update(state='disabled', pending_due=False)
                 try:
-                    news_settings.atomic_bytes(self.reader.root / 'runtime.json', (json.dumps(self.status) + '\n').encode())
+                    news_settings.atomic_bytes(self.reader.root / 'runtime.json', (json.dumps({**self.status, 'hot': self.hot, 'last_poll_slot': self.last_poll_slot}) + '\n').encode())
                 except OSError:
                     self.blocked = True
                     _RETAINED_OWNERS.append(self.owner_lock)

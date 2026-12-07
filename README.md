@@ -10,6 +10,8 @@
 
 https://github.com/user-attachments/assets/40eb7ff9-c04e-4f62-90ff-64342e417eb2
 
+源码开发版的工作台「新闻」每半小时采集一次，每天北京时间 06:31 根据过去 24 小时收录的文章更新 AI 热点榜。点开事件可查看各家报道和原文。[来源与热度说明](docs/guides/usage.md#每日-ai-热点榜)
+
 ## 快速开始
 
 1. Windows 用户运行 EXE，再从开始菜单打开 **Session Panel**。macOS 用户打开对应的 DMG，将 **Session Panel** 拖入「应用程序」。Mac 测试版提供本地工作台，尚未经过 Apple 公证。在本机使用无需平台账号。

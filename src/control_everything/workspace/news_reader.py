@@ -7,10 +7,11 @@ import re
 from pathlib import Path
 import threading
 
-from .news_article import load_article
+from .news_article import load_article, read_article_cache
+from .news_parse import article_id
 from .news_research import ResearchJobs
 from .news_runtime import NewsRuntime
-from .news_settings import atomic_bytes
+from .news_settings import atomic_bytes, legacy_source_id
 from .news_sections import SectionFeeds, SectionStore
 
 
@@ -46,6 +47,40 @@ class NewsReader:
         self.runtime.require_owner_open()
         atomic_bytes(self.root / name, (json.dumps(value, ensure_ascii=False) + '\n').encode('utf-8'))
 
+    def _compatible_feeds(self, *, include_legacy_id=False):
+        seeds = {(alias, config['url']): config['id'] for config in self.runtime.settings['sources']
+                 if (alias := legacy_source_id(config['id'], config['url']))}
+        streams = {}
+        for key, stream in self.feeds.items():
+            sources, aliases = {}, {}
+            for source in stream.get('sources', []):
+                sid, url = source['id'], source.get('url')
+                canonical = seeds.get((sid, url))
+                if canonical is None:
+                    sources[sid] = source
+                else:
+                    aliases[sid] = canonical
+                    sources.setdefault(canonical, {**source, 'id': canonical})
+            items = {}
+            for item in stream.get('items', []):
+                if 'legacy_id' in item:
+                    item = {name: value for name, value in item.items() if name != 'legacy_id'}
+                sid, url = item['source_id'], item['url']
+                canonical = aliases.get(sid, sid)
+                projected = item
+                if item['id'] == article_id(sid, url):
+                    if canonical != sid:
+                        projected = {**item, 'id': article_id(canonical, url), 'source_id': canonical}
+                    if include_legacy_id:
+                        feed_url = sources.get(canonical, {}).get('url')
+                        alias = legacy_source_id(canonical, feed_url)
+                        if seeds.get((alias, feed_url)) == canonical:
+                            projected = {**projected, 'legacy_id': article_id(alias, url)}
+                if projected['id'] == item['id'] or projected['id'] not in items:
+                    items[projected['id']] = projected
+            streams[key] = {**stream, 'items': list(items.values()), 'sources': list(sources.values())}
+        return streams
+
     def sample(self, *, refresh=False):
         if refresh:
             return self.runtime.request_feed()
@@ -53,19 +88,27 @@ class NewsReader:
             if self.runtime.owner != 'owned':
                 self.feeds = self._read('feeds.json', self.feeds)
                 self.research = {i['id']: i for i in self._read('research-items.json', list(self.research.values()))}
+            feeds = self._compatible_feeds(include_legacy_id=True)
             streams = {}
             sources = []
             for section in self.sections.sections:
                 key = section['id']
                 if section.get('preset'):
-                    streams[key] = copy.deepcopy(self.feeds.get(section['preset'], {
+                    streams[key] = copy.deepcopy(feeds.get(section['preset'], {
                         'schema': 1, 'stream': key, 'status': 'pending', 'reason': 'not_loaded',
                         'items': [], 'sources': [], 'sampled_at': None,
                         'refresh': {'state': 'idle', 'reason': None, 'retry_after_ms': 0}}))
                 else:
                     streams[key] = self.custom.view(section)
                 sources.extend(streams[key].get('sources', []))
-            research = list(self.research.values())
+            known_aliases = {item['legacy_id']: item for feed in feeds.values() for item in feed['items']
+                             if 'legacy_id' in item}
+            research = []
+            for item in self.research.values():
+                replacement = known_aliases.get(item['id'])
+                if replacement and item['url'] == replacement['url']:
+                    item = {**item, **{key: replacement[key] for key in ('id', 'source_id', 'legacy_id')}}
+                research.append(item)
             urls = {item['url'] for item in research}
             target = 'ai' if 'ai' in streams else next(iter(streams), None)
             if target:
@@ -108,8 +151,9 @@ class NewsReader:
             self.runtime.require_owner_open()
             by_id = {f['source_id']: f for f in frames}
             requested = {s['id']: s for s in sources}
-            prior_items = [i for s in self.feeds.values() for i in s.get('items', [])]
-            prior_sources = {i['id']: i for s in self.feeds.values() for i in s.get('sources', [])}
+            prior_feeds = self._compatible_feeds()
+            prior_items = [i for s in prior_feeds.values() for i in s['items']]
+            prior_sources = {i['id']: i for s in prior_feeds.values() for i in s['sources']}
             streams = {}
             for stream in ('ai', 'hn'):
                 items, statuses = [], []
@@ -134,7 +178,7 @@ class NewsReader:
                                    'sampled_at': datetime.now(timezone.utc).isoformat(),
                                    'refresh': {'state': 'idle', 'reason': reason, 'retry_after_ms': 0}}
             configured = {source['id'] for source in self.runtime.settings['sources']}
-            for stream, previous in self.feeds.items():
+            for stream, previous in prior_feeds.items():
                 if stream in streams:
                     # Retain historical source identities after the curated defaults change.
                     streams[stream]['items'].extend(item for item in previous.get('items', []) if item['source_id'] not in configured)
@@ -190,10 +234,23 @@ class NewsReader:
             return None
         with self.lock:
             item = copy.deepcopy(self.known.get(identity))
+            source_alias = None
+            if item:
+                source_id = item.get('source_id')
+                feed_url = next((source['url'] for source in self.runtime.settings['sources']
+                                 if source['id'] == source_id), None)
+                source_alias = legacy_source_id(source_id, feed_url)
+                if source_alias is None:
+                    item.pop('legacy_id', None)
             generation = self.runtime.owner_generation
             writable = self.runtime.can_commit_article(generation)
         if item is None or not writable:
             saved = self._read('article-cache/' + identity + '.json', None)
+            if item and item.get('legacy_id') and saved is None:
+                try:
+                    saved, _ = read_article_cache(item, self.root / 'article-cache')
+                except (OSError, ValueError):
+                    pass
             return saved if isinstance(saved, dict) and saved.get('id') == identity else self._projection(item, 'reader_closed' if self.runtime.closed else 'owner_elsewhere') if item else None
         if 'body_blocks' in item and (item.get('content_kind') in ('feed_content', 'full_text') or item.get('content_origin') != 'publisher_feed'):
             return self._projection(item)
@@ -204,6 +261,8 @@ class NewsReader:
                 if not self.runtime.can_commit_article(generation):
                     return self._projection(item, 'reader_closed')
             options = {'retry': True} if retry else {}
+            if source_alias:
+                options['source_alias'] = source_alias
             return load_article(item, self.root / 'article-cache', **options, commit_cache=lambda key, data, html:
                                 self._commit_article(generation, key, data, html))
         finally:
