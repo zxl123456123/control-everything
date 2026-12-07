@@ -1,5 +1,6 @@
 """Reader persistence, source identity, HTTP permissions and owned job contracts."""
 import copy
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -298,19 +299,60 @@ class ReaderHTTPTests(unittest.TestCase):
         from urllib.parse import urlsplit
         from control_everything.http.news_reader import handle_get, CSP
         handler = Mock()
-        for route in ('/news', '/news?embedded=1'):
+        story = '/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69'
+        ranking = '/news?embedded=1&view=hot'
+        for route in ('/news', '/news?embedded=1', '/hot', '/hot?embedded=1', ranking,
+                      story, story + '?embedded=1', story + '?tab=timeline',
+                      story + '?embedded=1&embedded=1'):
             handler.reset_mock()
             self.assertTrue(handle_get(handler, urlsplit(route)))
             csp = handler.reply.call_args.kwargs['csp']
-            expected = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") if '?' in route else CSP
+            embedded = urlsplit(route).query == 'embedded=1' or route == ranking
+            expected = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") if embedded else CSP
             self.assertEqual(csp, expected)
             self.assertEqual(handler.reply.call_args.args[0], 200)
-        for route in ('/news?embedded=0', '/news?embedded=1&embedded=1', '/news?embedded=1&url=https://example.com', '/news-reader.js?embedded=1'):
+        self.assertIn(b'data-daily-hot data-hot-embedded', self.request(ranking)[1])
+        self.assertNotIn(b'data-daily-hot', self.request('/news?embedded=1')[1])
+        for route in ('/news?embedded=0', '/news?embedded=1&embedded=1', '/news?embedded=1&url=https://example.com',
+                      '/news?view=hot', '/news?embedded=0&view=hot', '/news?embedded=1&view=reader',
+                      ranking + '&view=hot', ranking + '&event=', ranking + '&event=foo',
+                      ranking + '&event=' + 'a' * 24 + '&event=' + 'b' * 24,
+                      '/news-reader.js?embedded=1', '/hot?embedded=1&extra=1', '/hot.js?embedded=1'):
             handler.reset_mock()
             handle_get(handler, urlsplit(route))
             handler.reject.assert_called_once_with(400, 'invalid_query')
             handler.reply.assert_not_called()
+        self.assertFalse(handle_get(handler, urlsplit('/hot/story/missing?embedded=1')))
         self.assertEqual(self.request('/news?embedded=1', headers={'Host': 'evil'})[0], 403)
+
+    def test_daily_ranking_and_archived_story_routes(self):
+        from control_everything.workspace import news_hot
+        with TemporaryDirectory() as directory:
+            self.server.news_reader_root = self.reader.root = Path(directory)
+            self.reader.runtime.lock = threading.RLock()
+            self.reader.runtime.hot_snapshot.return_value = {'state': 'published'}
+            route = '/api/workspace/news/hot'
+            self.assertEqual(self.request(route, headers={'X-Session-Client': ''})[0], 403)
+            self.assertEqual(self.request(route + '?date=latest')[0], 400)
+            self.assertEqual(self.request(route)[1]['edition'], None)
+            doc = {**item(), 'title': 'OpenAI launches a coding model'}
+            published = news_hot.publish(self.reader.root, [doc], datetime(2026, 10, 23, 9, tzinfo=timezone.utc))
+            story = published['stories'][0]
+            self.assertEqual(self.request(route), (200, {'edition': published, 'status': {'state': 'published'}}))
+            self.assertEqual(self.request(route + '/' + story['id']), (200, {'story': story}))
+            self.assertEqual(self.request(route + '/missing')[0], 404)
+            status, content = self.request('/hot/story/' + story['id'] + '?embedded=1')
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-daily-hot', content)
+            detail = '/news?embedded=1&view=hot&event='
+            status, content = self.request(detail + story['id'])
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-daily-hot data-hot-embedded data-hot-event="' + story['id'].encode() + b'"', content)
+            self.assertEqual(self.request(detail + '0' * 24)[0], 404)
+            (self.reader.root / news_hot.DB).write_bytes(b'invalid database')
+            self.assertEqual(self.request(route)[0], 503)
+            self.assertEqual(self.request('/hot/story/' + story['id'])[0], 503)
+            self.assertEqual(self.request(detail + story['id'])[0], 503)
 
     def test_existing_permission_gate_precedes_all_reader_work(self):
         for headers in ({'Host': 'evil'}, {'X-Session-Client': ''}):

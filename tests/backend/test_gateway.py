@@ -257,7 +257,8 @@ class GatewayTests(unittest.TestCase):
         # Retirement coverage uses valid security headers, so 403 cannot hide a live route.
         legacy_server = self.server
         with TemporaryDirectory() as directory:
-            profile_server = build_profile_server(directory, 0, quota_source=Mock(), news_source=Mock())
+            with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+                profile_server = build_profile_server(directory, 0, quota_source=Mock(), news_source=Mock())
             profile_thread = threading.Thread(target=profile_server.serve_forever, daemon=True)
             profile_thread.start()
             try:

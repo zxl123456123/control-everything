@@ -3,9 +3,10 @@ import copy
 from datetime import datetime, timezone
 from email.message import Message
 import json
+import os
 import socket
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from control_everything.workspace import news_feed as feed
 from control_everything.workspace.news_parse import parse_feed_result, parse_hn_result
 from control_everything.workspace.news_settings import default_settings
@@ -166,6 +167,35 @@ class FeedTests(unittest.TestCase):
             operations = [c[0] for c in api.calls]
             self.assertLess(operations.index('assign'), operations.index('resume'))
             self.assertFalse((Path(folder) / 'feed-request.json').exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX profile worker')
+    def test_posix_child_protocol_cancellation_and_request_cleanup(self):
+        from pathlib import Path
+        import tempfile
+        import threading
+        import time
+        done = {'schema': 1, 'type': 'done', 'token': 'a' * 32, 'revision': 1}
+        complete = '\n'.join(f'print({json.dumps(frame)!r}, flush=True)' for frame in (self.frame(), done))
+        for script, expected in ((complete, None), ("print('{}')", 'worker_failed'),
+                                 ('import os,time\nos.close(1)\ntime.sleep(30)', 'timeout')):
+            with self.subTest(expected=expected), tempfile.TemporaryDirectory() as folder:
+                child = Path(folder) / 'fixture.py'
+                child.write_text(script, encoding='utf-8')
+                stop = threading.Event()
+                batch = feed.ProfileFeedBatch(folder, [self.source()], 'a'*32, 1, time.monotonic() + 5, stop)
+                timer = threading.Timer(.2, stop.set)
+                if expected == 'timeout':
+                    timer.start()
+                try:
+                    with patch.object(feed, '__file__', str(child)):
+                        frames, reason, cleaned = batch.run()
+                finally:
+                    timer.cancel()
+                self.assertEqual(reason, expected)
+                self.assertTrue(cleaned)
+                self.assertIsNone(batch.process)
+                self.assertFalse(batch.request_path.exists())
+                self.assertEqual(len(frames), int(expected is None))
 
     def test_complete_default_settings_run_through_real_profile_batch(self):
         import tempfile

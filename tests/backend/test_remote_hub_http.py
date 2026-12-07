@@ -1,17 +1,23 @@
 """Loopback-only fake-peer HTTP framing and identity boundary tests."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from control_everything.http.gateway import build_profile_server
+from control_everything.http.news_reader import ASSETS
 from control_everything.http.remote_hub import build_server
+from control_everything.integrations.remote_access import RemoteAccess
 from control_everything.integrations.remote_hub.identity import HubError, TokenIntrospector
 from control_everything.integrations.remote_hub.directory import KeycloakUserDirectory
+from control_everything.workspace import news_hot
 from .test_remote_hub_support import A, INSTALL, KEY, bind, service
 
 
@@ -374,6 +380,100 @@ class RemoteHubHTTPTests(unittest.TestCase):
                 status, _, extra = self.request("GET", "/internal/authorize", headers=request)
                 self.assertEqual(status, 401)
                 self.assertNotIn("Location", extra)
+
+    def test_workspace_hot_news_document_and_api_use_existing_remote_admission(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.hub.static_paths = frozenset(path for path, (_, mime) in ASSETS.items() if not mime.startswith("text/html"))
+        enrolled = bind(self.hub)
+        self.hub.heartbeat(enrolled["control_token"], INSTALL, True)
+        identity = {"X-Auth-Request-Access-Token": "synthetic-access-token", "X-Auth-Request-User": A.sub,
+                    "X-CE-Route-Proof": self.hub.route_proof}
+        _, session_data, session = self.request("GET", "/remote/api/session", headers=identity)
+        signed = {**identity, "Cookie": session["Set-Cookie"].split(";", 1)[0]}
+        ranking = "/news?embedded=1&view=hot"
+
+        def authorize(path, request_headers, method="GET", context=None):
+            headers = {**request_headers, "X-Forwarded-Method": method, "X-Forwarded-Uri": path}
+            if context is not None:
+                headers["X-CE-Context"] = context
+            if method != "GET":
+                headers["Origin"] = self.hub.public_origin
+            return self.request("GET", "/internal/authorize", headers=headers)
+
+        self.assertEqual(authorize("/news", identity)[0], 303)
+        self.assertEqual(authorize(ranking, identity)[0], 401)
+        doc = authorize(ranking, signed)
+        self.assertEqual(doc[0], 200)
+        access = RemoteAccess(self.hub.public_origin, doc[2]["X-CE-Device-Proof"])
+        now = datetime(2026, 12, 4, 0, tzinfo=timezone.utc)
+        with patch("control_everything.workspace.news_runtime.NewsRuntime.start"):
+            gateway = build_profile_server(Path(temporary.name), 0, news_source=Mock())
+        gateway.remote_access = access
+        edition = news_hot.publish(gateway.news_reader_root, [{
+            "url": "https://news.example.test/release", "title": "OpenAI releases a new model",
+            "published_at": (now - timedelta(hours=1)).isoformat(), "summary": "Synthetic remote fixture",
+        }], now)
+        story = edition["stories"][0]
+        detail = ranking + "&event=" + story["id"]
+        runner = threading.Thread(target=gateway.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        runner.start()
+
+        def close_gateway():
+            gateway.shutdown()
+            runner.join(timeout=2)
+            gateway.server_close()
+
+        self.addCleanup(close_gateway)
+
+        def edge(path, context=None, method="GET", body=None, csrf=None):
+            allowed, content, metadata = authorize(path, signed, method, context)
+            if allowed != 200:
+                return allowed, content, metadata
+            forwarded = {key: value for key, value in metadata.items()
+                         if key in ("X-CE-Device-Proof", "X-CE-Page-Context", "X-CE-Storage-Scope")}
+            headers = {"Host": access.authority, "X-Session-Client": "panel", **forwarded}
+            if method == "POST":
+                headers.update({"Origin": access.public_origin, "Content-Type": "application/json", "X-Session-CSRF": csrf})
+            with closing(http.client.HTTPConnection(*gateway.server_address, timeout=3)) as connection:
+                connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+                reply = connection.getresponse()
+                return reply.status, reply.read(), dict(reply.getheaders())
+
+        page_context = doc[2]["X-CE-Page-Context"]
+        scope = doc[2]["X-CE-Storage-Scope"]
+        for path in (ranking, detail):
+            with self.subTest(path=path):
+                status, body, headers = edge(path)
+                self.assertEqual(status, 200)
+                self.assertIn(b"data-daily-hot data-hot-embedded", body)
+                self.assertIn(b'name="ce-remote-context"', body)
+                self.assertIn(scope.encode(), body)
+                self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
+        self.assertEqual(edge(detail + "&event=" + "0" * 24)[0], 400)
+        self.assertEqual(edge(ranking + "&event=" + "0" * 24)[0], 404)
+        for asset in ("/hot.js", "/hot.css", "/hot-story.js"):
+            static = authorize(asset, signed)
+            self.assertEqual(static[0], 200)
+            self.assertNotIn("X-CE-Page-Context", static[2])
+            self.assertEqual(edge(asset)[0], 200)
+        for path in ("/hot", "/hot.html", "/hot/story/" + story["id"],
+                     "/api/workspace/news/hot", "/news-browser.js", "/news-public-embed.js"):
+            self.assertEqual(edge(path)[0], 403)
+        for worker in ("/news-browser.js", "/news-public-embed.js"):
+            self.assertEqual(edge(worker, page_context)[0], 404)
+        self.assertEqual(json.loads(edge("/api/workspace/news/hot", page_context)[1])["edition"], edition)
+        self.assertEqual(json.loads(edge("/api/workspace/news/hot/" + story["id"], page_context)[1])["story"], story)
+        bootstrap = json.loads(edge("/api/bootstrap", page_context)[1])
+        settings_path = "/api/workspace/news/settings"
+        settings = json.loads(edge(settings_path, page_context)[1])["settings"]
+        change = {key: settings[key] for key in ("sources", "view", "schedule")}
+        change["expected_revision"] = settings["revision"]
+        self.assertEqual(edge(settings_path, page_context, "POST", change, "invalid")[0], 403)
+        self.assertEqual(edge(settings_path, page_context, "POST", change, bootstrap["csrf_token"])[0], 200)
+        self.hub.sessions.logout(A, signed["Cookie"].split("=", 1)[1], origin=access.public_origin,
+                                 csrf=session_data["csrf"])
+        self.assertEqual(edge("/api/workspace/news/hot", page_context)[0], 401)
 
     def test_expired_and_logged_out_document_session_redirects_but_fragment_stays_denied(self):
         headers = {"X-Auth-Request-Access-Token": "synthetic-access-token", "X-Auth-Request-User": A.sub,

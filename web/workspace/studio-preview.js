@@ -28,7 +28,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   let state = { workspace: null }, request = 0, query = '', projectFilter = 'active', initialized = false, disposed = false;
   let projectSort = 'updated', refreshMessage = '', loadFailure = '', viewMode = 'cards';
   let studioVisible = true;
-  let railCollapsed = false, newsHost = null, newsReader = null, newsTheme = null;
+  let railCollapsed = false, newsHost = null, newsWorkspace = null;
   let overviewReturn = null;
   let refreshPromise = null, refreshAgain = false, refreshTimer = null, lastRead = 0;
   const refreshInterval = 15000;
@@ -48,7 +48,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       return { view: 'project', id, tab: ['activity', 'settings'].includes(tab) ? tab : 'workspace' };
     }
     if (['inbox', 'tasks', 'attention'].includes(view)) return { view: 'home', id: '', tab: '' };
-    if (view === 'news') return { view: 'news', id: '', tab: '' };
+    if (view === 'news') return { view: 'news', id: '', tab: id === 'hot' ? 'hot' : '' };
     if (view === 'mobile') return { view: 'mobile', id: '', tab: '' };
     if (['workbench', 'project-setup', 'workspace'].includes(view)) return { view: 'workbench', id: '', tab: '' };
     if (view === 'settings' && id === 'sources' || ['tools', 'agents'].includes(view)) return { view: 'home', id: '', tab: '' };
@@ -297,21 +297,23 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     }
     if (projectMenu && !projectMenuTrigger?.isConnected) closeProjectMenu();
   }
-  function showNews(active) {
-    active = active && studioVisible;
-    if (newsHost) { newsHost.hidden = !active; newsHost.inert = !active; }
-    newsReader?.setVisible(active);
-    if (!active || newsHost) return;
-    newsHost = document.createElement('section'); newsHost.className = 'ce-news-surface';
-    newsHost.setAttribute('aria-label', '新闻阅读室'); content.parentElement.append(newsHost);
-    newsReader = window.NewsSurface.mount(newsHost, {themeHost:root});
-    newsReader.setVisible(active);
+  function showNews(current) {
+    const active = current.view === 'news' && studioVisible;
+    if (!newsHost) {
+      if (!active) return;
+      newsHost = document.createElement('section'); newsHost.className = 'ce-news-surface';
+      newsHost.setAttribute('aria-label', '新闻'); content.parentElement.append(newsHost);
+      newsWorkspace = window.NewsSurface.mountWorkspace(newsHost);
+    }
+    newsHost.hidden = !active;
+    newsHost.inert = !active;
+    newsWorkspace.setVisible(active);
   }
   function render() {
     if (disposed || window.CERemoteContext?.active === false) return;
     const current = route();
     mascot?.setRoute();
-    showNews(current.view === 'news'); content.hidden = current.view === 'news';
+    showNews(current); content.hidden = current.view === 'news';
     renderStatus(current);
     if (current.view !== 'mobile' && !(current.view === 'settings' && current.tab === 'account') && disposeMobile) { disposeMobile(); disposeMobile = null; }
     if (!(current.view === 'settings' && current.tab === 'appearance') && disposePets) { disposePets(); disposePets = null; }
@@ -602,10 +604,10 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       shadow.append(style, surface); document.body.append(mascotHost);
     } else mascot = window.StudioMascot.mount(root, options);
   }
-  const dispose = () => { disposed = true; for (const controller of pendingArchives) controller.abort(); pendingArchives.clear(); mascot?.dispose(); mascotHost?.remove(); newsReader?.destroy(); newsTheme?.disconnect(); newsHost?.remove(); navigationGeneration++; unsubscribeAppearance?.(); unmountTheme?.(); standaloneTheme?.dispose(); closeProjectMenu(); closeNavigation(); restoreNavigation(); drawer.remove(); window.removeEventListener('resize', resizeNavigation); window.removeEventListener('scroll', closeProjectMenu, true); document.removeEventListener('pointerdown', dismissProjectMenu); request++; clearTimeout(refreshTimer); document.removeEventListener('visibilitychange', visibilityChanged); disposeMobile?.(); disposePets?.(); window.removeEventListener('hashchange', requestedNavigation); window.removeEventListener('platform-navigation-accepted', changed); window.removeEventListener('platform-add-project', requestProject); window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted); window.removeEventListener('platform-native-project-action', nativeProjectAction); nativeProjectWrites.clear(); projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close()); projectDialogHost?.remove(); };
+  const dispose = () => { disposed = true; for (const controller of pendingArchives) controller.abort(); pendingArchives.clear(); mascot?.dispose(); mascotHost?.remove(); newsWorkspace?.destroy(); newsHost?.remove(); navigationGeneration++; unsubscribeAppearance?.(); unmountTheme?.(); standaloneTheme?.dispose(); closeProjectMenu(); closeNavigation(); restoreNavigation(); drawer.remove(); window.removeEventListener('resize', resizeNavigation); window.removeEventListener('scroll', closeProjectMenu, true); document.removeEventListener('pointerdown', dismissProjectMenu); request++; clearTimeout(refreshTimer); document.removeEventListener('visibilitychange', visibilityChanged); disposeMobile?.(); disposePets?.(); window.removeEventListener('hashchange', requestedNavigation); window.removeEventListener('platform-navigation-accepted', changed); window.removeEventListener('platform-add-project', requestProject); window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted); window.removeEventListener('platform-native-project-action', nativeProjectAction); nativeProjectWrites.clear(); projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close()); projectDialogHost?.remove(); };
   const unsubscribeContext = window.CERemoteContext?.onInactive(dispose);
   const handle = () => { unsubscribeContext?.(); dispose(); };
-  handle.setVisible = value => { studioVisible=!!value; newsReader?.setVisible(studioVisible && route().view === 'news'); };
+  handle.setVisible = value => { studioVisible = !!value; showNews(route()); };
   return handle;
 }
 window.StudioPreview = { mount: mountStudio, projectEntryTab };
