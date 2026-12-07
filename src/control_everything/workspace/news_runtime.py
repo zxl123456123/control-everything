@@ -10,7 +10,7 @@ import threading
 import time
 import uuid
 
-from . import news_hot_history, news_settings
+from . import news_hot, news_hot_covers, news_hot_history, news_settings
 from .news_schedule import HOT_RETRY_DELAYS, HOT_SCHEDULE, due_hot_date, hot_cutoff, next_due, poll_slot
 
 # Failed cleanup must retain the OS owner handle even after server disposal/GC.
@@ -79,6 +79,9 @@ class NewsRuntime:
         self.owner = 'owner_elsewhere'
         self.wake, self.stop = threading.Event(), threading.Event()
         self.thread = self.worker = self.batch = None
+        self.cover_worker = self.cover_retry = None
+        self.cover_needed = False
+        self.cover_read_lock = threading.Lock()
         self.slot = None
         self.last_poll_slot = None
         self.settings = news_settings.default_settings()
@@ -210,6 +213,7 @@ class NewsRuntime:
                 self.blocked = True
                 self.status.update(state='blocked', reason='runtime_write_failed')
                 return
+            self.cover_needed = True
             self.thread = threading.Thread(target=self._loop, name='news-schedule', daemon=True)
             self.thread.start()
 
@@ -231,16 +235,64 @@ class NewsRuntime:
                 return
             now = now or self.clock()
             self._advance_schedule(now)
-            if self.slot is not None:
-                return
-            if self.started and self.hot['state'] == 'running' and self._reconcile_hot(now):
-                self._persist_hot()
-            if self.started and due_hot_date(now, self.hot):
-                self._publish_hot(now)
-            if self.status['pending_due']:
-                self._begin('scheduled', 'feed', None)
-            elif self.started and self.last_poll_slot != poll_slot(now):
-                self._begin('poll', 'feed', None)
+            if self.slot is None:
+                if self.started and self.hot['state'] == 'running' and self._reconcile_hot(now):
+                    self._persist_hot()
+                if self.started and due_hot_date(now, self.hot):
+                    self._publish_hot(now)
+                if self.status['pending_due']:
+                    self._begin('scheduled', 'feed', None)
+                elif self.started and self.last_poll_slot != poll_slot(now):
+                    self._begin('poll', 'feed', None)
+            if self.started:
+                self._start_cover_worker()
+
+    def _start_cover_worker(self):
+        if self.cover_worker is not None or not (self.cover_needed or self.cover_retry):
+            return
+        retry = None if self.cover_needed else self.cover_retry
+        self.cover_needed, self.cover_retry = False, None
+        self.cover_worker = threading.Thread(target=self._run_hot_covers, args=(self.owner_generation, retry),
+                                             name='news-hot-covers', daemon=True)
+        try:
+            self.cover_worker.start()
+        except RuntimeError:
+            self.cover_worker = None
+
+    def _run_hot_covers(self, generation, retry):
+        deadline, day, covers = retry or (time.monotonic() + news_hot_covers.BUDGET, None, None)
+
+        def active():
+            return not self.stop.is_set() and self.can_commit_article(generation)
+
+        def read_profile(func, *args, **kwargs):
+            with self.cover_read_lock:
+                if active() and time.monotonic() < deadline:
+                    return func(*args, **kwargs)
+
+        again = None
+        try:
+            if day is None:
+                edition = read_profile(news_hot.current, self.reader.root, timeout=0)
+                if not edition or not active():
+                    return
+                day = edition['date']
+                covers = news_hot_covers.collect(self.reader.root, edition, deadline,
+                                                 active=active, read_profile=read_profile)
+            if covers:
+                with self.lock:
+                    if active() and time.monotonic() < deadline:
+                        news_hot.store_covers(self.reader.root, day, covers)
+        except (OSError, sqlite3.Error, ValueError) as error:
+            if retry is None and _sqlite_busy(error):
+                again = (deadline, day, covers)
+        finally:
+            with self.lock:
+                self.cover_worker = None
+                if active() and not self.cover_needed and time.monotonic() < deadline:
+                    self.cover_retry = again
+                if active() and (self.cover_needed or self.cover_retry):
+                    self.wake.set()
 
     def _advance_schedule(self, now):
         stamp = self.status['next_run_at']
@@ -346,8 +398,6 @@ class NewsRuntime:
         self._persist_hot()
 
     def _attempt_hot(self, now, cutoff, sources):
-        from .news_hot import publish
-
         try:
             items, successful = news_hot_history.window(self.reader.root, sources, cutoff)
         except (OSError, sqlite3.Error, ValueError) as error:
@@ -360,7 +410,7 @@ class NewsRuntime:
         # Keep coverage if SQLite commits before the terminal runtime status is saved.
         self._persist_hot()
         try:
-            edition = publish(self.reader.root, items, cutoff, generated_at=now, allow_empty=len(successful) == len(sources))
+            edition = news_hot.publish(self.reader.root, items, cutoff, generated_at=now, allow_empty=len(successful) == len(sources))
         except (OSError, sqlite3.Error, ValueError) as error:
             self._hot_publish_error(error, now)
             return
@@ -389,12 +439,13 @@ class NewsRuntime:
         partial = self.hot['attempts'] > 0 and self.hot['successful_sources'] < self.hot['source_count']
         self.hot.update(state='partial' if partial else 'published', last_success_at=edition['generated_at'],
                         reason='partial_sources' if partial else None, retry_at=None)
+        if any('cover' not in story for story in edition['stories']):
+            self.cover_needed = True
+            self.wake.set()
 
     def _reconcile_hot(self, now):
-        from .news_hot import current
-
         try:
-            edition = current(self.reader.root)
+            edition = news_hot.current(self.reader.root)
         except (OSError, sqlite3.Error, ValueError) as error:
             if _sqlite_busy(error) and self.hot['date'] == hot_cutoff(now).date().isoformat():
                 return False
@@ -487,6 +538,9 @@ class NewsRuntime:
         for thread in (self.thread, self.worker):
             if thread and thread.ident is not None and thread is not threading.current_thread():
                 thread.join(5)
+        # In-flight publisher requests need no owner handle. Wait only for admitted local reads.
+        with self.cover_read_lock:
+            pass
         with self.lock:
             if self.blocked or self.reader.jobs.blocked or any(t and t.is_alive() for t in (self.thread, self.worker)):
                 self.blocked = True

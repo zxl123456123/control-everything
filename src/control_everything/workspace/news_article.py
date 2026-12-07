@@ -11,7 +11,7 @@ import socket
 import ssl
 import threading
 import time
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 from .news_parse import article_id
 
@@ -19,7 +19,9 @@ HOSTS = {'google_ai': 'blog.google', 'openai': 'openai.com', 'huggingface': 'hug
 MAX_BYTES = 3 * 1024 * 1024
 TIMEOUT = 12
 FAILURE_RETRY_SECONDS = 60
-IMAGE_EXTRACTION_VERSION = 1
+IMAGE_EXTRACTION_VERSION = 2
+_DECORATIVE_MEDIA = re.compile(r'(?:^|[-_./\s])(logo|icon|avatar|tracking|pixel|spacer)(?:[-_./\s]|$)', re.I)
+_INFOQ_COVER_PATH = re.compile(r'/resource/image/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{32}\.jpg')
 PRUNE_XPATH = ['//script', '//style', '//noscript', '//nav', '//footer', '//form',
                '//iframe', '//*[@hidden]', '//*[@aria-hidden="true"]']
 
@@ -62,10 +64,19 @@ def _public_addresses(host, timeout=4):
 
 class _PinnedHTTPSConnection(http.client.HTTPSConnection):
     """Connect to a checked address while retaining hostname-based TLS verification."""
+    def __init__(self, host, *, timeout, context, deadline=None):
+        super().__init__(host, timeout=timeout, context=context)
+        self.deadline = deadline
+
     def connect(self):
         deadline = time.monotonic() + self.timeout
+        if self.deadline is not None:
+            deadline = min(deadline, self.deadline)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError()
         last_error = None
-        for family, kind, protocol, _, address in _public_addresses(self.host, self.timeout):
+        for family, kind, protocol, _, address in _public_addresses(self.host, remaining):
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError()
@@ -73,6 +84,10 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
             raw.settimeout(remaining)
             try:
                 raw.connect(address)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                raw.settimeout(remaining)
                 self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
                 return
             except OSError as error:
@@ -94,9 +109,12 @@ def _read_response(response, connection, deadline):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError()
-        if connection.sock:
-            connection.sock.settimeout(min(4, remaining))
-        chunk = response.read(min(65536, MAX_BYTES + 1 - len(data)))
+        transport = connection.sock or getattr(getattr(getattr(response, 'fp', None), 'raw', None), '_sock', None)
+        if transport:
+            transport.settimeout(min(4, remaining))
+        chunk = response.read1(min(65536, MAX_BYTES + 1 - len(data)))
+        if time.monotonic() >= deadline:
+            raise TimeoutError()
         if not chunk:
             return bytes(data)
         data.extend(chunk)
@@ -104,21 +122,30 @@ def _read_response(response, connection, deadline):
             raise ValueError('oversize')
 
 
-def _fetch_html(url, host):
-    deadline = time.monotonic() + TIMEOUT
+def _fetch_html(url, host, *, deadline=None):
+    ceiling = time.monotonic() + TIMEOUT
+    deadline = min(ceiling, deadline) if deadline is not None else ceiling
     for hop in range(4):
         parsed = _validate_url(url, host)
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError()
-        connection = _PinnedHTTPSConnection(host, timeout=min(4, remaining), context=ssl.create_default_context())
+        connection = _PinnedHTTPSConnection(host, timeout=min(4, remaining), context=ssl.create_default_context(),
+                                             deadline=deadline)
         try:
             target = parsed.path or '/'
             if parsed.query:
                 target += '?' + parsed.query
             connection.request('GET', target, headers={'User-Agent': 'MianbanWorkspace/1.0',
                                 'Accept': 'text/html', 'Accept-Encoding': 'identity'})
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError()
+            if transport := getattr(connection, 'sock', None):
+                transport.settimeout(min(4, remaining))
             response = connection.getresponse()
+            if time.monotonic() >= deadline:
+                raise TimeoutError()
             if response.status in (301, 302, 303, 307, 308):
                 location = response.getheader('Location')
                 if not location or hop == 3 or '\\' in location or any(ord(c) <= 32 for c in location):
@@ -174,7 +201,7 @@ def extract_blocks(html, source_url):
     return blocks
 
 
-def _image_url(value, source_url):
+def _image_url(value, source_url, *, infoq_cover=False):
     """Return source-owned HTTPS image URLs without making image requests."""
     if not isinstance(value, str) or not value or len(value) > 2048:
         return None
@@ -188,6 +215,9 @@ def _image_url(value, source_url):
         if (source_host == 'blog.google' and parsed.hostname == 'storage.googleapis.com'
                 and parsed.path.startswith('/gweb-uniblog-publish-prod/images/')):
             permitted = True
+        if (infoq_cover and source_host == 'www.infoq.cn' and parsed.hostname == 'static001.infoq.cn'
+                and _INFOQ_COVER_PATH.fullmatch(parsed.path)):
+            permitted = True
         if (len(url) > 2048 or not permitted or parsed.scheme != 'https' or parsed.username is not None
                 or parsed.password is not None or parsed.port not in (None, 443)
                 or parsed.fragment or not re.search(r'\.(?:avif|gif|jpe?g|png|webp)$', parsed.path, re.I)):
@@ -195,6 +225,45 @@ def _image_url(value, source_url):
         return url
     except ValueError:
         return None
+
+
+def cover_image_url(value, source_url):
+    """Validate a publisher-owned cover candidate without loading the image."""
+    if not isinstance(source_url, str):
+        return None
+    try:
+        host = urlsplit(source_url).hostname
+        if host not in HOSTS.values():
+            return None
+        _validate_url(source_url, host)
+        url = _image_url(value, source_url, infoq_cover=True)
+        if url and not _DECORATIVE_MEDIA.search(unquote(urlsplit(url).path)):
+            return url
+    except ValueError:
+        pass
+    return None
+
+
+def article_cover(html, source_url):
+    """Return the first eligible share image from the publisher's document head."""
+    if len(html) > MAX_BYTES:
+        return None
+    try:
+        from trafilatura.utils import load_html
+    except ImportError:
+        return None
+    tree = load_html(html)
+    if tree is None:
+        return None
+    fields = (
+        './head/meta[@property="og:image" or @property="og:image:secure_url"]/@content',
+        './head/meta[@name="twitter:image" or @property="twitter:image"]/@content',
+    )
+    for selector in fields:
+        for value in tree.xpath(selector):
+            if url := cover_image_url(value, source_url):
+                return url
+    return None
 
 
 def _image_candidates(node, source_url):
@@ -239,7 +308,7 @@ def extract_images(html, source_url):
                for parent in lineage):
             continue
         decorative = ' '.join([node.get('class', ''), node.get('id', ''), urlsplit(source).path])
-        if re.search(r'(?:^|[-_./\s])(logo|icon|avatar|tracking|pixel|spacer)(?:[-_./\s]|$)', decorative, re.I):
+        if _DECORATIVE_MEDIA.search(decorative):
             continue
         if any(re.fullmatch(r'\d+(?:px)?', node.get(attr, ''))
                and int(node.get(attr).removesuffix('px')) < 80 for attr in ('width', 'height')):
@@ -274,27 +343,100 @@ def read_article_cache(item, cache_root):
     return None, cache
 
 
-def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cache):
-    """Accept a server-selected feed item, never a user-submitted URL parameter."""
+def _article_url(item):
     if not isinstance(item, dict) or not re.fullmatch('[a-f0-9]{24}', str(item.get('id', ''))):
         raise ValueError('invalid_item')
     source_url = item.get('url', '')
+    if not isinstance(source_url, str):
+        raise ValueError('invalid_item')
     expected = article_id(str(item.get('source_id')), source_url)
     if item['id'] != expected or not isinstance(item.get('title'), str):
         raise ValueError('invalid_item')
+    return source_url
+
+
+def _cover_entry(url):
+    return [{'url': url, 'alt': '', 'caption': '', 'kind': 'cover'}] if url else []
+
+
+def _article_images(html, source_url, publisher_host):
+    try:
+        images = extract_images(html, source_url)
+    except ValueError:
+        images = []
+    if images or not publisher_host or urlsplit(source_url).hostname != publisher_host:
+        return images
+    return _cover_entry(article_cover(html, source_url))
+
+
+def _fresh(attempted_at):
+    try:
+        age = (datetime.fromisoformat(_now()) - datetime.fromisoformat(attempted_at)).total_seconds()
+    except (TypeError, ValueError):
+        return False
+    return 0 <= age < FAILURE_RETRY_SECONDS
+
+
+def load_article_cover(item, cache_root, host, *, retry=False, commit_cache=None):
+    """Retrieve an optional image without replacing the publisher's RSS body."""
+    if host not in HOSTS.values():
+        return []
+    try:
+        source_url = _article_url(item)
+        _validate_url(source_url, host)
+        saved, cache = read_article_cache(item, cache_root)
+        saved = saved or {}
+        cached_images = saved.get('images')
+        cached_images = [image for image in cached_images if isinstance(image, dict)] if isinstance(cached_images, list) else []
+        for image in cached_images:
+            if url := cover_image_url(image.get('url'), source_url):
+                return [{**image, 'url': url, 'kind': 'cover'}]
+        if commit_cache is None or not retry and _fresh(saved.get('cover_checked_at')):
+            return []
+        cached_html = cache.with_suffix('.html')
+        if cached_html.is_file():
+            resolved_url = saved.get('resolved_url', source_url)
+            _validate_url(resolved_url, host)
+            cover = article_cover(cached_html.read_bytes(), resolved_url)
+        else:
+            if not retry and _fresh(saved.get('cover_checked_at', saved.get('fetched_at'))):
+                return []
+            try:
+                html, resolved_url = _fetch_html(source_url, host)
+                cover = article_cover(html, resolved_url)
+            except (OSError, ValueError, http.client.HTTPException):
+                cover = None
+        images = _cover_entry(cover)
+        result = saved or {
+            'id': item['id'], 'source_url': source_url, 'title': item['title'],
+            'blocks': item.get('body_blocks', []), 'content_kind': 'summary',
+            'reason': None, 'fetched_at': item['fetched_at'], 'feed_content': True, 'cover_only': True,
+        }
+        result = {**result, 'cover_checked_at': _now(), 'images': [*cached_images, *images]}
+        return images if commit_cache(item['id'], (json.dumps(result, ensure_ascii=False) + '\n').encode('utf-8'), None) else []
+    except (OSError, ValueError):
+        return []
+
+
+def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cache):
+    """Accept a server-selected feed item, never a user-submitted URL parameter."""
+    source_url = _article_url(item)
+    publisher_host = HOSTS.get(source_alias or item.get('source_id'))
+    cover_host = None if item.get('images') else publisher_host
     summary = item.get('summary')
     summary_blocks = [{'type': 'p', 'text': summary}] if isinstance(summary, str) and summary else []
     feed_blocks = [{'type': 'p', 'text': text} for text in item.get('feed_content', '').split('\n\n') if text.strip()]
     fallback_blocks = feed_blocks or summary_blocks
     saved, cache = read_article_cache(item, cache_root)
-    if saved is not None:
+    if saved is not None and not saved.get('cover_only'):
         # Feed metadata can change without changing the source URL or article ID.
         current = {**saved, 'title': item['title'], 'feed_fetched_at': item.get('fetched_at')}
         if saved.get('content_kind') == 'full_text':
             html_cache = cache.with_suffix('.html')
             if saved.get('images_version') != IMAGE_EXTRACTION_VERSION and html_cache.is_file():
                 try:
-                    current['images'] = extract_images(html_cache.read_bytes(), saved.get('resolved_url', source_url))
+                    current['images'] = saved.get('images') or _article_images(
+                        html_cache.read_bytes(), saved.get('resolved_url', source_url), cover_host)
                     current['images_version'] = IMAGE_EXTRACTION_VERSION
                     if cache.stem == item['id'] and not commit_cache(
                             item['id'], (json.dumps(current, ensure_ascii=False) + '\n').encode('utf-8'), None):
@@ -302,12 +444,8 @@ def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cac
                 except (OSError, ValueError):
                     pass
             return current
-        try:
-            age = (datetime.fromisoformat(_now()) - datetime.fromisoformat(saved['fetched_at'])).total_seconds()
-        except (KeyError, TypeError, ValueError):
-            age = FAILURE_RETRY_SECONDS
         if not retry and (saved.get('reason') == 'unsupported_source' and item.get('source_id') != 'hn'
-                          or saved.get('reason') != 'unsupported_source' and 0 <= age < FAILURE_RETRY_SECONDS):
+                          or saved.get('reason') != 'unsupported_source' and _fresh(saved.get('fetched_at'))):
             # Keep the attempt time; a new feed sample must not extend the cooldown.
             return {**current, 'blocks': fallback_blocks, 'feed_content': bool(feed_blocks),
                     'feed_content_truncated': item.get('feed_content_truncated', False)}
@@ -316,7 +454,7 @@ def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cac
               'feed_content_truncated': item.get('feed_content_truncated', False),
               'images': [], 'content_kind': 'summary', 'reason': None,
               'source_url': source_url, 'fetched_at': _now()}
-    host = HOSTS.get(source_alias or item.get('source_id'))
+    host = publisher_host
     if item.get('source_id') == 'hn':
         host = urlsplit(source_url).hostname
     html_candidate = None
@@ -325,11 +463,8 @@ def load_article(item, cache_root, *, retry=False, source_alias=None, commit_cac
             raise ValueError('unsupported_source')
         _validate_url(source_url, host)
         html, resolved_url = _fetch_html(source_url, host)
-        try:
-            result['images'] = extract_images(html, resolved_url)
-            result['images_version'] = IMAGE_EXTRACTION_VERSION
-        except ValueError:
-            pass
+        result['images'] = _article_images(html, resolved_url, cover_host)
+        result['images_version'] = IMAGE_EXTRACTION_VERSION
         result['blocks'] = extract_blocks(html, resolved_url)
         result['content_kind'] = 'full_text'
         result['resolved_url'] = resolved_url

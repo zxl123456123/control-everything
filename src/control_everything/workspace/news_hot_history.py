@@ -6,6 +6,7 @@ from pathlib import Path
 import sqlite3
 
 from .news_hot import _key, _utc
+from .news_hot_covers import feed_cover
 from .news_sections import keep
 from .news_settings import legacy_source_id
 
@@ -33,11 +34,13 @@ def _stamp(value):
 
 
 def _payload(item):
-    # Keep the fields consumed by the ranking pipeline, without media or full articles.
+    # Keep only the fields consumed by the ranking and cover pipelines.
     row = {key: item.get(key) for key in ('url', 'title', 'summary', 'published_at', 'submitted_at', 'updated_at')}
     row['feed_content'] = (item.get('feed_content') or '')[:1200]
     row['body_blocks'] = [{'type': 'p', 'text': block['text'][:600]}
                           for block in item.get('body_blocks', ()) if block.get('type') == 'p'][:4]
+    if cover := feed_cover(item):
+        row['cover_candidate'] = cover
     return json.dumps(row, ensure_ascii=False)
 
 

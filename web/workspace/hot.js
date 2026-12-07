@@ -6,13 +6,16 @@
   const page = document.documentElement;
   const storyId = page.dataset.hotEvent;
   const daily = page.hasAttribute("data-daily-hot");
-  const embedded = page.hasAttribute("data-hot-embedded");
+  const embedded = page.hasAttribute("data-hot-embedded") && (!daily || window.top !== window);
+  if (daily && !embedded) page.removeAttribute("data-hot-embedded");
+  const embeddedRanking = "/news?embedded=1&view=hot";
   window.hotPagePath = (id) => {
-    if (daily && embedded) {
-      const path = "/news?embedded=1&view=hot";
-      return id ? path + "&event=" + encodeURIComponent(id) : path;
+    if (daily) {
+      if (!id) return embedded ? embeddedRanking : "/news";
+      if (embedded || window.CERemoteContext?.context) return embeddedRanking + "&event=" + encodeURIComponent(id);
+      return "/hot/story/" + encodeURIComponent(id);
     }
-    if (!daily && embedded && !id) return "/news?embedded=1&view=hot";
+    if (embedded && !id) return embeddedRanking;
     const path = id ? "/hot/story/" + encodeURIComponent(id) : "/hot";
     return embedded ? path + "?embedded=1" : path;
   };

@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 import threading
 
-from .news_article import load_article, read_article_cache
+from .news_article import HOSTS, load_article, load_article_cover, read_article_cache
 from .news_parse import article_id
 from .news_research import ResearchJobs
 from .news_runtime import NewsRuntime
@@ -212,7 +212,7 @@ class NewsReader:
                 'fetched_at': item['fetched_at'], **{key: item[key] for key in ('author', 'published_at', 'published_raw', 'updated_at',
                 'references', 'references_total', 'content_type', 'completeness', 'incomplete', 'published_precision', 'content_truncated') if key in item}}
 
-    def _commit_article(self, generation, identity, data, html):
+    def _commit_article(self, generation, identity, data, html, *, optional=False):
         if not re.fullmatch('[a-f0-9]{24}', identity):
             raise ValueError('invalid_article')
         with self.lock:
@@ -224,10 +224,20 @@ class NewsReader:
                     atomic_bytes(root / (identity + '.html'), html)
                 atomic_bytes(root / (identity + '.json'), data)
             except OSError:
+                if optional:
+                    return False
                 self.runtime.blocked = True
                 self.runtime.status.update(state='blocked', reason='article_write_failed')
                 raise
             return True
+
+    def _feed_with_cover(self, item, host, *, retry=False, generation=None, reason=None):
+        def commit(identity, data, html):
+            return self._commit_article(generation, identity, data, html, optional=True)
+
+        return {**self._projection(item, reason), 'images': load_article_cover(
+            item, self.root / 'article-cache', host, retry=retry,
+            commit_cache=commit if generation is not None else None)}
 
     def article(self, identity, *, retry=False):
         if not isinstance(identity, str) or not re.fullmatch('[a-f0-9]{24}', identity):
@@ -244,22 +254,38 @@ class NewsReader:
                     item.pop('legacy_id', None)
             generation = self.runtime.owner_generation
             writable = self.runtime.can_commit_article(generation)
+        cover_host = None
+        if (item and item.get('content_kind') == 'feed_content' and item.get('content_origin') == 'publisher_feed'
+                and item.get('body_blocks') and not item.get('images')):
+            cover_host = HOSTS.get(source_alias or item.get('source_id'))
         if item is None or not writable:
+            reason = 'reader_closed' if self.runtime.closed else 'owner_elsewhere'
+            if cover_host:
+                return self._feed_with_cover(item, cover_host, reason=reason)
             saved = self._read('article-cache/' + identity + '.json', None)
             if item and item.get('legacy_id') and saved is None:
                 try:
                     saved, _ = read_article_cache(item, self.root / 'article-cache')
                 except (OSError, ValueError):
                     pass
-            return saved if isinstance(saved, dict) and saved.get('id') == identity else self._projection(item, 'reader_closed' if self.runtime.closed else 'owner_elsewhere') if item else None
-        if 'body_blocks' in item and (item.get('content_kind') in ('feed_content', 'full_text') or item.get('content_origin') != 'publisher_feed'):
+            if isinstance(saved, dict) and saved.get('id') == identity and not saved.get('cover_only'):
+                return saved
+            return self._projection(item, reason) if item else None
+        if not cover_host and 'body_blocks' in item and (item.get('content_kind') in ('feed_content', 'full_text') or item.get('content_origin') != 'publisher_feed'):
             return self._projection(item)
         if not self.article_lock.acquire(blocking=False):
+            if cover_host:
+                document = self._feed_with_cover(item, cover_host)
+                if not document['images']:
+                    document['reason'] = 'reader_busy'
+                return document
             return self._projection(item, 'reader_busy')
         try:
             with self.lock:
                 if not self.runtime.can_commit_article(generation):
                     return self._projection(item, 'reader_closed')
+            if cover_host:
+                return self._feed_with_cover(item, cover_host, retry=retry, generation=generation)
             options = {'retry': True} if retry else {}
             if source_alias:
                 options['source_alias'] = source_alias

@@ -128,7 +128,7 @@ class PackagingTests(TestCase):
         from control_everything.http.news_reader import handle_get
         from tools.scripts.preview_studio import RESOURCES
         routes = {
-            '/hot': ('hot.html', 'text/html'),
+            '/news': ('hot.html', 'text/html'),
             '/hot-story-data.json': ('hot-story-data.json', 'application/json'),
             '/hot-story-data.js': ('hot-story-data.js', 'text/javascript'),
             '/hot-story.js': ('hot-story.js', 'text/javascript'),
@@ -149,7 +149,7 @@ class PackagingTests(TestCase):
                 handler = SimpleNamespace(reply=Mock(), reject=Mock())
                 self.assertTrue(handle_get(handler, urlsplit(url)))
                 expected = (ROOT / 'web/workspace' / name).read_bytes()
-                if url == '/hot':
+                if url == '/news':
                     self.assertNotIn(b'data-daily-hot', expected)
                     expected = expected.replace(b'<html ', b'<html data-daily-hot ', 1)
                 self.assertEqual(handler.reply.call_args.args, (200, expected, content_type))

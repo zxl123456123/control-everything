@@ -1,12 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+import hashlib
+import json
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import time
 import unittest
+from unittest.mock import patch
 
-from control_everything.workspace import news_hot
+from control_everything.workspace import news_hot, news_hot_covers
+from control_everything.workspace.news_parse import article_id
 
 
 class HotEditionsTests(unittest.TestCase):
@@ -36,6 +41,88 @@ class HotEditionsTests(unittest.TestCase):
         self.assertEqual(second['stories'], [])
         self.assertEqual(news_hot.current(self.root), second)
         self.assertEqual(news_hot.story(self.root, first['stories'][0]['id']), first['stories'][0])
+
+    def test_cover_write_updates_only_pending_ranks_in_the_latest_day(self):
+        old = self.publish([self.item('https://aiera.com.cn/old')])
+        cover_url = 'https://aiera.com.cn/uploads/new.jpg'
+        source_url = 'https://aiera.com.cn/new'
+        current = self.publish([self.item(source_url, 'Claude 发布全新推理工具', age=-24,
+                                          images=[{'url': cover_url}])], days=1)
+        [row] = current['stories']
+        self.assertNotIn('cover', row)
+        self.assertEqual(row['reports'][0]['cover_candidate'], cover_url)
+        cover = {'url': cover_url, 'source_url': source_url}
+        [old_row] = old['stories']
+        news_hot.store_covers(self.root, old['date'], {old_row['id']: cover})
+        news_hot.store_covers(self.root, current['date'], {row['id']: cover})
+        news_hot.store_covers(self.root, current['date'], {row['id']: None})
+        self.assertEqual(news_hot.current(self.root), {**current, 'stories': [{**row, 'cover': cover}]})
+        self.assertEqual(news_hot.story(self.root, old_row['id']), old_row)
+        self.assertEqual(news_hot.story(self.root, row['id']), {**row, 'cover': cover})
+
+    @staticmethod
+    def cover_story(identity, *reports):
+        return {'id': identity, 'reports': list(reports), 'representative': reports[0]}
+
+    def test_cover_lookup_reuses_legacy_cache_and_filters_shared_and_untrusted_images(self):
+        old_url = 'https://openai.com/news/legacy'
+        stored = self.root / 'article-cache'
+        stored.mkdir()
+        identity = article_id('openai', old_url)
+        html = b'<html><head><meta property="og:image" content="/images/legacy.png"></head></html>'
+        (stored / (identity + '.html')).write_bytes(html)
+        (stored / (identity + '.json')).write_text(json.dumps({
+            'id': identity, 'source_url': old_url, 'resolved_url': old_url,
+            'html_sha256': hashlib.sha256(html).hexdigest(), 'images': [],
+        }), encoding='utf-8')
+        cover_url = 'https://aiera.com.cn/shared.jpg'
+        unsupported = {'url': 'https://aiera.com.cn.example.invalid/lookalike', 'site': 'aiera.com.cn'}
+        edition = {'stories': [
+            self.cover_story('cache', {'url': old_url}),
+            self.cover_story('unregistered', unsupported),
+            self.cover_story('a', {'url': 'https://aiera.com.cn/a', 'cover_candidate': cover_url}),
+            self.cover_story('b', {'url': 'https://aiera.com.cn/b', 'cover_candidate': cover_url}),
+        ]}
+        with patch.object(news_hot_covers.news_article, '_fetch_html') as fetch:
+            picked = news_hot_covers.collect(self.root, edition, time.monotonic() + news_hot_covers.BUDGET,
+                                             active=lambda: True, read_profile=lambda fn, *args: fn(*args))
+        fetch.assert_not_called()
+        self.assertEqual(picked, {'cache': {'url': 'https://openai.com/images/legacy.png', 'source_url': old_url},
+                                  'unregistered': None, 'a': None, 'b': None})
+
+    def test_cover_lookup_caps_and_round_robins_requests_and_discards_late_results(self):
+        reports = [{'url': 'https://aiera.com.cn/a/' + str(i)} for i in range(12)]
+        edition = {'stories': [
+            self.cover_story('a', *reports),
+            self.cover_story('b', {'url': 'https://aiera.com.cn/b'}),
+        ]}
+        now = 100
+        calls = []
+
+        def fetch(url, host, *, deadline):
+            self.assertEqual(host, 'aiera.com.cn')
+            self.assertEqual(deadline, now + 4)
+            calls.append(url)
+            raise TimeoutError()
+
+        with patch.object(news_hot_covers.time, 'monotonic', return_value=now), \
+                patch.object(news_hot_covers.news_article, '_fetch_html', side_effect=fetch):
+            result = news_hot_covers.collect(self.root, edition, now + news_hot_covers.BUDGET,
+                                             active=lambda: True, read_profile=lambda fn, *args: fn(*args))
+        self.assertEqual(result, {'a': None, 'b': None})
+        self.assertEqual(calls, [reports[0]['url'], 'https://aiera.com.cn/b', *[r['url'] for r in reports[1:9]]])
+
+        def stale(url, host, *, deadline):
+            nonlocal now
+            now = deadline + 1
+            return b'<html><head><meta property="og:image" content="/cover.jpg"></head></html>', url
+
+        with patch.object(news_hot_covers.time, 'monotonic', side_effect=lambda: now), \
+                patch.object(news_hot_covers.news_article, '_fetch_html', side_effect=stale) as request:
+            result = news_hot_covers.collect(self.root, edition, now + news_hot_covers.BUDGET,
+                                             active=lambda: True, read_profile=lambda fn, *args: fn(*args))
+        self.assertEqual(result, {'a': None, 'b': None})
+        self.assertLess(request.call_count, len(reports))
 
     def test_late_failure_rolls_back_edition_and_newly_observed_urls(self):
         prior = self.publish([self.item('https://old.example/old')])

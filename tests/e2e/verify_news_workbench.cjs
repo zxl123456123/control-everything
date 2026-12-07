@@ -18,9 +18,13 @@ async function inspectEdition(page, width, height) {
   assert.equal(documentResponse.status(), 200);
   if (width < 1024) {
     await page.getByRole('button', {name:'打开导航'}).click();
-    await page.getByRole('dialog').getByRole('link', {name:'新闻', exact:true}).click();
+    const link = page.getByRole('dialog').getByRole('link', {name:'新闻', exact:true});
+    assert.equal(await link.count(), 1);
+    await link.click();
   } else {
-    await page.locator('#studio-rail').getByRole('link', {name:'新闻', exact:true}).click();
+    const link = page.locator('#studio-rail').getByRole('link', {name:'新闻', exact:true});
+    assert.equal(await link.count(), 1);
+    await link.click();
   }
   await page.waitForURL(origin + '/studio#news');
   const frame = page.frameLocator('iframe.ce-hot-frame');
@@ -41,16 +45,8 @@ async function inspectEdition(page, width, height) {
   assert.equal(await page.locator('iframe.ce-hot-frame').getAttribute('src'), embedded);
   await page.screenshot({path:path.join(output, 'studio-hot-' + width + '.png')});
 
-  const reader = frame.getByRole('link', {name:'新闻阅读室', exact:true});
-  await reader.waitFor();
-  const popup = page.waitForEvent('popup');
-  await reader.click();
-  const readerPage = await popup;
-  await readerPage.waitForURL(origin + '/news');
-  await readerPage.locator('.news-reader-root').waitFor();
-  await readerPage.close();
-  assert.equal(page.url(), origin + '/studio#news');
-  assert.equal(await cards.count(), edition.stories.length);
+  assert.equal(await frame.getByRole('link', {name:'新闻阅读室', exact:true}).count(), 0);
+  assert.equal(await frame.locator('.news-reader-root').count(), 0);
 
   const sourceSettings = frame.getByRole('button', {name:'来源与更新'});
   await sourceSettings.click();
@@ -120,12 +116,33 @@ async function inspectEdition(page, width, height) {
   return {edition:edition.date, generated_at:edition.generated_at, state:status.state, width,height,eventsOpened:edition.stories.length};
 }
 
+async function checkStandaloneRanking(page) {
+  const response = await page.goto(origin + '/hot');
+  assert.equal(response.status(), 200);
+  assert.equal(response.request().redirectedFrom().url(), origin + '/hot');
+  await page.waitForURL(origin + '/news');
+  assert.equal(await page.locator('.news-reader-root').count(), 0);
+  await page.getByRole('heading', {level:1,name:'AI 热点榜'}).waitFor();
+  const card = page.locator('#hot-list .hr-story').first();
+  await card.waitFor();
+  const story = await card.getAttribute('href');
+  assert.match(story, /^\/hot\/story\/[0-9a-f]{24}$/);
+  await card.click();
+  await page.waitForURL(origin + story);
+  const back = page.locator('.hs-crumb a');
+  await back.waitFor();
+  assert.equal(await back.getAttribute('href'), '/news');
+  await back.click();
+  await page.waitForURL(origin + '/news');
+  await card.waitFor();
+}
+
 async function checkStatusDisplays(page) {
   // Only this secondary page uses synthetic service states; the workbench flows above use real editions.
   let state = {edition:null, status:{state:'pending'}};
   let reads = 0;
   await page.route(api, route => { reads++; return route.fulfill({json:state}); });
-  await page.goto(origin + '/hot', {waitUntil:'domcontentloaded'});
+  await page.goto(origin + '/news', {waitUntil:'domcontentloaded'});
   const message = page.locator('#hot-load-status');
   await message.getByText(/已排队/).waitFor();
   assert.equal(await page.locator('.hr-story').count(), 0);
@@ -167,6 +184,7 @@ async function checkRemoteLifecycle(browser, errors) {
   const context = await browser.newContext();
   let account = 'a';
   let remoteStudio = false;
+  let remoteStandalone = false;
   let reads = 0;
   let saves = 0;
   let nextRanking;
@@ -193,7 +211,8 @@ async function checkRemoteLifecycle(browser, errors) {
     };
   }
   await context.route(url =>
-    (url.pathname === '/news' && url.searchParams.get('view') === 'hot') || (remoteStudio && url.pathname === '/studio'),
+    (url.pathname === '/news' && (url.searchParams.get('view') === 'hot' || (remoteStandalone && !url.search))) ||
+    (remoteStudio && url.pathname === '/studio'),
     async route => {
     const response = await route.fetch();
     assert.equal(response.status(), 200);
@@ -343,9 +362,25 @@ async function checkRemoteLifecycle(browser, errors) {
     await accountTab.evaluate(() => localStorage.setItem('ce.remote.session-change','synthetic-next-account-change'));
     await page.getByRole('alertdialog', {name:'工作区登录状态已失效'}).waitFor();
     await page.locator('.ce-hot-frame').waitFor({state:'detached'});
+    remoteStandalone = true;
+    await accountTab.reload();
+    const standalone = accountTab.locator('#hot-list .hr-story').first();
+    await standalone.waitFor();
+    const event = await standalone.getAttribute('href');
+    assert.match(event, /^\/news\?embedded=1&view=hot&event=[0-9a-f]{24}$/);
+    await standalone.click();
+    await accountTab.waitForURL(origin + event);
+    await accountTab.locator('.hs-report').first().waitFor();
+    assert.equal(await accountTab.locator('html[data-hot-embedded]').count(), 0);
+    const back = accountTab.locator('.hs-crumb a');
+    assert.equal(await back.getAttribute('href'), '/news');
+    await back.click();
+    await accountTab.waitForURL(origin + '/news');
+    await standalone.waitFor();
     return {fixture:true,checks:['hidden request cancellation and one resumed read','pagehide/pageshow persisted events',
       '401 ranking and 403 detail retirement','storage event cancellation before settings writes',
-      'scoped preferences and successful bootstrap/CSRF settings save','iframe removed on parent credential retirement']};
+      'scoped preferences and successful bootstrap/CSRF settings save','iframe removed on parent credential retirement',
+      'remote standalone detail returns to the canonical top-level ranking']};
   } finally {
     await context.close();
   }
@@ -372,6 +407,7 @@ async function checkRemoteLifecycle(browser, errors) {
     }
     const page = await browser.newPage();
     page.on('pageerror', error => errors.push(error.message));
+    await checkStandaloneRanking(page);
     await checkStatusDisplays(page);
     assert.deepEqual(errors,[]);
     fs.writeFileSync(path.join(output,'switching.json'), JSON.stringify({hot,errors,syntheticStatusChecks:['pending','failed with prior empty edition','pause/resume polling in the hidden workbench']},null,2));

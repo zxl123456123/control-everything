@@ -32,6 +32,9 @@
 .hs-overview { order: 1; }
 .hs-digest { margin-top: 14px; font-size: 15px; line-height: 1.85; color: var(--ink-2); }
 .hs-digest p + p { margin-top: .65em; }
+.hs-cover { margin-top: 16px; }
+.hs-cover a { display: inline-block; max-width: 100%; }
+.hs-cover img { display: block; max-width: 100%; width: auto; height: auto; max-height: min(42dvh, 340px); border-radius: 8px; object-fit: contain; }
 .hs-latest { margin: 20px -24px 0; border-top: 1px solid var(--line-soft); padding: 16px 24px 0; }
 .hs-latest div { font-size: 12px; color: var(--ink-4); }
 .hs-latest strong { margin-right: 7px; color: var(--ink); font-weight: 600; }

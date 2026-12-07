@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / "web" / "workspace"
 RESOURCES = {
+    "/news": ("hot.html", "text/html; charset=utf-8"),
     "/hot": ("hot.html", "text/html; charset=utf-8"),
     "/hot-daily.js": ("hot-daily.js", "text/javascript; charset=utf-8"),
     "/news-settings.js": ("news-settings.js", "text/javascript; charset=utf-8"),
@@ -74,8 +75,8 @@ class PreviewHandler(BaseHTTPRequestHandler):
                 event_id = path.removeprefix("/hot/story/")
                 path = "/hot"
                 embedded = query == "embedded=1"
-        elif path in ("/hot?embedded=1", "/news?embedded=1&view=hot"):
-            path = "/hot"
+        elif path in ("/hot?embedded=1", "/news?embedded=1", "/news?embedded=1&view=hot"):
+            path = "/news"
             embedded = True
         resource = RESOURCES.get(path)
         if resource is None:

@@ -89,6 +89,26 @@ class HotHistoryTests(unittest.TestCase):
         self.assertEqual(ok, {'a'})
         self.assertEqual(self.read(sources=[{**self.a, 'exclude':['beta']}]), ([], {'a'}))
 
+    def test_first_observation_retains_only_one_eligible_image(self):
+        first = self.cutoff - timedelta(hours=2)
+        later = self.cutoff - timedelta(hours=1)
+        source_url = 'https://aiera.com.cn/2026/earliest'
+        cover_url = 'https://aiera.com.cn/uploads/earliest.jpg'
+        item = dict(self.article('earliest'), url=source_url, images=[
+            {'url': 'https://unregistered.example/unrelated.jpg'},
+            {'url': 'https://aiera.com.cn/uploads/logo.png'},
+            {'url': cover_url},
+            {'url': 'https://aiera.com.cn/uploads/extra.jpg'},
+        ])
+        self.record(self.frame('a', first, item),
+                    self.frame('a', later, {**item, 'title': 'Later title',
+                                            'images': [{'url': 'https://aiera.com.cn/uploads/later.jpg'}]}))
+        [saved], _ = self.read()
+        self.assertEqual(saved['title'], item['title'])
+        self.assertEqual(datetime.fromisoformat(saved['first_observed_at']), first)
+        self.assertEqual(saved['cover_candidate'], cover_url)
+        self.assertNotIn('images', saved)
+
     def test_failed_fetch_does_not_count_as_coverage_or_refresh_a_link(self):
         now = self.cutoff - timedelta(hours=1)
         frame = self.frame('a', now, self.article('cached'))
