@@ -124,6 +124,49 @@ class PackagingTests(TestCase):
                 handler.send_error.assert_called_once_with(404)
                 self.assertEqual(handler.wfile.getvalue(), b'')
 
+    def test_hot_page_and_its_resources_match_in_preview_and_product(self):
+        from control_everything.http.news_reader import handle_get
+        from tools.scripts.preview_studio import RESOURCES
+        routes = {
+            '/news': ('hot.html', 'text/html'),
+            '/hot-story-data.json': ('hot-story-data.json', 'application/json'),
+            '/hot-story-data.js': ('hot-story-data.js', 'text/javascript'),
+            '/hot-story.js': ('hot-story.js', 'text/javascript'),
+            '/hot-story.css': ('hot-story.css', 'text/css'),
+            '/hot.css': ('hot.css', 'text/css'),
+            '/hot-cards.css': ('hot-cards.css', 'text/css'),
+            '/hot-data.js': ('hot-data.js', 'text/javascript'),
+            '/hot-daily.js': ('hot-daily.js', 'text/javascript'),
+            '/hot-source-settings.js': ('hot-source-settings.js', 'text/javascript'),
+            '/hot-source-settings.css': ('hot-source-settings.css', 'text/css'),
+            '/news-settings.js': ('news-settings.js', 'text/javascript'),
+            '/hot.js': ('hot.js', 'text/javascript'),
+        }
+        for url, (name, mime) in routes.items():
+            with self.subTest(url=url):
+                content_type = mime + '; charset=utf-8'
+                self.assertEqual(RESOURCES[url], (name, content_type))
+                handler = SimpleNamespace(reply=Mock(), reject=Mock())
+                self.assertTrue(handle_get(handler, urlsplit(url)))
+                expected = (ROOT / 'web/workspace' / name).read_bytes()
+                if url == '/news':
+                    self.assertNotIn(b'data-daily-hot', expected)
+                    expected = expected.replace(b'<html ', b'<html data-daily-hot ', 1)
+                self.assertEqual(handler.reply.call_args.args, (200, expected, content_type))
+
+    def test_hot_story_only_serves_a_published_id_with_optional_query(self):
+        from control_everything.http.news_reader import handle_get
+        path = '/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69'
+        handler = SimpleNamespace(reply=Mock(), reject=Mock())
+        events = json.loads((ROOT / 'web/workspace/hot-story-data.json').read_bytes())['events']
+        for story_id in events:
+            with self.subTest(story_id=story_id):
+                self.assertTrue(handle_get(handler, urlsplit('/hot/story/' + story_id + '?tab=timeline')))
+                self.assertEqual(handler.reply.call_args.args[0], 200)
+        for unknown in ('/hot/story/', '/hot/story/00000000-0000-0000-0000-000000000000',
+                        path + '/extra', '/hot/story/%2e%2e'):
+            self.assertFalse(handle_get(handler, urlsplit(unknown)))
+
     def test_workbench_export_uses_pinned_outputs_and_excludes_build_metadata(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -290,7 +333,8 @@ class PackagingTests(TestCase):
                 with patch.object(Path, "is_symlink", lambda path: path == linked or original(path)), \
                         self.assertRaisesRegex(ValueError, "linked_web_asset"):
                     command.get_output_mapping()
-                for relative in ("../private.json", "/outside.html", "workspace/../../outside.js", "workspace/source.ts"):
+                for relative in ("../private.json", "/outside.html", "workspace/../../outside.js", "workspace/source.ts",
+                                 "workspace/private.json"):
                     with patch.object(assets, "WEB_ASSETS", (relative,)), \
                             self.assertRaisesRegex(ValueError, "invalid_web_asset"):
                         command.get_output_mapping()

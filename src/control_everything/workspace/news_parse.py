@@ -190,8 +190,12 @@ def _base(parent, element):
     return urljoin(parent or '', element.get(XML_BASE, ''))
 
 
+def article_id(source_id, url):
+    return hashlib.sha256((source_id + ':' + url).encode('utf-8')).hexdigest()[:24]
+
+
 def _item(source_id, source_name, title, url, fetched_at):
-    return {'id': hashlib.sha256((source_id + ':' + url).encode('utf-8')).hexdigest()[:24],
+    return {'id': article_id(source_id, url),
             'source_id': source_id, 'source_name': source_name, 'title': title[:300], 'url': url,
             'published_at': None, 'fetched_at': fetched_at, 'published_raw': None, 'date_reason': 'missing',
             'updated_at': None, 'submitted_at': None, 'content_origin': 'publisher_feed',

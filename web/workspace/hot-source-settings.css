@@ -1,0 +1,39 @@
+#hot-source-settings:not([hidden]) {
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+#hot-source-settings + [role=status] { font-size: 13px; color: var(--ink-3); }
+.news-settings-dialog {
+  width: min(620px, calc(100vw - 32px));
+  margin: auto;
+  padding: 24px;
+  max-height: 85dvh;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--ink);
+}
+.news-settings-dialog::backdrop { background: rgb(0 0 0 / .38); }
+.news-settings-dialog h2 { margin: 0 0 8px; font-size: 22px; }
+.news-settings-dialog p { color: var(--ink-3); line-height: 1.6; }
+.news-settings-dialog section { margin: 20px 0; }
+.news-settings-dialog details { padding: 8px 0 8px 12px; }
+.news-settings-dialog summary { cursor: pointer; }
+.news-settings-dialog label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; margin-top: 8px; }
+.news-settings-dialog input:not([type=checkbox]) {
+  width: min(100%, 270px); padding: 6px 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 6px;
+}
+.news-settings-dialog button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
+.news-settings-dialog footer { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.news-settings-dialog footer button:first-child { background:var(--accent); color:var(--surface); }
+@media (max-width: 500px) {
+  .news-settings-dialog { padding: 16px; }
+  .news-settings-dialog input:not([type=checkbox]) { width: 100%; font-size: 16px; }
+}

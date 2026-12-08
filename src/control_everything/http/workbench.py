@@ -145,7 +145,7 @@ def handle_get(handler, path):
                 body = re.sub(br'(<body)(?=[\s>])', br'\1 data-integration-admin="true"', body, count=1, flags=re.I)
             if path.path in ("/studio", "/studio-shell") and manager is not None:
                 body = body.replace(b'id="ce-studio"', b'id="ce-studio" data-isolated-preview="true"', 1)
-            # Only the fixed same-origin news document may be embedded by standalone Studio.
+            # Studio embeds news through the fixed same-origin document route.
             csp = STUDIO_CSP
             if path.path in ("/studio", "/studio-shell"):
                 origin = (remote_context.access_for(handler.server).public_origin
