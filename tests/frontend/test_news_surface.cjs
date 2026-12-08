@@ -1,14 +1,29 @@
 
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
-const flush=async()=>{for(let i=0;i<30;i++)await Promise.resolve();};
-test('news host fetches and mounts once, retains instance while hidden and destroys once',async()=>{
-  const calls=[],visibility=[];let mounts=0,destroys=0;
-  const root={dataset:{},querySelectorAll:()=>[]},host={textContent:'',dataset:{},replaceChildren(...nodes){this.children=nodes;queueMicrotask(()=>nodes[0].onload?.());},append(){}};
-  const document={createElement:()=>({})},window={NewsSpider:{},NewsPets:{},NewsPetDial:{},NewsPetWheel:{},NewsPetPrefs:{},NewsPetDirector:{},PetStatusFeed:{},NewsSectionEditor:{},NewsSections:{},NewsSearch:{},NewsSettings:{},NewsReaderUI:{mount(){mounts++;return{setVisible:value=>visibility.push(value),destroy:()=>destroys++,inspect:()=>({})};}}};
-  vm.runInNewContext(fs.readFileSync('web/workspace/news-surface.js','utf8'),{window,document,AbortController,queueMicrotask,MutationObserver:class{observe(){}disconnect(){}},DOMParser:class{parseFromString(){return{querySelector:()=>root};}},fetch:async url=>{calls.push(url);return{ok:true,text:async()=>'<fixture>'};}});
-  const surface=window.NewsSurface.mount(host);surface.setVisible(true);await flush();surface.setVisible(false);surface.setVisible(true);await flush();
-  assert.equal(mounts,1);assert.deepEqual(calls,['/news']);assert.deepEqual(visibility,[true,false,true]);assert.equal(root.dataset.embedded,'true');surface.destroy();surface.destroy();assert.equal(destroys,1);
+test('Studio mounts one ranking iframe, retains it while hidden and removes it on teardown',()=>{
+  const children=[];
+  const host={append(frame){children.push(frame);frame.parentNode=this;}};
+  const frame={remove(){children.splice(children.indexOf(this),1);this.parentNode=null;}};
+  const document={createElement(tag){assert.equal(tag,'iframe');return frame;}};
+  const window={};
+  vm.runInNewContext(fs.readFileSync('web/workspace/news-surface.js','utf8'),{window,document});
+  assert.deepEqual(Object.keys(window.NewsSurface),['mountWorkspace']);
+  const surface=window.NewsSurface.mountWorkspace(host);
+  surface.setVisible(false);
+  assert.equal(children.length,0);
+  surface.setVisible(true);
+  assert.deepEqual(children,[frame]);
+  assert.equal(frame.src,'/news?embedded=1&view=hot');
+  assert.equal(frame.className,'ce-hot-frame');
+  assert.equal(frame.hidden,false);
+  surface.setVisible(false);
+  assert.equal(frame.hidden,true);
+  surface.setVisible(true);
+  assert.deepEqual(children,[frame]);
+  assert.equal(frame.hidden,false);
+  surface.destroy();
+  assert.equal(children.length,0);
 });
 
 test('scoped CSS defines root variables, theme and embedded sizing on :scope',()=>{
@@ -30,8 +45,11 @@ test('research selected topics, steps and submit retain explicit on-color above 
   }
 });
 
-test('source controls coexist with the current sections, search and pet dial',()=>{
+test('the compatibility reader retains its assets without exposing a second news entry',()=>{
   const html=fs.readFileSync('web/workspace/news-reader.html','utf8');for(const id of ['source-settings','source-filter','group-filter','stream','search','pet-dial','refresh-feeds','refresh'])assert.match(html,new RegExp('id="'+id+'"'));
-  const surface=fs.readFileSync('web/workspace/news-surface.js','utf8');for(const module of ['news-sections.js','news-search.js','news-pet-wheel.js','news-settings.js'])assert.ok(surface.includes(module));
+  for(const module of ['news-sections.js','news-search.js','news-pet-wheel.js','news-settings.js'])assert.ok(html.includes(module));
+  const ranking=fs.readFileSync('web/workspace/hot.html','utf8');
+  assert.match(ranking,/id="hot-source-settings"/);
+  assert.doesNotMatch(ranking,/hot-news-reader|新闻阅读室/);
   assert.doesNotMatch(fs.readFileSync('web/workspace/studio-preview.js','utf8'),/createElement\('iframe'\)/);
 });

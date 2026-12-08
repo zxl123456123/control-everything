@@ -47,6 +47,8 @@ def ownership_error(value):
             'web/workspace/identity-theme/control-everything/login/theme.properties',
             'web/workspace/identity-theme/control-everything/login/resources/css/studio.css',
             'web/workspace/identity-theme/control-everything/login/messages/messages_zh_Hans.properties'} else 'unknown_frontend_owner'
+    if value == 'web/workspace/hot-story-data.json':
+        return None
     if top == 'web':
         if section == 'workbench-engine':
             try:

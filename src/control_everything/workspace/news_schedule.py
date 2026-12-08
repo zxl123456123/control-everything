@@ -4,6 +4,40 @@ import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 TOPICS = {'coding', 'agents', 'claude', 'models', 'tibo'}
+HOT_SCHEDULE = {'enabled': True, 'mode': 'daily', 'times': ['06:31'], 'timezone': 'Asia/Shanghai'}
+HOT_RETRY_DELAYS = (timedelta(seconds=30), timedelta(seconds=60))
+
+
+def hot_cutoff(now):
+    local = now.astimezone(ZoneInfo(HOT_SCHEDULE['timezone']))
+    return datetime.combine(local.date(), datetime.strptime(HOT_SCHEDULE['times'][0], '%H:%M').time(), local.tzinfo)
+
+
+def poll_slot(now):
+    utc = now.astimezone(timezone.utc)
+    return utc.replace(minute=(utc.minute // 30) * 30, second=0, microsecond=0).isoformat()
+
+
+def due_hot_date(now, status, *, manual=False):
+    cutoff = hot_cutoff(now)
+    date = cutoff.date().isoformat()
+    if now < cutoff or (status['date'] and status['date'] > date):
+        return None
+    if status['date'] == date:
+        attempts = status['attempts']
+        if not 1 <= attempts <= len(HOT_RETRY_DELAYS):
+            return None
+        if status['state'] == 'retry_wait':
+            retry_at = datetime.fromisoformat(status['retry_at'])
+        elif (manual and status['state'] == 'failed'
+              and status['reason'] in ('no_window_observations', 'no_enabled_sources', 'partial_no_eligible_articles')):
+            # An explicit refresh can use newly available historical observations.
+            retry_at = datetime.fromisoformat(status['last_attempt_at']) + HOT_RETRY_DELAYS[attempts - 1]
+        else:
+            return None
+        if now < retry_at:
+            return None
+    return date
 
 
 def validate_schedule(value):

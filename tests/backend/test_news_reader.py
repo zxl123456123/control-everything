@@ -1,5 +1,7 @@
 """Reader persistence, source identity, HTTP permissions and owned job contracts."""
 import copy
+from contextlib import closing
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -193,6 +195,91 @@ class ReaderTests(unittest.TestCase):
             self.assertIsNone(self.reader.article('a' * 24))
             fetch.assert_not_called()
 
+    def publisher_feed_item(self):
+        article = {**item('https://www.qbitai.com/article', source='qbitai'),
+                   'body_blocks': [{'type': 'p', 'text': 'Preserved RSS publisher text.'}],
+                   'content_kind': 'feed_content', 'content_origin': 'publisher_feed', 'images': []}
+        source = next(source for source in self.reader.runtime.settings['sources'] if source['id'] == 'qbitai')
+        frame = {'source_id': source['id'], 'reason': None, 'fetched_at': article['fetched_at'],
+                 'result': {'items': [article]}}
+        self.reader.accept_feeds([source], [frame], None)
+        self.reader.sample()
+        return article
+
+    def test_fixed_rss_article_reuses_cached_cover_and_retains_rss_content(self):
+        article = self.publisher_feed_item()
+        identity = article['id']
+        html = b'<html><head><meta property="og:image" content="/publisher.jpg"></head></html>'
+        with patch('control_everything.workspace.news_article._fetch_html',
+                   return_value=(html, article['url'])) as fetch, \
+             patch('control_everything.workspace.news_article.extract_blocks') as extract:
+            with self.reader.article_lock:
+                busy = self.reader.article(identity)
+                self.assertEqual((busy['reason'], busy['images']), ('reader_busy', []))
+                self.assertEqual(busy['blocks'], article['body_blocks'])
+                self.assertEqual(busy['content_kind'], 'feed_content')
+                fetch.assert_not_called()
+            result = self.reader.article(identity)
+            self.assertEqual(result['blocks'], article['body_blocks'])
+            self.assertEqual(result['content_kind'], 'feed_content')
+            self.assertIsNone(result['reason'])
+            self.assertEqual(result['images'], [{'url': 'https://www.qbitai.com/publisher.jpg',
+                                                 'kind': 'cover', 'alt': '', 'caption': ''}])
+            self.assertEqual(self.reader.article(identity), result)
+            with self.reader.article_lock:
+                self.assertEqual(self.reader.article(identity), result)
+            with closing(NewsReader(self.root, self.source)) as secondary:
+                self.assertEqual(secondary.runtime.owner, 'owner_elsewhere')
+                readonly = secondary.article(identity)
+                self.assertEqual(readonly['blocks'], result['blocks'])
+                self.assertEqual(readonly['images'], result['images'])
+            extract.assert_not_called()
+            fetch.assert_called_once_with(article['url'], 'www.qbitai.com')
+
+    def test_optional_cover_cache_write_failure_keeps_rss_and_reader_available(self):
+        article = self.publisher_feed_item()
+        html = b'<html><head><meta property="og:image" content="/publisher.jpg"></head></html>'
+        with patch('control_everything.workspace.news_article._fetch_html',
+                   return_value=(html, article['url'])), \
+             patch('control_everything.workspace.news_reader.atomic_bytes', side_effect=OSError('disk')):
+            document = self.reader.article(article['id'])
+        self.assertEqual(document['content_kind'], 'feed_content')
+        self.assertEqual(document['blocks'], article['body_blocks'])
+        self.assertEqual(document['images'], [])
+        self.assertIsNone(document['reason'])
+        self.assertFalse(self.reader.runtime.blocked)
+
+    def test_invalid_legacy_image_fields_are_treated_as_missing_optional_covers(self):
+        article = self.publisher_feed_item()
+        folder = self.root / 'article-cache'
+        folder.mkdir()
+        path = folder / (article['id'] + '.json')
+        html = b'<html><head><meta property="og:image" content="/publisher.jpg"></head></html>'
+        for old_images in (None, 'invalid', [None, 'invalid']):
+            with self.subTest(old_images=old_images):
+                path.write_text(json.dumps({'id': article['id'], 'source_url': article['url'],
+                                            'images': old_images}), encoding='utf-8')
+                with patch('control_everything.workspace.news_article._fetch_html',
+                           return_value=(html, article['url'])) as fetch:
+                    result = self.reader.article(article['id'])
+                self.assertEqual(result['blocks'], article['body_blocks'])
+                self.assertEqual(result['images'][0]['url'], 'https://www.qbitai.com/publisher.jpg')
+                fetch.assert_called_once()
+
+    def test_cover_lookup_skips_rss_with_images_untrusted_sources_and_research(self):
+        original = self.publisher_feed_item()
+        for row in ({**original, 'images': [{'url': 'https://example.org/rss-existing.jpg'}]},
+                    {**original, 'source_id': 'feed_' + 'a' * 32},
+                    {**original, 'content_origin': 'research'},
+                    {**original, 'source_id': 'hn', 'content_origin': 'hn_submission'}):
+            self.reader.known[original['id']] = row
+            with self.subTest(source=row['source_id'], origin=row['content_origin']), \
+                 patch('control_everything.workspace.news_article._fetch_html') as fetch:
+                result = self.reader.article(original['id'])
+                self.assertEqual(result['images'], row['images'])
+                self.assertEqual(result['blocks'], row['body_blocks'])
+                fetch.assert_not_called()
+
     def test_collection_skips_captured_bodies_but_retries_summaries_in_its_own_profile(self):
         full = {**item('https://sspai.com/post/full'), 'content_kind': 'full_text',
                 'body_blocks': [{'type': 'p', 'text': 'A captured article body.'}]}
@@ -298,19 +385,87 @@ class ReaderHTTPTests(unittest.TestCase):
         from urllib.parse import urlsplit
         from control_everything.http.news_reader import handle_get, CSP
         handler = Mock()
-        for route in ('/news', '/news?embedded=1'):
+        story = '/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69'
+        ranking = '/news?embedded=1&view=hot'
+        for route in ('/news', '/news?embedded=1', ranking,
+                      story, story + '?embedded=1', story + '?tab=timeline',
+                      story + '?embedded=1&embedded=1'):
             handler.reset_mock()
             self.assertTrue(handle_get(handler, urlsplit(route)))
             csp = handler.reply.call_args.kwargs['csp']
-            expected = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") if '?' in route else CSP
+            embedded = urlsplit(route).query == 'embedded=1' or route == ranking
+            expected = CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'") if embedded else CSP
             self.assertEqual(csp, expected)
             self.assertEqual(handler.reply.call_args.args[0], 200)
-        for route in ('/news?embedded=0', '/news?embedded=1&embedded=1', '/news?embedded=1&url=https://example.com', '/news-reader.js?embedded=1'):
+        for route, marker in (('/news', b'<html data-daily-hot '),
+                              ('/news?embedded=1', b'<html data-daily-hot data-hot-embedded '),
+                              (ranking, b'<html data-daily-hot data-hot-embedded ')):
+            with self.subTest(route=route):
+                status, body = self.request(route)
+                self.assertEqual(status, 200)
+                self.assertIn(marker, body)
+                self.assertNotIn(b'news-reader-root', body)
+        self.assertEqual(self.request('/news-reader.html')[0], 404)
+        for route in ('/news?embedded=0', '/news?embedded=1&embedded=1', '/news?embedded=1&url=https://example.com',
+                      '/news?view=hot', '/news?embedded=0&view=hot', '/news?embedded=1&view=reader',
+                      ranking + '&view=hot', ranking + '&event=', ranking + '&event=foo',
+                      ranking + '&event=' + 'a' * 24 + '&event=' + 'b' * 24,
+                      '/news-reader.js?embedded=1', '/hot?embedded=1&extra=1', '/hot?embedded=1&embedded=1',
+                      '/hot?next=https://example.com', '/hot.js?embedded=1'):
             handler.reset_mock()
             handle_get(handler, urlsplit(route))
             handler.reject.assert_called_once_with(400, 'invalid_query')
             handler.reply.assert_not_called()
+        self.assertFalse(handle_get(handler, urlsplit('/hot/story/missing?embedded=1')))
         self.assertEqual(self.request('/news?embedded=1', headers={'Host': 'evil'})[0], 403)
+
+    def test_old_hot_bookmarks_redirect_to_the_news_document(self):
+        from urllib.parse import urlsplit
+        from control_everything.http.news_reader import CSP, EMBEDDED_CSP, handle_get
+
+        for route, target, csp in (('/hot', '/news', CSP),
+                                   ('/hot?embedded=1', '/news?embedded=1', EMBEDDED_CSP)):
+            with self.subTest(route=route):
+                handler = Mock()
+                self.assertTrue(handle_get(handler, urlsplit(route)))
+                handler.send_response.assert_called_once_with(302)
+                self.assertEqual(dict(call.args for call in handler.send_header.call_args_list),
+                                 {'Location': target, 'Content-Length': '0', 'Cache-Control': 'no-store',
+                                  'Content-Security-Policy': csp})
+                handler.end_headers.assert_called_once_with()
+                handler.reply.assert_not_called()
+                self.assertEqual(self.request(target)[0], 200)
+                self.assertEqual(self.last_handler.reply.call_args.kwargs['csp'], csp)
+                self.assertEqual(self.request(route, headers={'Host': 'evil'})[0], 403)
+
+    def test_daily_ranking_and_archived_story_routes(self):
+        from control_everything.workspace import news_hot
+        with TemporaryDirectory() as directory:
+            self.server.news_reader_root = self.reader.root = Path(directory)
+            self.reader.runtime.lock = threading.RLock()
+            self.reader.runtime.hot_snapshot.return_value = {'state': 'published'}
+            route = '/api/workspace/news/hot'
+            self.assertEqual(self.request(route, headers={'X-Session-Client': ''})[0], 403)
+            self.assertEqual(self.request(route + '?date=latest')[0], 400)
+            self.assertEqual(self.request(route)[1]['edition'], None)
+            doc = {**item(), 'title': 'OpenAI launches a coding model'}
+            published = news_hot.publish(self.reader.root, [doc], datetime(2026, 10, 23, 9, tzinfo=timezone.utc))
+            story = published['stories'][0]
+            self.assertEqual(self.request(route), (200, {'edition': published, 'status': {'state': 'published'}}))
+            self.assertEqual(self.request(route + '/' + story['id']), (200, {'story': story}))
+            self.assertEqual(self.request(route + '/missing')[0], 404)
+            status, content = self.request('/hot/story/' + story['id'] + '?embedded=1')
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-daily-hot', content)
+            detail = '/news?embedded=1&view=hot&event='
+            status, content = self.request(detail + story['id'])
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-daily-hot data-hot-embedded data-hot-event="' + story['id'].encode() + b'"', content)
+            self.assertEqual(self.request(detail + '0' * 24)[0], 404)
+            (self.reader.root / news_hot.DB).write_bytes(b'invalid database')
+            self.assertEqual(self.request(route)[0], 503)
+            self.assertEqual(self.request('/hot/story/' + story['id'])[0], 503)
+            self.assertEqual(self.request(detail + story['id'])[0], 503)
 
     def test_existing_permission_gate_precedes_all_reader_work(self):
         for headers in ({'Host': 'evil'}, {'X-Session-Client': ''}):
@@ -385,7 +540,7 @@ class ReaderHTTPTests(unittest.TestCase):
         self.assertFalse(thread.is_alive())
         self.reader.sample.assert_not_called()
 
-    def test_static_reader_csp_and_no_network_side_effect(self):
+    def test_standalone_ranking_csp_and_no_network_side_effect(self):
         self.assertEqual(self.request('/news')[0], 200)
         self.assertIn('img-src', self.last_handler.reply.call_args.kwargs['csp'])
         self.assertIn('frame-src \'none\'', self.last_handler.reply.call_args.kwargs['csp'])
