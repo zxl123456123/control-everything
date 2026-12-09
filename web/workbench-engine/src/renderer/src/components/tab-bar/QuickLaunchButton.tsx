@@ -203,10 +203,16 @@ export function ProjectedAgentMenuItems({
   const openSettingsPage = useAppStore((s) => s.openSettingsPage)
   const openSettingsTarget = useAppStore((s) => s.openSettingsTarget)
   const newAgentShortcut = useOptionalShortcutLabel('tab.newAgent')
+  const settingsHost = model.settingsHost
   const openAgentSettings = useCallback(() => {
-    openSettingsTarget({ pane: 'agents', repoId: null })
+    if (settingsHost === null) return
+    openSettingsTarget({
+      pane: 'agents',
+      repoId: null,
+      ...(settingsHost && { hostScope: settingsHost })
+    })
     openSettingsPage()
-  }, [openSettingsPage, openSettingsTarget])
+  }, [openSettingsPage, openSettingsTarget, settingsHost])
   if (model.state === 'loading') {
     // Why: rows fill in once when every answer is known, instead of reshuffling under the pointer.
     return (
@@ -226,7 +232,7 @@ export function ProjectedAgentMenuItems({
             </span>
           </DropdownMenuItem>
         ))}
-        <AgentSettingsMenuItem onSelect={openAgentSettings} />
+        <AgentSettingsMenuItem disabled={settingsHost === null} onSelect={openAgentSettings} />
       </>
     )
   }
@@ -291,7 +297,7 @@ export function ProjectedAgentMenuItems({
           </React.Fragment>
         )
       })}
-      <AgentSettingsMenuItem onSelect={openAgentSettings} />
+      <AgentSettingsMenuItem disabled={settingsHost === null} onSelect={openAgentSettings} />
     </>
   )
 }
@@ -362,10 +368,17 @@ function ChatRow({
   )
 }
 
-function AgentSettingsMenuItem({ onSelect }: { onSelect: () => void }): React.JSX.Element {
+function AgentSettingsMenuItem({
+  onSelect,
+  disabled
+}: {
+  onSelect: () => void
+  disabled: boolean
+}): React.JSX.Element {
   return (
     <DropdownMenuItem
       onSelect={onSelect}
+      disabled={disabled}
       className="gap-2 rounded-[7px] px-2 py-1.5 text-[12px] leading-5 font-medium text-muted-foreground"
     >
       <SettingsIcon className="size-4" />

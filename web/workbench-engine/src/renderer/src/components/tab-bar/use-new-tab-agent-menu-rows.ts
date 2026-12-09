@@ -48,6 +48,8 @@ import {
 import { readDetectedAgentsForTarget } from '@/lib/agent-detection-target-inventory'
 import { resolveAgentMenuSelection } from '@/lib/agent-menu-selection'
 import type { TuiAgent } from '../../../../shared/tui-agent'
+import type { RuntimeClientTarget } from '../../../../shared/runtime-client-target'
+import { ipcOrRuntimeTargetForHostId } from '@/runtime/runtime-client-target'
 import type { AgentLaunchSurface } from '@/lib/agent-session-launch-plan'
 import { selectWorktreeHostConnectionPhase } from '@/lib/worktree-host-connection-phase'
 import {
@@ -56,7 +58,7 @@ import {
   type ProjectAgentMenuEmptyReason
 } from './use-project-agent-menu-host'
 
-export type NewTabAgentMenuModel =
+export type NewTabAgentMenuModel = (
   | { state: 'loading'; placeholderCount: number }
   | {
       state: 'settled'
@@ -65,6 +67,10 @@ export type NewTabAgentMenuModel =
       emptyReason?: ProjectAgentMenuEmptyReason
       commandOverrides?: Partial<Record<TuiAgent, string>>
     }
+) & {
+  /** An unresolved project owner cannot open another host's settings. Shared menus omit this. */
+  settingsHost?: RuntimeClientTarget | null
+}
 
 function catalogUnlearned(
   host: string,
@@ -332,7 +338,12 @@ export function useAgentMenuObservation(
     }
   }
   return {
-    model,
+    model: projectMenu
+      ? {
+          ...model,
+          settingsHost: ownerPending ? null : ipcOrRuntimeTargetForHostId(executionHostId)
+        }
+      : model,
     detection,
     contextKey: JSON.stringify([workspace, launchCwd, facts]),
     selectionFor: (agent: TuiAgent | null, surface?: AgentLaunchSurface) =>

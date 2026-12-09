@@ -339522,7 +339522,7 @@
     {
       "path": "src/renderer/src/components/tab-bar/QuickLaunchButton.tsx",
       "upstream_sha256": "cc72f7f9ddddf35bbcafe18f3e9cfeec05b16ee9a5fe507748eb7e7b2ecb943e",
-      "current_sha256": "b592162d33fc2e28bf32cbe6651e02fb948b1d5c550def7fa450262df81d3dce",
+      "current_sha256": "cc5be88683832b3e11afde1ef959da7d3fc3f5329a8fd0c98def1fcecaee90cb",
       "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
@@ -339540,7 +339540,7 @@
     {
       "path": "src/renderer/src/components/tab-bar/use-new-tab-agent-menu-rows.ts",
       "upstream_sha256": "c55db06538f630492abbd84a32cca1cec2b59d4b64f5d40d95c6d797666777d3",
-      "current_sha256": "1aae1f62433a6139f1bbdf5cdad711e30dbc1c4d5779004bb93c892931c9ad1a",
+      "current_sha256": "292e002a8ba76e294f3e8ca112516e133e30c5993ebbc0ca0ff280404063b606",
       "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {

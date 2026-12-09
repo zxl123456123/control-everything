@@ -10,6 +10,8 @@ import { setLocalRuntimeCapabilitiesForTests } from '@/runtime/local-runtime-cap
 import { replaceRuntimeEnvironmentRevisions } from '@/runtime/runtime-environment-revision'
 import { readHostAgentLaunchSettings } from '@/components/settings/agent-launch-settings-transport'
 import { launchAgentInNewTab } from '@/lib/launch-agent-in-new-tab'
+import { resolvePlatformSettingsTarget } from '@/web/platform-settings-navigation'
+import { buildSettingsNavigationMetadata } from '@/hooks/useSettingsNavigationMetadata'
 import { getDefaultSettings } from '../../../../shared/constants'
 import { projectAgentLaunchSettings } from '../../../../shared/agent-launch-settings'
 import type { SshConnectionStatus } from '../../../../shared/ssh-types'
@@ -18,7 +20,7 @@ import {
   type RuntimeHostStatusSnapshot
 } from '../../../../shared/runtime-host-status'
 import { findMatchingTabAgentLaunchOptions } from './tab-agent-launch-options'
-import { ProjectedAgentMenuItems } from './QuickLaunchButton'
+import { ProjectedAgentMenuItems, QuickLaunchAgentMenuItems } from './QuickLaunchButton'
 import { useTabBarCreateMenuController } from './use-tab-bar-create-menu-controller'
 
 vi.mock('@/components/settings/agent-launch-settings-transport', () => ({
@@ -26,9 +28,10 @@ vi.mock('@/components/settings/agent-launch-settings-transport', () => ({
 }))
 vi.mock('@/lib/launch-agent-in-new-tab', () => ({ launchAgentInNewTab: vi.fn() }))
 vi.mock('@/hooks/useShortcutLabel', () => ({ useOptionalShortcutLabel: () => null }))
+const inventory = vi.hoisted(() => ({ server: ['gemini', 'codex'] }))
 vi.mock('@/hooks/useDetectedAgents', () => ({
   useDetectedAgents: (target?: AgentDetectionTarget) => ({
-    detectedIds: !target ? null : target.kind === 'local' ? ['codex'] : ['gemini', 'codex']
+    detectedIds: !target ? null : target.kind === 'local' ? ['codex'] : inventory.server
   })
 }))
 vi.mock('@/components/ui/dropdown-menu', async (importOriginal) => ({
@@ -126,6 +129,7 @@ function useProjectMenu(worktreeId: string) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  inventory.server = ['gemini', 'codex']
   vi.mocked(readHostAgentLaunchSettings).mockReset().mockResolvedValue(remoteSettings)
   vi.mocked(launchAgentInNewTab).mockReturnValue({
     surface: { kind: 'host-published' },
@@ -246,18 +250,27 @@ it('rejects clicks and search picks captured before the same worktree changed ho
   )
 })
 
-it.each(['unsupported', 'read-failed'])(
-  'keeps settings and a normal terminal when host settings are %s',
+it.each(['loading', 'unsupported', 'read-failed', 'empty'])(
+  'keeps settings on the paired host and a normal terminal when host settings are %s',
   async (outcome) => {
-    if (outcome === 'unsupported') vi.mocked(readHostAgentLaunchSettings).mockResolvedValue(null)
-    else vi.mocked(readHostAgentLaunchSettings).mockRejectedValue(new Error('read failed'))
+    const readSettings = vi.mocked(readHostAgentLaunchSettings)
+    if (outcome === 'loading') readSettings.mockReturnValue(new Promise(() => {}))
+    if (outcome === 'unsupported') readSettings.mockResolvedValue(null)
+    if (outcome === 'read-failed') readSettings.mockRejectedValue(new Error('read failed'))
+    if (outcome === 'empty') inventory.server = []
     const menu = renderHook(() => useProjectMenu(worktree.id))
     await act(async () => menu.result.current.setNewTabMenuOpen(true))
-    expect(menu.result.current.agentMenu).toMatchObject({
-      state: 'settled',
-      rows: [],
-      emptyReason: 'settings-unavailable'
-    })
+    if (outcome === 'unsupported' || outcome === 'read-failed') {
+      expect(menu.result.current.agentMenu).toMatchObject({
+        state: 'settled',
+        rows: [],
+        emptyReason: 'settings-unavailable'
+      })
+    } else {
+      expect(menu.result.current.agentMenu.state).toBe(
+        outcome === 'loading' ? 'loading' : 'settled'
+      )
+    }
     expect(menu.result.current.agentLaunchOptions).toEqual([])
     const view = render(
       <ProjectedAgentMenuItems
@@ -268,7 +281,8 @@ it.each(['unsupported', 'read-failed'])(
     fireEvent.click(view.getByRole('button', { name: /^Agent settings/i }))
     expect(useAppStore.getState().openSettingsTarget).toHaveBeenCalledWith({
       pane: 'agents',
-      repoId: null
+      repoId: null,
+      hostScope: { kind: 'environment', environmentId: 'build' }
     })
     const plainTerminal = menu.result.current.createMenuOptions.find(
       ({ kind }) => kind === 'new-terminal'
@@ -278,6 +292,85 @@ it.each(['unsupported', 'read-failed'])(
     expect(terminal).toHaveBeenCalledOnce()
   }
 )
+
+it('permits the paired settings request only in the matching web development context', async () => {
+  const menu = renderHook(() => useProjectMenu(worktree.id))
+  await act(async () => menu.result.current.setNewTabMenuOpen(true))
+  const view = render(
+    <ProjectedAgentMenuItems
+      model={menu.result.current.agentMenu}
+      runLaunch={menu.result.current.launchAgentRow}
+    />
+  )
+  fireEvent.click(view.getByRole('button', { name: /^Agent settings/i }))
+  const [requested] = vi.mocked(useAppStore.getState().openSettingsTarget).mock.calls[0]
+  const catalog = {
+    repos: [],
+    projects: [],
+    sections: buildSettingsNavigationMetadata({
+      isMac: false,
+      isWindows: true,
+      isWebClient: true,
+      repos: []
+    })
+  }
+  const scope = {
+    kind: 'global',
+    entry: 'development',
+    contextKey: 'test',
+    environmentId: 'build'
+  } as const
+  expect(resolvePlatformSettingsTarget(scope, catalog, requested)?.target.hostScope).toEqual({
+    kind: 'environment',
+    environmentId: 'build'
+  })
+  expect(
+    resolvePlatformSettingsTarget({ ...scope, environmentId: 'another' }, catalog, requested)
+  ).toBeNull()
+})
+
+it('opens local project settings explicitly and preserves the shared menu default', async () => {
+  const menu = renderHook(() => useProjectMenu('local::/test/local'))
+  await act(async () => menu.result.current.setNewTabMenuOpen(true))
+  const view = render(
+    <ProjectedAgentMenuItems
+      model={menu.result.current.agentMenu}
+      runLaunch={menu.result.current.launchAgentRow}
+    />
+  )
+  const open = vi.mocked(useAppStore.getState().openSettingsTarget)
+  fireEvent.click(view.getByRole('button', { name: /^Agent settings/i }))
+  expect(open).toHaveBeenLastCalledWith({
+    pane: 'agents',
+    repoId: null,
+    hostScope: { kind: 'local' }
+  })
+  view.rerender(
+    <QuickLaunchAgentMenuItems
+      worktreeId={worktree.id}
+      groupId="test-group"
+      onFocusTerminal={vi.fn()}
+    />
+  )
+  fireEvent.click(view.getByRole('button', { name: /^Agent settings/i }))
+  expect(open).toHaveBeenLastCalledWith({ pane: 'agents', repoId: null })
+})
+
+it('does not open settings until an unrestored worktree has an owner', async () => {
+  const menu = renderHook(() => useProjectMenu('local::/test/unrestored'))
+  await act(async () => menu.result.current.setNewTabMenuOpen(true))
+  const view = render(
+    <ProjectedAgentMenuItems
+      model={menu.result.current.agentMenu}
+      runLaunch={menu.result.current.launchAgentRow}
+    />
+  )
+  const settings = view.getByRole('button', { name: /^Agent settings/i })
+  expect(settings).toHaveProperty('disabled', true)
+  fireEvent.click(settings)
+  expect(useAppStore.getState().openSettingsTarget).not.toHaveBeenCalled()
+  expect(useAppStore.getState().openSettingsPage).not.toHaveBeenCalled()
+})
 
 it('withdraws cached actions on disconnect and only restores them after the reconnected host answers', async () => {
   const menu = renderHook(() => useProjectMenu(worktree.id))
