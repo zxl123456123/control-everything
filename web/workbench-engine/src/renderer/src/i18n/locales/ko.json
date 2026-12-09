@@ -3547,6 +3547,8 @@
             "8e9d603a09": "탭 고정 해제"
           },
           "QuickLaunchButton": {
+            "hostUnverified": "이 작업 공간의 호스트 상태를 확인할 수 없습니다",
+            "inventoryUnavailable": "이 작업 공간의 에이전트 목록을 읽을 수 없습니다",
             "348a04c1ad": "Agent 설정…",
             "ec2adf093e": "새 terminal에서 {{value0}} 실행",
             "465e432ef1": "{{value0}}에 대한 실행 명령을 작성할 수 없습니다.",

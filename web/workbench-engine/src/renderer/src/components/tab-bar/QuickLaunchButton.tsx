@@ -1,6 +1,7 @@
 import React, { useCallback, useRef } from 'react'
 import { toast } from 'sonner'
 import { launchAgentInNewTab } from '@/lib/launch-agent-in-new-tab'
+import { getKnownExecutionHostIdForWorktree } from '@/lib/worktree-runtime-owner'
 import { newAgentLaunchRequestId } from '@/lib/agent-launch-request-id'
 import { captureNativeChatComposerFocusIntent } from '@/components/native-chat/use-native-chat-composer-reveal-focus'
 import { newAgentPromptOutcome } from '@/lib/new-agent-prompt-outcome'
@@ -22,7 +23,13 @@ import { cn } from '@/lib/utils'
 import type { NewTabAgentMenuRow } from '@/lib/new-tab-agent-menu-rows'
 import { useNewTabAgentMenuRows, type NewTabAgentMenuModel } from './use-new-tab-agent-menu-rows'
 import { useAgentDetectionTargetForWorktree } from '@/hooks/useAgentDetectionTarget'
-import { chatUnavailableLabel, rowTitle, rowLabel, rowId } from './tab-agent-row-presentation'
+import {
+  agentMenuStatusLabel,
+  chatUnavailableLabel,
+  rowTitle,
+  rowLabel,
+  rowId
+} from './tab-agent-row-presentation'
 
 export type QuickLaunchAgentMenuItemsProps = {
   worktreeId: string
@@ -67,9 +74,11 @@ export function useTabAgentMenuLaunch({
   onPromptDelivered,
   onPromptHandedOff,
   disabled,
+  bindTerminalToHost = false,
   onFocusHostTerminal,
   onFocusChat
 }: QuickLaunchAgentMenuItemsProps & {
+  bindTerminalToHost?: boolean
   onFocusHostTerminal?: () => void
   /** A New Chat opened at once: its composer takes the focus the menu gives back. */
   onFocusChat?: (tabId: string) => void
@@ -79,13 +88,27 @@ export function useTabAgentMenuLaunch({
       if (disabled || row.kind === 'chat-unavailable') {
         return
       }
+      // Terminal routing resolves the worktree again at launch; an old menu item cannot retarget.
+      if (
+        bindTerminalToHost &&
+        row.executionHostId !==
+          getKnownExecutionHostIdForWorktree(useAppStore.getState(), worktreeId)
+      ) {
+        toast.error(
+          translate(
+            'auto.hooks.useGlobalFileDrop.ownerChanged',
+            "Couldn't verify which host owns this workspace. Try again after it reconnects."
+          )
+        )
+        return
+      }
       const { agent } = row
       const entry = getCatalogEntry(agent)
       const label = entry?.label ?? agent
       const result = launchAgentInNewTab({
         requestId: newAgentLaunchRequestId(),
         focusIntent: captureNativeChatComposerFocusIntent(),
-        ...(row.kind === 'chat' || row.kind === 'cli'
+        ...(row.kind === 'chat' || row.kind === 'cli' || bindTerminalToHost
           ? {
               requestedSurface: row.kind === 'chat' ? ('chat' as const) : ('terminal' as const),
               selectedExecutionHostId: row.executionHostId
@@ -151,6 +174,7 @@ export function useTabAgentMenuLaunch({
       onPromptDelivered,
       onPromptHandedOff,
       disabled,
+      bindTerminalToHost,
       onFocusHostTerminal,
       onFocusChat
     ]
@@ -217,25 +241,7 @@ export function ProjectedAgentMenuItems({
           disabled
           className="gap-2 rounded-[7px] px-2 py-1.5 text-[12px] leading-5 text-muted-foreground"
         >
-          {needsServerUpdate
-            ? translate(
-                'auto.components.tab.bar.QuickLaunchButton.needsServerUpdate',
-                'Update Orca on this server to list this workspace’s agents'
-              )
-            : detectionFailed
-              ? translate(
-                  'auto.components.tab.bar.QuickLaunchButton.hostUnreachable',
-                  'Can’t reach this workspace’s host to list its agents'
-                )
-              : detectedIds && detectedIds.length > 0
-                ? translate(
-                    'auto.components.tab.bar.QuickLaunchButton.8dea9b5cdf',
-                    'No enabled agents'
-                  )
-                : translate(
-                    'auto.components.tab.bar.QuickLaunchButton.e518f544b1',
-                    'No agents detected'
-                  )}
+          {agentMenuStatusLabel(model)}
         </DropdownMenuItem>
       ) : null}
       {rows.map((row, index) => {

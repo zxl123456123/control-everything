@@ -3852,6 +3852,8 @@
             "8e9d603a09": "Unpin Tab"
           },
           "QuickLaunchButton": {
+            "hostUnverified": "Couldn’t verify this workspace’s host",
+            "inventoryUnavailable": "Couldn’t read the agent list for this workspace",
             "348a04c1ad": "Agent settings…",
             "ec2adf093e": "Launch {{value0}} in a new terminal",
             "465e432ef1": "Could not build launch command for {{value0}}.",
