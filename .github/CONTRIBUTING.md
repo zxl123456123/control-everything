@@ -159,6 +159,8 @@ lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
 
 ### Studio 与内置项目工作台开发预览
 
+多仓项目沿用平台项目的目录绑定。在 `/workspace-admin` 编辑同一项目，主目录选择一个 Git 仓库，用“附加工作目录”添加另一个仓库根目录并保存。在 Studio 打开该项目，工作区顶部的“仓库概览”按绑定显示工作树、本地改动和远端检查。“查看改动”定位到该工作树的 Git 更改面板。PR 和失败检查链接打开托管服务的对应详情。开发预览的 `--workspace-root` 需要覆盖这些仓库。未连接托管时仍可查看本地 Git 状态。
+
 产品入口 `/studio` 在内置运行时已装配时使用同文档项目界面。项目外复用 `studio-preview.*` 的已选布局；项目内统一进入原生开发工作台，保留会话、终端及内置工作区板。Studio 自研进展看板已退役，不再加载其展示资源，也不回退到旧事项看板。Studio 在 Shadow DOM 中隔离样式，仍访问同源真实 API，不使用 iframe。`/studio-shell` 只提供固定的 Studio 模板，脚本与样式由入口明确列出；未装配运行时的服务继续提供独立 Studio。
 
 项目路径使用 `#project/<id>/workspace` 等片段，旧直接项目 URL 保持兼容。旧项目 tasks、review、attention、monitor、items、board、manage 片段归一到同项目开发页，全局 inbox、tasks、attention 入口回项目总览。原工作区侧栏切换已登记目录时同步项目身份；未关联开发目录的会话等项目范围能力不能沿用旧项目。离开前先处理已打开的编辑窗口，草稿不因页面切换丢失。`orca-surface.js/css` 仅保留旧预览历史。

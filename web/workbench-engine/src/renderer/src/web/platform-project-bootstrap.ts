@@ -17,7 +17,12 @@ const BootstrapSchema = z
       .object({
         repoId: z.string().min(1),
         worktreeId: z.string().min(1).optional(),
-        instanceId: z.string().min(1).optional()
+        instanceId: z.string().min(1).optional(),
+        repositories: z.array(z.object({
+          bindingId: z.string().min(1),
+          name: z.string().min(1),
+          repoId: z.string().min(1).optional()
+        }).strict()).min(2).max(8).optional()
       })
       .strict(),
     returnUrl: z.string()

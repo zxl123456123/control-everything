@@ -27,12 +27,18 @@ const App = lazy(() => import('./platform-workspace-app'))
 const PlatformNavigation = lazy(() => import('./platform-project-navigation-view'))
 const PlatformRuntimeNavigation = lazy(() => import('./platform-project-navigation-view').then(module => ({ default: module.PlatformRuntimeNavigation })))
 const PlatformAgentBridge = lazy(() => import('./platform-agent-bridge'))
+const PlatformRepositoryOverview = lazy(() => import('./PlatformRepositoryOverview'))
 const TASK_ACTION_EVENTS = ['platform-start-task-agent', 'platform-open-task-session', 'platform-adopt-task-session'] as const
 type TaskActionDetail = { projectId: string; taskId: string; resume?: boolean; sessionId?: string }
 
 function WorkspaceMounted({ onReady }: { onReady: () => void }): null {
   useLayoutEffect(onReady, [onReady])
   return null
+}
+
+function sameProjectDirectories(left: PlatformProject | undefined, right: PlatformProject): boolean {
+  return Boolean(left && left.directory === right.directory &&
+    left.additionalDirectoriesKey === right.additionalDirectoriesKey)
 }
 
 export default function PlatformProjectEntry(): React.JSX.Element {
@@ -69,11 +75,13 @@ export default function PlatformProjectEntry(): React.JSX.Element {
   const [selectionOnlyProjectId, setSelectionOnlyProjectId] = useState<string | null>(null)
   const environment = useRef('')
   const endpoint = useRef('')
-  const [unlinkedWorkspace, setUnlinkedWorkspace] = useState(false)
+  // Undefined selects the primary workspace. A secondary binding grants overview navigation only.
+  const [secondaryProject, setSecondaryProject] = useState<string | null | undefined>(undefined)
+  const unlinkedWorkspace = secondaryProject !== undefined
   const unlinked = useRef(false)
-  const onWorkspaceSelection = useCallback((id: string | null) => {
+  const onWorkspaceSelection = useCallback((id: string | null, secondaryOwner?: string) => {
     unlinked.current = !id
-    setUnlinkedWorkspace(!id)
+    setSecondaryProject(id ? undefined : secondaryOwner ?? null)
     if (id && readPlatformRoute(window.location).id !== id) window.location.hash = projectRoute(id)
   }, [])
   const acceptedHash = useRef(
@@ -129,7 +137,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
       const project = rows.find((row) => row.id === id)
       if (
         !project ||
-        project.directory !== saved.project.directory ||
+        !sameProjectDirectories(project, saved.project) ||
         saved.data.runtime.environmentId !== environment.current ||
         saved.data.runtime.offer.endpoint !== endpoint.current
       ) {
@@ -162,7 +170,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
         (row, index) =>
           row.id !== previous[index]?.id ||
           row.name !== previous[index]?.name ||
-          row.directory !== previous[index]?.directory
+          !sameProjectDirectories(previous[index], row)
       )
     )
       setProjects(rows)
@@ -184,7 +192,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
     contextActive && chosen &&
     data?.project.id === projectId &&
     data.project.name === chosen.name &&
-    cache.current.get(projectId)?.project.directory === chosen.directory &&
+    sameProjectDirectories(cache.current.get(projectId)?.project, chosen) &&
     !error
   )
   const showWorkspace = developing && connected && appMounted && readyData === data
@@ -526,7 +534,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
         (project) =>
           project.id === requestedProject.id &&
           project.name === requestedProject.name &&
-          project.directory === requestedProject.directory
+          sameProjectDirectories(project, requestedProject)
       )
     const controller = new AbortController()
     let cancelled = false
@@ -558,7 +566,8 @@ export default function PlatformProjectEntry(): React.JSX.Element {
       controller.abort()
       window.clearTimeout(timer)
     }
-  }, [projectId, needsProjectRuntime, retry, projectsReady, chosen?.name, chosen?.directory, archived?.id, installRuntime])
+  }, [projectId, needsProjectRuntime, retry, projectsReady, chosen?.name, chosen?.directory,
+    chosen?.additionalDirectoriesKey, archived?.id, installRuntime])
   useEffect(() => {
     if (archived) document.title = `${archived.name} · 掌控一切`
     else if (chosen) document.title = `${chosen.name} · 掌控一切`
@@ -569,7 +578,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
       <PlatformWorkspaceHeader active={Boolean(projectId || workbench || globalSettings)}
         projectName={projectId ? (chosen?.name || archived?.name || '项目') : undefined}
         projectId={contextActive ? chosen?.id : undefined}
-        execution={showWorkspace && connection?.state === 'ready' && !remoteContext() ? data ?? undefined : undefined}
+        execution={showWorkspace && !unlinkedWorkspace && connection?.state === 'ready' && !remoteContext() ? data ?? undefined : undefined}
         settings={projectSettings || globalSettings} workspaceInert={!showWorkspace && !showWorkbench} />
       {navigationNotice && (
         <p role="status" className="platform-navigation-notice">
@@ -631,6 +640,13 @@ export default function PlatformProjectEntry(): React.JSX.Element {
       {runtimeData && (workbench || globalSettings) && <Suspense fallback={null}><PlatformRuntimeNavigation data={runtimeData} projects={projects}
         active={workbench || globalSettings} workbench={workbench} entryRevision={acceptedRevision}
         settingsScope={globalSettings ? scope : undefined} onReady={onRuntimeReady} /></Suspense>}
+      {showWorkspace && route.tab === 'workspace' && (!unlinkedWorkspace || secondaryProject === projectId) &&
+        connection?.data === data && connection?.state === 'ready' &&
+        data?.target.repositories && (
+          <Suspense fallback={null}>
+            <PlatformRepositoryOverview key={data.project.id} data={data} />
+          </Suspense>
+        )}
       <div ref={workspaceContentRef} className="platform-project-content" hidden={!displayWorkspace && !showSettings && !showWorkbench}
         inert={!showWorkspace && !showSettings && !showWorkbench} aria-busy={retainWorkspace && !showWorkspace}>
         <PlatformProjectContext.Provider

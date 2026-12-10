@@ -327181,6 +327181,11 @@
     "src/shared/workspace-layout/workspace-layout-git-graph-tab.ts",
     "src/renderer/src/components/sidebar/use-workspace-kanban-search.test.tsx",
     "src/renderer/src/components/stats/ShareUsageCard.branding.test.tsx",
+    "src/renderer/src/web/PlatformRepositoryOverview.tsx",
+    "src/renderer/src/web/PlatformRepositoryOverview.test.tsx",
+    "src/renderer/src/web/platform-repository-overview-read.ts",
+    "src/renderer/src/web/platform-repository-overview-read.test.ts",
+    "src/renderer/src/web/platform-repository-overview.css",
     "src/renderer/src/web/PlatformTaskWorkflow.tsx",
     "src/renderer/src/web/PlatformTaskWorkflow.test.tsx",
     "src/renderer/src/web/ProjectAutomationControls.tsx",
@@ -341481,6 +341486,23 @@
     }
   ],
   "feature_adoptions": [
+    {
+      "feature": "project-repository-overview",
+      "repository": "https://github.com/stablyai/orca",
+      "pull_request": 58069,
+      "commit": "b79050f0c0f944753ce491127937d607900b5fd1",
+      "status_at_review": "merged",
+      "license_paths": [
+        "LICENSE"
+      ],
+      "source_paths": [
+        "src/main/project-groups/nested-multi-repo-project-import.ts",
+        "src/main/runtime/workspaces/source-control/multi-repo-status-aggregator.ts",
+        "src/renderer/src/components/right-sidebar/source-control/panel/TaskFolderUnifiedSourceControl.tsx",
+        "src/renderer/src/components/right-sidebar/source-control/panel/TaskFolderPrStatusBadge.tsx"
+      ],
+      "adaptation": "Adapt the per-repository grouping and review navigation from v1.4.292, compared with PR head 8d0f0bac0ff52a38469c7ef6599754062092c9c2. Use the platform project's directory bindings, host-owned worktrees and existing Git and code-hosting reads. Resolve check links for each review and display unavailable results independently."
+    },
     {
       "feature": "repository-git-graph",
       "repository": "https://github.com/stablyai/orca",
