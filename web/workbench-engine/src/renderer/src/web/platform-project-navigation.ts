@@ -12,11 +12,13 @@ export function describePlatformWorkspace(
   data: PlatformProjectBootstrap
 ) {
   const hostId = toRuntimeExecutionHostId(data.runtime.environmentId)
+  if (!worktree || !worktreeOwnerHostIds(worktree).includes(hostId)) return null
+  if (worktree.repoId !== data.target.repoId &&
+      !data.target.repositories?.some((member) => member.repoId === worktree.repoId)) return null
   const repo = repos.find(
-    (row) => row.id === data.target.repoId && getRepoExecutionHostId(row) === hostId
+    (row) => row.id === worktree.repoId && getRepoExecutionHostId(row) === hostId
   )
-  if (!repo || !worktree || worktree.repoId !== repo.id || !worktreeOwnerHostIds(worktree).includes(hostId))
-    return null
+  if (!repo) return null
   return {
     name: worktree.displayName || '未命名工作区',
     mode: getRepoKind(repo) === 'folder'

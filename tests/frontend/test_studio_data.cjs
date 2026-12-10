@@ -382,6 +382,20 @@ test('project snapshots send archived identity separately from active native can
   assert.deepEqual(JSON.parse(JSON.stringify(published.metadata)), { archived: [{ id: 'archived-project', name: 'Archived project', directory: 'C:/example/archived' }] });
 });
 
+test('project snapshots identify changed secondary directory bindings', async () => {
+  const f = studioFixture({ unified: true }); await f.flush();
+  const project = f.snapshot.workspace.projects.items[0];
+  project.directories = [{ id: 'main', path: 'C:/example/frontend' }, { id: 'service', path: 'C:/example/backend' }];
+  f.click('refresh'); await f.flush();
+  const before = f.projectSnapshots.at(-1).rows[0];
+  project.directories[1].path = 'C:/example/api';
+  f.click('refresh'); await f.flush();
+  const after = f.projectSnapshots.at(-1).rows[0];
+  assert.equal(before.directory, after.directory);
+  assert.ok(before.additionalDirectoriesKey);
+  assert.notEqual(before.additionalDirectoriesKey, after.additionalDirectoriesKey);
+});
+
 test('quiet refresh pauses in development and hidden documents, then rechecks stale data on return', async () => {
   const f = studioFixture({ unified: true }); await f.flush();
   await f.route('project/server-project/workspace');

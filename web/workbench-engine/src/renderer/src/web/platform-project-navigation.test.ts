@@ -103,4 +103,14 @@ describe('platform workspace context', () => {
     expect(describePlatformWorkspace([{ ...repo, executionHostId: 'runtime:elsewhere' }], main, data)).toBeNull()
     expect(describePlatformWorkspace([repo], { ...main, runtimeOwnerEnvironmentId: 'elsewhere' }, data)).toBeNull()
   })
+  it('describes the verified secondary repository when both branches are main', () => {
+    const secondary = { ...repo, id: 'repo-b' }
+    const tree = { ...main, repoId: secondary.id, path: 'C:/example/service' }
+    const multi = { ...data, target: { ...data.target, repositories: [
+      { bindingId: 'main', name: 'Frontend', repoId: repo.id },
+      { bindingId: 'service', name: 'Service', repoId: secondary.id }
+    ] } }
+    expect(describePlatformWorkspace([repo, secondary], tree, multi)?.path).toBe(tree.path)
+    expect(describePlatformWorkspace([repo, secondary], tree, data)).toBeNull()
+  })
 })

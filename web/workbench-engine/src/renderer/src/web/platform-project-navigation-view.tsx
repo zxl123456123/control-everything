@@ -4,6 +4,7 @@ import { Info } from 'lucide-react'
 import { useAppStore } from '../store'
 import { selectWorktreesByRepo } from '../store/workspace-record-selectors'
 import { activateAndRevealWorktree } from '../lib/worktree-activation'
+import { worktreeOwnerHostIds } from '../lib/worktree-runtime-owner-index'
 import { getRepoExecutionHostId, toRuntimeExecutionHostId } from '../../../shared/execution-host'
 import type { PlatformProjectBootstrap, PlatformRuntimeBootstrap } from './platform-project-bootstrap'
 import { getActiveSidebarWorkspaceId, parseWorkspaceKey } from '../../../shared/workspace-scope'
@@ -124,7 +125,7 @@ export default function PlatformNavigation({
   pending?: boolean
   canCreateWorkspace?: boolean
   surface?: 'workspace' | 'activity'
-  onSelection: (id: string | null) => void
+  onSelection: (id: string | null, secondaryOwner?: string) => void
   onReady?: (data: PlatformProjectBootstrap | null) => void
   onConnectionState?: (data: PlatformProjectBootstrap, state: PlatformConnectionState) => void
   settingsScope?: SettingsPresentationScope
@@ -136,6 +137,14 @@ export default function PlatformNavigation({
   const repos = useAppStore((state) => state.repos)
   const worktrees = useAppStore(selectWorktreesByRepo)
   const activeWorktreeId = useAppStore((state) => state.activeWorktreeId)
+  const activeHost = useAppStore((state) => state.activeWorkspaceExecutionHostId)
+  const projectHost = toRuntimeExecutionHostId(data.runtime.environmentId)
+  const selected = useMemo(() => {
+    if (!activeWorktreeId || (activeHost && activeHost !== projectHost)) return null
+    return Object.values(worktrees).flat().find((row) =>
+      row.id === activeWorktreeId && worktreeOwnerHostIds(row).includes(projectHost)
+    ) ?? null
+  }, [worktrees, activeWorktreeId, activeHost, projectHost])
   const activeView = useAppStore((state) => state.activeView)
   const settingsTarget = useAppStore((state) => state.settingsNavigationTarget)
   const hostSetups = useAppStore(getProjectHostSetupProjectionFromState)
@@ -457,10 +466,6 @@ export default function PlatformNavigation({
 
   useEffect(() => {
     if (!active || activated.current !== data) return
-    const state = useAppStore.getState()
-    const selected = Object.values(worktrees)
-      .flat()
-      .find((row) => row.id === state.activeWorktreeId)
     const repo = repos.find(
       (row) =>
         row.id === selected?.repoId &&
@@ -475,11 +480,15 @@ export default function PlatformNavigation({
       onSelection(data.project.id)
       return
     }
+    if (data.target.repositories?.some((member) => member.bindingId !== 'main' && member.repoId === repo.id)) {
+      onSelection(null, data.project.id)
+      return
+    }
     const matches = projects.filter(
       (project) => project.directory && normalize(project.directory) === normalize(repo.path)
     )
     onSelection(matches.length === 1 ? matches[0].id : null)
-  }, [active, selectionOnly, data, projects, activeWorktreeId, repos, worktrees, onSelection])
+  }, [active, selectionOnly, data, projects, project, selected, repos, onSelection])
 
   const connectionNotice = connectionState === 'reconnecting'
     ? '连接暂时中断，正在自动重连；已打开的工作区暂时暂停操作。'
@@ -491,7 +500,6 @@ export default function PlatformNavigation({
           : '工作区连接授权已失效，请重新加载以验证访问权限。'
       : null
   const recovering = connectionState === 'reconnecting' || connectionState === 'blocked'
-  const selected = Object.values(worktrees).flat().find((row) => row.id === activeWorktreeId) ?? null
   const workspace = hydrated && catalogReady ? describePlatformWorkspace(repos, selected, data) : null
   const infoHost = document.getElementById('platform-workspace-info')
   const workspaceInfo = active && workspace && !pending ? (
