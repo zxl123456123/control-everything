@@ -32,7 +32,7 @@ from control_everything.execution.service import dispatch_execution_context
 from control_everything.workspace import project_dirs
 from control_everything.workspace.news_source import NewsSource
 from control_everything.http import news_reader
-from control_everything.http import project_progress_routes, automation_identity_routes
+from control_everything.http import project_progress_routes, automation_identity_routes, task_candidate_routes
 from control_everything.paths import default_profile_dir
 from control_everything.workspace.store import WorkspaceError
 from control_everything.profiles.profile import Profile, ProfileError, strict_json
@@ -354,6 +354,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
         if project_progress_routes.handle(self, path):
             return
+        if task_candidate_routes.handle(self, path):
+            return
         if path.path == "/health" and not path.query:
             return self.reply(200, {"app": APP, "protocol_version": 1})
         if path.path == "/progress" and not path.query and self.profile() is not None:
@@ -469,6 +471,8 @@ class PanelHandler(BaseHTTPRequestHandler):
             if automation_identity_routes.handle(self, path, write=True):
                 return
             if project_progress_routes.handle(self, path, write=True):
+                return
+            if task_candidate_routes.handle(self, path, write=True):
                 return
         except BodyTooLarge:
             return self.reject(413, 'body_too_large')
@@ -1302,6 +1306,7 @@ class PanelServer(ThreadingHTTPServer):
             from control_everything.workspace.automation_delivery_reviews import prepare_acceptance_offer
             adapter = WorkbenchProgressAdapter(runtime) if runtime is not None else None
             self.workspace.native_progress.adapter = adapter
+            self.workspace.task_candidates.adapter = adapter
             self.workspace.check_verification = None
             self.workspace.integration_preflight = None
             if runtime is not None:

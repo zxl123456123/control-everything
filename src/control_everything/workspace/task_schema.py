@@ -31,7 +31,7 @@ CREATE TABLE manual_records (id TEXT PRIMARY KEY, provider_id TEXT NOT NULL, pro
 SCHEMA1_TABLES = ("projects", "project_directories", "project_sources", "project_manual", "project_manual_history",
                      "todos", "tasks", "manual_records", "profile_imports")
 
-SCHEMA_VERSION = 18
+SCHEMA_VERSION = 19
 STATES = ("todo", "doing", "blocked", "review", "done")
 MAX_REVISION = (1 << 53) - 1
 MAX_BODY_BYTES = 262144
@@ -54,6 +54,7 @@ SCHEMA15_TABLES = (*SCHEMA14_TABLES, "automation_identity_challenges",
 SCHEMA16_TABLES = (*SCHEMA15_TABLES, "automation_task_acceptors")
 SCHEMA17_TABLES = (*SCHEMA16_TABLES, "automation_project_verification")
 SCHEMA18_TABLES = (*SCHEMA17_TABLES, "automation_assignment_grants")
+SCHEMA19_TABLES = (*SCHEMA18_TABLES, "task_comparisons", "task_candidates", "task_candidate_feedback")
 ITEM_COLUMNS = ("id", "origin", "origin_id", "title", "project_id", "provider_id", "state", "session_key",
                 "source", "created_at", "updated_at", "todo_position", "sort_index", "resume_state", "revision",
                 "priority", "focus", "assigned_agent_id")
@@ -123,7 +124,7 @@ VIEWS = (
 _SCHEMA_TABLES = {1: SCHEMA1_TABLES, 2: SCHEMA2_TABLES, 3: SCHEMA3_TABLES, 4: SCHEMA4_TABLES,
                   5: SCHEMA5_TABLES, 6: SCHEMA6_TABLES, 7: SCHEMA7_TABLES, 8: SCHEMA8_TABLES, 9: SCHEMA9_TABLES,
                   10: SCHEMA10_TABLES, 11: SCHEMA11_TABLES, 12: SCHEMA12_TABLES, 13: SCHEMA13_TABLES, 14: SCHEMA14_TABLES,
-                  15: SCHEMA15_TABLES, 16: SCHEMA16_TABLES, 17: SCHEMA17_TABLES, 18: SCHEMA18_TABLES}
+                  15: SCHEMA15_TABLES, 16: SCHEMA16_TABLES, 17: SCHEMA17_TABLES, 18: SCHEMA18_TABLES, 19: SCHEMA19_TABLES}
 
 
 def tables_for(version):
@@ -747,6 +748,32 @@ def install_schema18(connection):
     connection.execute('PRAGMA user_version=18')
 
 
+def install_schema19(connection):
+    connection.execute("""CREATE TABLE task_comparisons(
+ task_id TEXT PRIMARY KEY NOT NULL REFERENCES task_items(id), project_id TEXT NOT NULL REFERENCES projects(id),
+ directory_id TEXT NOT NULL, directory_path TEXT NOT NULL, base_json TEXT NOT NULL, prompt TEXT NOT NULL,
+ client_token TEXT NOT NULL, request_hash TEXT NOT NULL, selected TEXT CHECK(selected IN ('A','B')),
+ version INTEGER NOT NULL DEFAULT 1 CHECK(version BETWEEN 1 AND 9007199254740991))""")
+    connection.execute("""CREATE TABLE task_candidates(
+ task_id TEXT NOT NULL REFERENCES task_comparisons(task_id), slot TEXT NOT NULL CHECK(slot IN ('A','B')),
+ agent TEXT NOT NULL, direction TEXT NOT NULL, operation_id TEXT NOT NULL UNIQUE,
+ state TEXT NOT NULL CHECK(state IN ('pending','starting','running','failed','unknown')),
+ detail TEXT NOT NULL DEFAULT '', scope_json TEXT, binding_json TEXT,
+ PRIMARY KEY(task_id,slot))""")
+    connection.execute("""CREATE TABLE task_candidate_feedback(
+ request_id TEXT PRIMARY KEY NOT NULL, task_id TEXT NOT NULL, slot TEXT NOT NULL, client_token TEXT NOT NULL,
+ request_hash TEXT NOT NULL, body_text TEXT NOT NULL, params_json TEXT NOT NULL,
+ state TEXT NOT NULL CHECK(state IN ('sending','unknown','refused','input_accepted','turn_started')),
+ receipt_json TEXT, UNIQUE(task_id,client_token), FOREIGN KEY(task_id,slot) REFERENCES task_candidates(task_id,slot))""")
+    register_writer(connection, 19)
+    for table in SCHEMA18_TABLES:
+        for action in ('insert', 'update', 'delete'):
+            connection.execute(f'DROP TRIGGER guard_{table}_{action}')
+    for statement in guard_statements(19):
+        connection.execute(statement)
+    connection.execute('PRAGMA user_version=19')
+
+
 def schema_signature(connection):
     return [(kind, name, table, ' '.join(sql.split()) if sql is not None else None)
             for kind, name, table, sql in connection.execute(
@@ -793,8 +820,10 @@ def _expected_schema_signature(version):
             install_schema16(expected, fresh=True)
             if version >= 17:
                 install_schema17(expected)
-            if version == 18:
+            if version >= 18:
                 install_schema18(expected)
+            if version >= 19:
+                install_schema19(expected)
         return tuple(schema_signature(expected))
     finally:
         expected.close()

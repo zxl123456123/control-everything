@@ -327342,9 +327342,33 @@
     "src/shared/workspace-markdown-map.test.ts",
     "src/shared/workspace-markdown-map.ts",
     "src/renderer/src/components/tab-bar/project-tab-agent-menu.test.tsx",
-    "src/renderer/src/components/tab-bar/use-project-agent-menu-host.ts"
+    "src/renderer/src/components/tab-bar/use-project-agent-menu-host.ts",
+    "src/renderer/src/web/TaskCandidateComparison.tsx",
+    "src/renderer/src/web/TaskCandidateComparison.test.tsx",
+    "src/renderer/src/web/workflow-request.ts",
+    "src/main/orcad/platform-candidate-chat-methods.ts",
+    "src/main/orcad/platform-candidate-chat-methods.test.ts",
+    "src/shared/platform-candidate-chat-contract.ts"
   ],
   "adapted_files": [
+    {
+      "path": "src/main/native-chat/agent-session-wire/structured-agent-session-host.ts",
+      "upstream_sha256": "b73df27e61a64332a2083afbfc4ee72d9264ce57b1464999144bcc7116100e74",
+      "current_sha256": "d13ac7d3151be90e52fbfd61d3f472a203dc1aebadd43c1dedf673fddfacdbfd",
+      "reason": "项目事项按指定结构化会话与消息操作标识单独回读收件证据。"
+    },
+    {
+      "path": "src/main/ports/workspace-port-page-probe.ts",
+      "upstream_sha256": "1ab5b8a1dcd519553011d56aa59d47638a2666b53b9ac0905e788c89ada672a5",
+      "current_sha256": "88a79826ff430cf5668fdb82d93efd9f7c23c2c4a6e00b6dbec382c6800d981e",
+      "reason": "读取本机网页的嵌入限制，供候选方案预览显示可操作状态。"
+    },
+    {
+      "path": "src/shared/workspace-ports.ts",
+      "upstream_sha256": "82faef98dc4cb5bd1f2bb1c1dc3fa9fde9c882376866442cb59968704823849f",
+      "current_sha256": "842418e359d2bb9d35a83b43130873bbc0d953ad1b6dfd92508b54e0672fd0c0",
+      "reason": "为页面探测结果可选记录跨源嵌入限制。"
+    },
     {
       "path": "config/scripts/orcad-prebuild-node-gyp.mjs",
       "upstream_sha256": "fb3faf75a1347fafa3f02146ee3407c37819fac533d71692f1bb65c266a85694",
@@ -327876,7 +327900,7 @@
     {
       "path": "src/main/orcad/orcad-entry.ts",
       "upstream_sha256": "972748b4e46cd0cc3f08c61b82f6a7dc7a1553d2706f93323537865aac496193",
-      "current_sha256": "0bfe81a5c4a71ff5ae31baecc3d85877710ac383b887feb00ea8da01918fd7d8",
+      "current_sha256": "72409e41c690d35089beff58db08c7b6001777ac3decea7809d2df1639a9390b",
       "reason": "Support explicit profile-contained credential storage while preserving existing keys and host tool configuration.；运行宿主数据根配置统一ZKYQ_USER_DATA，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；迁移配置数据文件族并接入启动、离线恢复和远程快照，保全回退数据；将默认业务与凭据入口接入zkyq迁移：维护锁随根移动、活跃读者保持单一视图、仅认证空闲daemon自退役；保持既有密钥身份与显式自定义路径，记录旧版离线回退入口"
     },
     {

@@ -10,6 +10,7 @@ import type { PendingAutomation } from './ProjectAutomationControls'
 
 const CreateWorkflowTask = lazy(() => import('./ProjectAutomationControls').then((module) => ({ default: module.CreateWorkflowTask })))
 const RunAutomation = lazy(() => import('./ProjectAutomationControls').then((module) => ({ default: module.RunAutomation })))
+const TaskCandidateComparison = lazy(() => import('./TaskCandidateComparison'))
 
 const taskSchema = z.object({ id: z.string(), project_id: z.string().nullable(), title: z.string() })
 const taskPage = z.object({ items: z.array(taskSchema), total: z.number(), list_revision: z.number() })
@@ -268,6 +269,7 @@ function ProjectWorkflowTasks({ projectId, execution, pending }: {
 }): React.JSX.Element {
   const [tasks, setTasks] = useState<Task[]>()
   const [taskId, setTaskId] = useState('')
+  const [comparisonTask, setComparisonTask] = useState('')
   const [unavailable, setUnavailable] = useState(false)
   const [retry, setRetry] = useState(0)
   const [creating, setCreating] = useState(false)
@@ -321,8 +323,13 @@ function ProjectWorkflowTasks({ projectId, execution, pending }: {
         </Suspense>
       </div>}
       {saved && <p role="status" className="sr-only">事项与需求已保存。</p>}
-      {task && <WorkflowProgress key={task.id} projectId={projectId} task={task} pending={pending}
-        execution={canWrite ? execution : undefined} />}
+      {task && canWrite && <Suspense fallback={null}>
+        <TaskCandidateComparison key={task.id} taskId={task.id} projectId={projectId} onComparison={setComparisonTask} />
+      </Suspense>}
+      {task && (canWrite && comparisonTask === task.id
+        ? <details className="border-t border-border/60 pt-3"><summary className="cursor-pointer text-sm text-muted-foreground">自动推进</summary>
+            <WorkflowProgress key={task.id} projectId={projectId} task={task} pending={pending} execution={execution} /></details>
+        : <WorkflowProgress key={task.id} projectId={projectId} task={task} pending={pending} execution={canWrite ? execution : undefined} />)}
     </div>
   )
 }

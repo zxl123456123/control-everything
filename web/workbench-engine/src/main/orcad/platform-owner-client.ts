@@ -1,10 +1,28 @@
 /** One bounded owner-pipe request. Auth material arrives on stdin, never argv. */
 import { createConnection } from 'node:net'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
+import { candidateChatMethods } from '../../shared/platform-candidate-chat-contract'
 import { decodePairingOffer } from '../../shared/pairing'
 import { ORCHESTRATION_CONTRACT_VERSION } from '../../shared/protocol-version'
 
 const METHODS = new Set(['repo.list', 'repo.add', 'repo.update', 'worktree.list', 'platform.bootstrapDevice', 'platform.revokeDevice'])
+const candidateMethods = {
+  ...candidateChatMethods,
+  'worktree.create': z.object({
+    repo: z.string().startsWith('id:').min(4), repoHostId: z.literal('local'),
+    name: z.string().regex(/^candidate-[ab]-[0-9a-f]{32}$/),
+    baseBranch: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+    branchNameOverride: z.string(), clientMutationId: z.string().regex(/^[0-9a-f]{32}$/),
+    activate: z.literal(false), runHooks: z.literal(false), setupDecision: z.literal('skip')
+  }).strict().refine(p => p.branchNameOverride === p.name && p.name.endsWith(p.clientMutationId)),
+  'workspacePorts.scanHost': z.object({ worktree: z.string().startsWith('id:').min(4) }).strict(),
+  'workspacePorts.probePage': z.object({
+    host: z.enum(['localhost', '127.0.0.1', '::1']), port: z.number().int().min(1).max(65535),
+    protocol: z.enum(['http', 'https'])
+  }).strict()
+}
+for (const method of Object.keys(candidateMethods)) METHODS.add(method)
 for (const operation of ['create', 'observe', 'resume', 'send', 'receipt', 'stop']) METHODS.add(`platform.taskProgress.${operation}`)
 const MAX_BYTES = 1024 * 1024
 
@@ -31,6 +49,9 @@ async function main(): Promise<void> {
         || typeof params.updates.displayName !== 'string' || !params.updates.displayName.trim()) {
       throw new Error('owner_request_invalid')
     }
+  }
+  if (Object.hasOwn(candidateMethods, request.method)) {
+    candidateMethods[request.method as keyof typeof candidateMethods].parse(request.params)
   }
   const id = randomUUID()
   const mutation = request.method === 'platform.taskProgress.send'

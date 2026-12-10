@@ -79,13 +79,16 @@ class WorkbenchProgressTests(unittest.TestCase):
 
     def test_post_bind_assembly_uses_single_observer_and_replacement_closes_old(self):
         progress = SimpleNamespace(adapter=None)
-        server = SimpleNamespace(workspace=SimpleNamespace(native_progress=progress, store=object()), profile=object())
+        candidates = SimpleNamespace(adapter=None)
+        server = SimpleNamespace(workspace=SimpleNamespace(native_progress=progress, task_candidates=candidates,
+                                                           store=object()), profile=object())
         runtime = Mock(ready=True)
         with patch('control_everything.workspace.native_progress_observer.NativeProgressObserver') as factory, \
              patch('control_everything.workspace.automation_consumer.AutomationConsumerService'):
             first, second = Mock(), Mock()
             factory.side_effect = [first, second]
             PanelServer.attach_workbench_runtime(server, runtime)
+            self.assertIs(candidates.adapter, progress.adapter)
             first.start.assert_called_once()
             PanelServer.attach_workbench_runtime(server, runtime)
             first.close.assert_called_once()
