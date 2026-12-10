@@ -36,8 +36,10 @@ class TaskSchemaReferenceTests(unittest.TestCase):
         else:
             schema.install_schema16(connection, fresh=True)
             schema.install_schema17(connection)
-            if version == 18:
+            if version >= 18:
                 schema.install_schema18(connection)
+            if version >= 19:
+                schema.install_schema19(connection)
         return connection
 
     def test_warm_validation_creates_no_reference_ddl_and_rechecks_live_state(self):

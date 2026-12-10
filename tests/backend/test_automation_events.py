@@ -315,7 +315,7 @@ class AutomationEventStorageTests(unittest.TestCase):
             task_schema.validate_schema(connection, 10)
             self.assertEqual(task_schema.table_facts(connection, 10), before)
         result = task_migration.migrate_tasks(str(root))
-        self.assertEqual(result['schema_version'], 18)
+        self.assertEqual(result['schema_version'], task_schema.SCHEMA_VERSION)
         self.assertEqual(backups.validate_backup(result['backup'])['schema_version'], 10)
         with Profile.open(str(root)).store.connection() as connection:
             self.assertEqual(task_schema.table_facts(connection, 10), before)
@@ -333,7 +333,7 @@ class AutomationEventStorageTests(unittest.TestCase):
             db.execute("INSERT INTO automation_project_verification VALUES('project','main','fixture','{}')")
             db.commit()
         result = task_migration.migrate_tasks(str(root))
-        self.assertEqual(result['schema_version'], 18)
+        self.assertEqual(result['schema_version'], task_schema.SCHEMA_VERSION)
         self.assertEqual(backups.validate_backup(result['backup'])['schema_version'], 17)
         with Profile.open(str(root)).store.connection() as db:
             self.assertEqual(tuple(db.execute('SELECT * FROM automation_project_verification').fetchone()),

@@ -87,6 +87,7 @@ class WorkspaceStore:
                                 tasks.install_schema16(connection, fresh=True)
                                 tasks.install_schema17(connection)
                                 tasks.install_schema18(connection)
+                                tasks.install_schema19(connection)
                             connection.commit()
                         except Exception:
                             connection.rollback()

@@ -69,7 +69,7 @@ class PackagingTests(TestCase):
         self.assertIn('(WEB / "workspace/desktop.html").read_bytes()',
                       (ROOT / 'src/control_everything/http/gateway.py').read_text(encoding='utf-8'))
         self.assertEqual(set(assets.WEB_ASSETS), {value[0] for value in http.values()} | studio_paths | reader_paths
-                         | worker_paths | central_paths | {'workspace/desktop.html'})
+                         | worker_paths | central_paths | {'workspace/desktop.html', 'workspace/task-candidate-preview.html'})
         self.assertEqual(len(assets.WEB_ASSETS), len(set(assets.WEB_ASSETS)))
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
         included = {name for line in manifest if line.startswith("include web/") for name in line.split()[1:]}

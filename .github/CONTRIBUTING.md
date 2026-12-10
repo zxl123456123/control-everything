@@ -177,6 +177,14 @@ lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
 
 原生交付与反馈 API 继续保留当前 delivery ID、版本和发送回执等原有合同，旧人工验收仍要求结论、理由和确认；本次只移除进展展示页的写操作。保存、输入已接受、观察到继续执行与完成仍是不同事实，历史回执按实际状态显示，送达未知不能自动重发。项目外工作台样式和开发区保持原职责；本模块继承宿主主题，真实 Shadow DOM、黑白主题与窄屏交互须另行验证。
 
+#### 在一个事项中比较两个方案
+
+1. 在本机项目工作区打开「任务流水线」，新建或选择一个事项。例如，为已有新闻页写下「按分类筛选，点击标题打开详情」。比较取项目登记目录当前已提交的 Git HEAD，共享事项说明，每边有独立工作树、方向和 Agent 会话。
+2. 点「试两个方案」，给 A 填「列表布局」，给 B 填「卡片布局」，分别选择已配置的 Agent，点「启动 A 和 B」。让 Agent 按项目启动方式在各自工作树的独立回环端口启动服务。在 Windows 上，以工作树中脚本的绝对路径启动服务，可让宿主辨认监听进程属于哪个候选。
+3. 分别点 A、B 各自的「打开预览」。两个窗口顶部会持续显示事项和方案名。在两页筛选同一分类并打开同一篇新闻。页面尚未启动时可在该窗口刷新；页面禁止嵌入时窗口会提示限制。
+4. 回到事项，在 B 的方向下面点「选这版」，输入一条可辨认的修改意见。看到「会话已接收」后，在 B 的会话检查该条消息，并到 A 的会话对照。关闭再打开抽屉，重新选择该事项，检查选中标识与发送记录。偏好保存在此事项的比较记录中，合并与验收由项目负责人另行决定。
+5. 验证单侧失败时，使用独立 profile 和另一个事项，A 选择在该宿主禁用的 Agent，B 选择已启用的 Agent。确认 A 显示「启动失败」后，在 B 的预览重复相同操作。
+
 
 开发预览默认沿用启动进程的本机工具路径、用户目录、Git 与 Agent 配置，应用项目库和运行时状态仍写入显式指定的独立 profile；不复制账号凭据。可登记本机真实项目进行开发，也可使用合成 Git 项目复现问题。完成源码单元构建后，用开发入口启动。`--workspace-root` 只填写本次允许使用的项目目录，可重复传入；各路径必须使用本机实际绝对路径：
 
@@ -409,7 +417,7 @@ node tests/e2e/verify_workspace.cjs --fixture
 
 ### 管理库与离线迁移验证
 
-管理schema、profile配置和backup manifest分别版本化。当前新库直接使用schema10；旧schema1至9只能显式通过 `python -m control_everything.profile migrate-tasks --data-dir <绝对目录>` 升级。restore接受manifest/schema1至10，保留备份原结构，旧结构恢复后仍须显式迁移。不得在HTTP启动、Profile.open或配置保存中隐式升级，不删除未知表或执行账本以适配schema。版本与表集合以 `src/control_everything/workspace/task_schema.py`、备份合同以 `src/control_everything/profiles/profile_import.py` 为准。
+管理库、profile 配置和备份清单分别版本化。新库使用 schema 19，新增事项比较、候选及定向意见三张表。旧库先停止服务，再显式运行 `python -m control_everything.profile migrate-tasks --data-dir <绝对目录>` 备份并升级。恢复支持 schema 1 至 19 的备份，保留备份原结构；旧结构恢复后仍须显式迁移。版本与表集合见 `src/control_everything/workspace/task_schema.py`，备份合同见 `src/control_everything/profiles/profile_import.py`。
 
 任务事项本体写入task_items，tasks/todos仅为保留原ID的只读视图；运行、派发、交付与审核分别保存到所属账本。所有管理连接严格核schema后注册无副作用writer版本函数，固定DML guards拒旧连接误写；这是版本兼容机制，不是对恶意DB编辑的安全认证。项目写入及事项写入要在同一事务失效列表revision，不能只修改项目归档状态而接受旧分页。
 

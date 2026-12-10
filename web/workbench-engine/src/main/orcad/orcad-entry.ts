@@ -18,6 +18,7 @@ import { isPlatformRuntime, readPlatformRuntimePolicy } from '../platform-runtim
 import { hasExplicitPlatformCredentialRoot } from '../credentials/credential-root'
 import { ALL_RPC_METHODS } from '../runtime/rpc/methods'
 import { platformOwnerMethods } from './platform-owner-methods'
+import { PLATFORM_CANDIDATE_CHAT_METHODS } from './platform-candidate-chat-methods'
 import { PLATFORM_TASK_PROGRESS_METHODS } from './platform-task-progress-methods'
 import { resolveOrcadInstallRoot, prepareOrcadDefaultDataRoots } from './orcad-app-paths'
 import { prepareOrcadCliLauncher } from './orcad-cli-launcher'
@@ -374,7 +375,8 @@ async function startOrcadRuntime(
           methods: [
             ...ALL_RPC_METHODS,
             ...platformOwnerMethods(() => rpc),
-            ...PLATFORM_TASK_PROGRESS_METHODS
+            ...PLATFORM_TASK_PROGRESS_METHODS,
+            ...PLATFORM_CANDIDATE_CHAT_METHODS
           ]
         }
       : {}),

@@ -88,7 +88,9 @@ class WorkspaceService:
         self.observer = observer
         self.store = profile.store if profile is not None else WorkspaceStore(db_path)
         from control_everything.workspace.native_progress import NativeProgress
+        from control_everything.workspace.task_candidates import TaskCandidates
         self.native_progress = NativeProgress(self.store, progress_adapter)
+        self.task_candidates = TaskCandidates(self.store, progress_adapter)
         self.check_verification = None
         self.integration_preflight = None
         self.registry_path, self.manual_path, self.todos_path = registry_path, manual_path, todos_path

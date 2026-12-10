@@ -7,7 +7,8 @@ import { getRepoExecutionHostId, getSshTargetIdForExecutionHost, toRuntimeExecut
 import { normalizeRuntimePathForComparison } from '../../../shared/cross-platform-path'
 import type { PlatformProjectBootstrap } from './platform-project-bootstrap'
 import { readPlatformTaskBrief } from './platform-agent-launch'
-import { contextFetch, remoteContext } from './remote-context'
+import { remoteContext } from './remote-context'
+import { postWorkflow as post } from './workflow-request'
 
 const itemSchema = z.object({ id: z.string().uuid(), project_id: z.string(), title: z.string() })
 const briefSchema = z.object({
@@ -15,7 +16,6 @@ const briefSchema = z.object({
   brief: z.object({ revision: z.number().int().nonnegative(), request_text: z.string(), execution_directory_id: z.string().nullable() }),
   directories: z.array(z.object({ binding_id: z.string(), path: z.string() }))
 })
-const credentials = z.object({ csrf_token: z.string().min(1) })
 const receipt = z.object({ task_id: z.string(), project_id: z.string(), source_event_id: z.string() })
 type Item = { id: string; project_id: string | null; title: string }
 export type PendingAutomation = {
@@ -25,22 +25,6 @@ export type PendingAutomation = {
 
 const fieldClass = 'platform-workflow-field'
 const buttonClass = 'platform-workflow-primary-button'
-const readHeaders = { 'X-Session-Client': 'panel' }
-
-async function post(path: string, body: object): Promise<Response> {
-  if (remoteContext()) throw new Error('远程连接仅可查看流水线。')
-  const auth = await contextFetch('/api/bootstrap', {
-    credentials: 'same-origin', headers: readHeaders, signal: AbortSignal.timeout(15000)
-  })
-  if (!auth.ok) throw new Error('无法获取本机操作凭据，请重试。')
-  const { csrf_token } = credentials.parse(await auth.json())
-  if (remoteContext()) throw new Error('远程连接仅可查看流水线。')
-  return contextFetch(path, {
-    method: 'POST', credentials: 'same-origin', signal: AbortSignal.timeout(15000),
-    headers: { ...readHeaders, 'Content-Type': 'application/json', 'X-Session-CSRF': csrf_token },
-    body: JSON.stringify(body)
-  })
-}
 
 export function RunAutomation({ execution, task, pending, available, pendingDispatch, flowId, activeFlow }: {
   execution: PlatformProjectBootstrap; task: Item; pending: Map<string, PendingAutomation>; available: boolean
