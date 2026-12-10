@@ -57,6 +57,54 @@ async function openTasks(): Promise<HTMLSelectElement> {
   return screen.getByRole<HTMLSelectElement>('combobox', { name: '项目事项' })
 }
 
+it('opens evidence for its delivery and keeps the old record out of a missing or failed verification', async () => {
+  vi.useFakeTimers()
+  const first = 'delivery-one'
+  const second = 'delivery-two'
+  const submitted = (delivery_id: string) => ({ ...step('verify', 'completed', 0), delivery_id })
+  let steps: object[] = [submitted(first)]
+  let currentId = first
+  let readRecord: ((response: Response) => void) | undefined
+  const path = '/api/workspace/agent-tasks/one/deliveries/'
+  fetch.mockImplementation(async (input, init) => {
+    expect(init?.method).toBeUndefined()
+    const url = String(input)
+    if (url.startsWith('/api/workspace/items?')) return page()
+    if (url === '/api/workspace/agent-tasks/one') return Response.json({
+      item: { ...row('one'), current_delivery_id: currentId },
+      automation: { pending_since: null, flows: [{ ...flow('acceptance'), steps }] }
+    })
+    if (url === path + first + '/evidence/0') return new Promise((resolve) => { readRecord = resolve })
+    const present = url === path + first + '/evidence'
+    if (!present) expect(url).toBe(path + second + '/evidence')
+    return Response.json({ delivery_id: present ? first : second, checks: [{
+      requirement: '项目目录', actual: present ? '运行在 B 项目目录' : '本版缺少进程记录',
+      status: present ? 'passed' : 'unverified', kind: present ? 'record' : null
+    }] })
+  })
+  render(<PlatformWorkspaceHeader projectId={project} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: 'one' } }))
+  expect(screen.getByRole('heading', { name: '本次交付 · 第 1 版' })).toBeTruthy()
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '查看记录 · 项目目录' })))
+  expect(screen.getByRole('dialog', { name: '项目目录' })).toBeTruthy()
+  currentId = second
+  steps = [submitted(first), submitted(second)]
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  await act(async () => readRecord!(new Response('old process data', { headers: { 'Content-Type': 'text/plain' } })))
+  expect(screen.queryByText('old process data')).toBeNull()
+  expect(screen.getByRole('heading', { name: '本次交付 · 第 2 版' })).toBeTruthy()
+  expect(screen.getByText('本版缺少进程记录')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '查看记录 · 项目目录' })).toBeNull()
+  steps.push(step('verify', 'failed', 1))
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(screen.getByText('本轮验证失败，未生成本次交付证据。')).toBeTruthy()
+  expect(screen.queryByText('运行在 B 项目目录')).toBeNull()
+  await act(async () => fireEvent.change(screen.getByRole('combobox', { name: '交付版本' }), { target: { value: first } }))
+  expect(screen.getByRole('heading', { name: '历史交付 · 第 1 版' })).toBeTruthy()
+  expect(screen.getByText('运行在 B 项目目录')).toBeTruthy()
+})
+
 it('queues the selected local task and worktree only after an explicit click and retries the same request', async () => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   const hostId = `runtime:${environmentId}`

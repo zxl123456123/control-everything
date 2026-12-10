@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 from datetime import datetime, timezone
 
+from control_everything.workspace.delivery_evidence_files import collect_evidence
+
 
 def _file_identity(path):
     with path.open('rb') as stream:
@@ -44,6 +46,9 @@ def run_verification(*, argv, cwd, output_dir, task_id, flow_id, step_id, source
         inputs[name] = path
     before = {name: _file_identity(path) for name, path in inputs.items()}
     output_dir.mkdir(parents=True, exist_ok=False)
+    evidence_dir = output_dir / 'evidence'
+    evidence_dir.mkdir()
+    environment = {**os.environ, 'CE_EVIDENCE_DIR': str(evidence_dir), 'CE_EVIDENCE_STEP_ID': step_id}
     started = {'schema': 1, 'status': 'started', 'argv': list(argv), 'cwd': str(cwd),
         'task_id': task_id, 'flow_id': flow_id, 'step_id': step_id,
         'started_at': datetime.now(timezone.utc).isoformat(), 'identity_scope': 'declared_inputs',
@@ -53,7 +58,7 @@ def run_verification(*, argv, cwd, output_dir, task_id, flow_id, step_id, source
     with (output_dir / 'stdout.log').open('xb') as stdout, (output_dir / 'stderr.log').open('xb') as stderr:
         try:
             result = subprocess.run(argv, cwd=cwd, shell=False, stdin=subprocess.DEVNULL,
-                stdout=stdout, stderr=stderr, timeout=timeout, check=False,
+                stdout=stdout, stderr=stderr, timeout=timeout, check=False, env=environment,
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
             exit_code = result.returncode
         except subprocess.TimeoutExpired:
@@ -72,6 +77,9 @@ def run_verification(*, argv, cwd, output_dir, task_id, flow_id, step_id, source
         'stderr': {'path': 'stderr.log', **_file_identity(output_dir / 'stderr.log')}}
     if error is not None:
         receipt['error'] = error
+    evidence = collect_evidence(output_dir, step_id)
+    if evidence:
+        receipt['evidence'] = evidence
     temporary = output_dir / 'receipt.json.tmp'
     _write_json(temporary, receipt)
     temporary.replace(output_dir / 'receipt.json')
