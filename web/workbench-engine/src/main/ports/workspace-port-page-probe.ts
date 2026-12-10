@@ -20,6 +20,7 @@ type ProbeResponse = {
   status: number
   location: string | undefined
   contentType: string
+  embeddingRestricted: boolean
   body: Buffer
 }
 
@@ -55,6 +56,7 @@ export async function probeWorkspacePortPage(
     const html = response.body.toString('utf8')
     return {
       kind: 'page',
+      ...(response.embeddingRestricted ? { embeddingRestricted: true } : {}),
       title: extractHtmlTitle(html),
       faviconDataUrl: await fetchFaviconDataUrl(html, url)
     }
@@ -92,6 +94,8 @@ function fetchLoopback(url: URL, maxBytes: number): Promise<ProbeResponse | null
             status: response.statusCode ?? 0,
             location: response.headers.location,
             contentType: response.headers['content-type'] ?? '',
+            embeddingRestricted: /^(?:deny|sameorigin)$/i.test(String(response.headers['x-frame-options']).trim()) ||
+              /(?:^|;)\s*frame-ancestors\s+'(?:none|self)'\s*(?:;|$)/i.test(String(response.headers['content-security-policy'])),
             body: Buffer.concat(chunks)
           })
         response.on('data', (chunk: Buffer) => {

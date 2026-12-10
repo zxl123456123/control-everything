@@ -347,7 +347,9 @@ def migrate_tasks(data_dir):
                 tasks.finish_schema16(connection)
             if version < 17:
                 tasks.install_schema17(connection)
-            tasks.install_schema18(connection)
+            if version < 18:
+                tasks.install_schema18(connection)
+            tasks.install_schema19(connection)
             phase = 'validate'
             tasks.validate_schema(connection, tasks.SCHEMA_VERSION)
             integrity(connection)
