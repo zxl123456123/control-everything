@@ -10,6 +10,7 @@ import tempfile
 import threading
 import unittest
 from unittest.mock import patch
+from control_everything.workspace import news_hot_live
 from control_everything.workspace.news_reader import NewsReader
 from control_everything.workspace.news_runtime import NewsRuntime, NewsBusy, NewsUnavailable, RevisionConflict
 from tests.backend.test_news_settings import body
@@ -20,6 +21,42 @@ class Owner:
         self.allowed, self.released = allowed, False
     def acquire(self): return self.allowed
     def release(self): self.released = True
+
+
+class SubscriptionBatch:
+    """Exercise the real runtime and SQLite paths with a controlled subscription worker."""
+    def __init__(self, now):
+        self.now = now
+        self.started = threading.Event()
+        self.resume = threading.Event()
+        self.resume.set()
+        self.calls = 0
+        self.outcomes = ['success']
+        self.title = 'OpenAI 发布编程模型'
+
+    def __call__(self, root, sources, *args):
+        self.sources = sources
+        self.calls += 1
+        return self
+
+    def run(self):
+        self.started.set()
+        if not self.resume.wait(4):
+            raise TimeoutError('fixture release')
+        frames = []
+        for source, result in zip(self.sources, self.outcomes):
+            frame = {'source_id': source['id'], 'fetched_at': self.now.isoformat(), 'reason': None, 'result': None}
+            if result == 'success':
+                item = {'id': '1' * 24, 'url': 'https://example.org/model', 'source_id': source['id'],
+                        'source_name': source['name'], 'title': self.title, 'fetched_at': frame['fetched_at']}
+                frame['result'] = {'items': [item] if self.title else []}
+            else:
+                frame['reason'] = result
+            frames.append(frame)
+        return frames, None, True
+
+    def cleanup(self):
+        return True
 
 
 class RuntimeTests(unittest.TestCase):
@@ -47,6 +84,306 @@ class RuntimeTests(unittest.TestCase):
                 with self.assertRaises(OSError): reader.runtime.save_settings(body(before))
             self.assertEqual(reader.runtime.settings, before)
             reader.close()
+
+    def test_hot_refresh_rejections_remain_bound_to_original_click(self):
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder)
+            runtime = reader.runtime
+            value = body(runtime.settings)
+            for source in value['sources']:
+                source['enabled'] = False
+            runtime.save_settings(value)
+            with patch.object(runtime, '_begin') as begin:
+                off = runtime.request_hot_refresh('a' * 32)
+                self.assertEqual((off['state'], off['reason']), ('rejected', 'no_enabled_sources'))
+                value = body(runtime.settings)
+                value['sources'][0]['enabled'] = True
+                runtime.save_settings(value)
+                runtime.slot = {'kind': 'browser'}
+                busy = runtime.request_hot_refresh('b' * 32)
+                self.assertEqual((busy['state'], busy['reason']), ('rejected', 'worker_busy'))
+                runtime.slot = None
+                self.assertEqual(runtime.request_hot_refresh('a' * 32), off)
+                self.assertEqual(runtime.request_hot_refresh('b' * 32), busy)
+                begin.assert_not_called()
+            reader.close()
+
+    def test_hot_clicks_share_one_batch_and_keep_pending_plan(self):
+        now = datetime.fromisoformat('2026-12-10T13:40:00+08:00')
+        batch = SubscriptionBatch(now)
+        batch.outcomes.append('timeout')
+        batch.resume.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            runtime = reader.runtime
+            runtime.status.update(pending_due=True, scheduled_for=now.isoformat())
+            with patch.object(reader, 'refresh_sections') as sections, patch.object(reader.jobs, 'begin') as browser:
+                first = runtime.request_hot_refresh('a' * 32)
+                self.assertTrue(batch.started.wait(2))
+                self.assertEqual(first, runtime.request_hot_refresh('a' * 32))
+                second = runtime.request_hot_refresh('b' * 32)
+                self.assertEqual((second['state'], second['run_id']), ('running', first['run_id']))
+                batch.resume.set()
+                runtime.worker.join(3)
+                ready = runtime.request_hot_refresh('a' * 32)
+                self.assertEqual((ready['state'], ready['successful_sources'], ready['failed_sources']), ('ready', 1, 1))
+                self.assertTrue(all(row['state'] == 'unknown' for row in ready['sources'][2:]))
+                self.assertEqual(ready['snapshot_id'], news_hot_live.operation(reader.root, 'b' * 32)['snapshot_id'])
+                version = news_hot_live.edition(reader.root, ready['snapshot_id'])
+                self.assertEqual(version['stories'][0]['title'], batch.title)
+                self.assertEqual(datetime.fromisoformat(version['as_of']), now)
+                self.assertEqual(batch.calls, 1)
+                self.assertTrue(runtime.status['pending_due'])
+                self.assertEqual(runtime.status['scheduled_for'], now.isoformat())
+                sections.assert_not_called()
+                browser.assert_not_called()
+            reader.close()
+
+    def test_live_empty_success_reopens_and_all_failure_keeps_its_time(self):
+        stamp = datetime.fromisoformat('2026-12-10T14:00:00+08:00')
+        batch = SubscriptionBatch(stamp)
+        batch.title = ''
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: batch.now)
+            total = sum(source['enabled'] for source in reader.runtime.settings['sources'])
+            for op, outcomes in [('a', ['success'] * total), ('b', ['success'] + ['timeout'] * (total - 1))]:
+                batch.outcomes = outcomes
+                batch.now += timedelta(minutes=1)
+                reader.runtime.request_hot_refresh(op * 32)
+                reader.runtime.worker.join(3)
+                saved = news_hot_live.operation(reader.root, op * 32)
+                self.assertEqual((saved['state'], saved['successful_sources']), ('ready', outcomes.count('success')))
+                self.assertEqual(news_hot_live.edition(reader.root, saved['snapshot_id'])['stories'], [])
+            before = news_hot_live.latest(reader.root)['current']
+            batch.now += timedelta(minutes=1)
+            batch.outcomes = ['timeout'] * total
+            reader.runtime.request_hot_refresh('c' * 32)
+            reader.runtime.worker.join(3)
+            failed = news_hot_live.operation(reader.root, 'c' * 32)
+            self.assertEqual((failed['state'], failed['reason'], failed['failed_sources']), ('failed', 'all_sources_failed', total))
+            self.assertIsNone(failed['snapshot_id'])
+            self.assertEqual(news_hot_live.latest(reader.root)['current'], before)
+            reader.close()
+
+    def test_hot_snapshot_does_not_wait_for_scheduled_browser_and_new_click_is_busy(self):
+        now = datetime.fromisoformat('2026-12-10T14:05:00+08:00')
+        batch = SubscriptionBatch(now)
+        batch.resume.clear()
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            runtime = reader.runtime
+            # The synthetic browser exercises the runtime hand-off on every platform.
+            runtime.settings['schedule'].update(enabled=True, interval_minutes=15)
+            runtime.settings['schedule']['browser'].update(enabled=True, query='AI models', topic='models')
+            browser_started, browser_done = threading.Event(), threading.Event()
+            thread = threading.Thread(target=lambda: browser_done.wait(4))
+
+            def open_browser(*args):
+                reader.jobs.thread = thread
+                thread.start()
+                browser_started.set()
+                return {'job_id': 'fixture'}
+            with (patch.object(reader.jobs, 'begin', side_effect=open_browser),
+                  patch.object(reader.jobs, 'snapshot', return_value={'state': 'failed'})):
+                with runtime.lock:
+                    runtime._begin('scheduled', 'feed', None)
+                self.assertTrue(batch.started.wait(2))
+                follow = runtime.request_hot_refresh('a' * 32)
+                batch.resume.set()
+                try:
+                    self.assertTrue(browser_started.wait(2))
+                    before = news_hot_live.run(reader.root, follow['run_id'])
+                    self.assertEqual(before['state'], 'ready')
+                    self.assertEqual(runtime.request_hot_refresh('b' * 32)['reason'], 'worker_busy')
+                finally:
+                    browser_done.set()
+                runtime.worker.join(3)
+                self.assertEqual(news_hot_live.run(reader.root, follow['run_id']), before)
+                self.assertEqual(runtime.status['result'], 'partial')
+                self.assertEqual(batch.calls, 1)
+            reader.close()
+
+    def test_live_rank_allows_readers_and_checks_source_changes_before_commit(self):
+        now = datetime.fromisoformat('2026-12-10T15:00:00+08:00')
+        for change_source in (False, True):
+            with self.subTest(change_source=change_source), tempfile.TemporaryDirectory() as folder:
+                batch = SubscriptionBatch(now)
+                reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+                runtime = reader.runtime
+                ranking, resume = threading.Event(), threading.Event()
+                original = news_hot_live.rank
+
+                def rank(*args, **kwargs):
+                    ranking.set()
+                    if not resume.wait(4):
+                        raise TimeoutError('fixture rank')
+                    return original(*args, **kwargs)
+
+                with patch.object(news_hot_live, 'rank', side_effect=rank):
+                    first = runtime.request_hot_refresh('a' * 32)
+                    try:
+                        self.assertTrue(ranking.wait(2))
+                        update = body(runtime.settings)
+                        if change_source:
+                            update['sources'][0]['exclude'] = ['OpenAI']
+                        else:
+                            update['view']['group'] = 'other'
+                        runtime.save_settings(update)
+                        follow = runtime.request_hot_refresh('b' * 32)
+                        self.assertEqual(follow['state'], 'rejected' if change_source else 'running')
+                    finally:
+                        resume.set()
+                    runtime.worker.join(3)
+                receipt = news_hot_live.run(reader.root, first['run_id'])
+                if change_source:
+                    self.assertEqual((receipt['state'], receipt['reason']), ('failed', 'settings_changed'))
+                    self.assertIsNone(news_hot_live.latest(reader.root)['current'])
+                else:
+                    self.assertEqual(receipt['state'], 'ready')
+                reader.close()
+
+    def test_live_admission_start_failure_and_snapshot_commit_failure_are_distinct(self):
+        now = datetime.fromisoformat('2026-12-10T15:15:00+08:00')
+        batch = SubscriptionBatch(now)
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            runtime = reader.runtime
+            with patch.object(news_hot_live, 'begin', side_effect=sqlite3.OperationalError('locked')):
+                with self.assertRaisesRegex(NewsUnavailable, 'hot_store_unavailable'):
+                    runtime.request_hot_refresh('a' * 32)
+            self.assertEqual(batch.calls, 0)
+            self.assertIsNone(news_hot_live.operation(reader.root, 'a' * 32))
+            with patch('threading.Thread.start', side_effect=RuntimeError('cannot start')):
+                with self.assertRaisesRegex(NewsUnavailable, 'worker_start_failed'):
+                    runtime.request_hot_refresh('b' * 32)
+            start_error = news_hot_live.operation(reader.root, 'b' * 32)
+            self.assertEqual(start_error['state'], 'failed')
+            self.assertTrue(all(s['state'] == 'not_attempted' for s in start_error['sources']))
+            self.assertEqual(batch.calls, 0)
+            with patch.object(news_hot_live, '_snapshot', side_effect=sqlite3.OperationalError('disk')):
+                runtime.request_hot_refresh('c' * 32)
+                runtime.worker.join(3)
+            save_error = news_hot_live.operation(reader.root, 'c' * 32)
+            self.assertEqual((save_error['state'], save_error['reason'], save_error['successful_sources']),
+                             ('failed', 'snapshot_write_failed', 1))
+            self.assertIsNone(news_hot_live.latest(reader.root)['current'])
+            self.assertTrue(any(stream['items'] for stream in reader.feeds.values()))
+            reader.close()
+
+    def test_restart_interrupts_unfinished_clicks_and_preserves_terminal_result(self):
+        now = datetime.fromisoformat('2026-12-10T15:30:00+08:00')
+        batch = SubscriptionBatch(now)
+        with tempfile.TemporaryDirectory() as folder:
+            first = self.make_reader(folder, runner=batch, clock=lambda: now)
+            first.runtime.request_hot_refresh('a' * 32)
+            first.runtime.worker.join(3)
+            prior = news_hot_live.operation(first.root, 'a' * 32)
+            sources = first.runtime.settings['sources']
+            first.close()
+            news_hot_live.begin(first.root, '2' * 32, now, 0, sources, operation_id='b' * 32)
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            with patch.object(reader.runtime, '_loop'):
+                reader.runtime.start()
+            interrupted = reader.runtime.request_hot_refresh('b' * 32)
+            self.assertEqual((interrupted['state'], interrupted['reason']), ('interrupted', 'service_interrupted'))
+            self.assertEqual(reader.runtime.request_hot_refresh('a' * 32), prior)
+            self.assertEqual(batch.calls, 1)
+            reader.close()
+
+    def test_background_upgrade_uses_actual_observation_time_without_a_network_run(self):
+        from control_everything.workspace import news_hot_history
+
+        now = datetime.fromisoformat('2026-12-10T05:30:00+08:00')
+        observed = now - timedelta(hours=1)
+        with tempfile.TemporaryDirectory() as folder:
+            batch = SubscriptionBatch(observed)
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            sources = [s for s in reader.runtime.settings['sources'] if s['enabled']]
+            batch.sources = sources
+            news_hot_history.record_frames(reader.root, sources, batch.run()[0])
+            def stop_after_upgrade():
+                reader.runtime.stop.set()
+                reader.runtime.wake.set()
+
+            with patch.object(reader.runtime, 'tick', side_effect=stop_after_upgrade):
+                reader.runtime.start()
+                reader.runtime.thread.join(3)
+                self.assertFalse(reader.runtime.thread.is_alive())
+            current = news_hot_live.latest(reader.root)
+            self.assertIsNone(current['last_attempt'])
+            self.assertEqual(datetime.fromisoformat(current['current']['as_of']), observed)
+            self.assertEqual(current['current']['story_count'], 1)
+            self.assertEqual(batch.calls, 0)
+            reader.close()
+
+    def test_unreadable_live_store_blocks_click_but_preserves_existing_feed_history(self):
+        from control_everything.workspace import news_hot_history
+
+        now = datetime.fromisoformat('2026-12-10T05:30:00+08:00')
+        batch = SubscriptionBatch(now)
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            path = reader.root / news_hot_live.DB
+            path.write_bytes(b'invalid SQLite fixture')
+            with self.assertRaisesRegex(NewsUnavailable, 'hot_store_unavailable'):
+                reader.runtime.request_hot_refresh('a' * 32)
+            self.assertEqual(batch.calls, 0)
+            reader.runtime.request_feed()
+            reader.runtime.worker.join(3)
+            self.assertEqual(batch.calls, 1)
+            self.assertEqual(path.read_bytes(), b'invalid SQLite fixture')
+            rows, covered = news_hot_history.window(reader.root, reader.runtime.settings['sources'], now + timedelta(minutes=1))
+            self.assertEqual(([row['title'] for row in rows], len(covered)), ([batch.title], 1))
+            reader.close()
+
+    def test_unconfirmed_live_write_does_not_admit_another_click_until_reconciled(self):
+        now = datetime.fromisoformat('2026-12-10T05:30:00+08:00')
+        batch = SubscriptionBatch(now)
+        with tempfile.TemporaryDirectory() as folder:
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now)
+            runtime = reader.runtime
+            with patch.object(news_hot_live, 'finish', side_effect=sqlite3.OperationalError('disk')):
+                runtime.request_hot_refresh('a' * 32)
+                runtime.worker.join(3)
+                self.assertTrue(runtime.live_uncertain)
+                self.assertEqual(news_hot_live.operation(reader.root, 'a' * 32)['state'], 'running')
+                with self.assertRaisesRegex(NewsUnavailable, 'hot_store_unavailable'):
+                    runtime.request_hot_refresh('b' * 32)
+                self.assertEqual(batch.calls, 1)
+            recovered = runtime.request_hot_refresh('a' * 32)
+            self.assertEqual((recovered['state'], recovered['reason']), ('failed', 'snapshot_write_failed'))
+            self.assertFalse(runtime.live_uncertain)
+            self.assertEqual(batch.calls, 1)
+            self.assertIsNone(news_hot_live.operation(reader.root, 'b' * 32))
+            reader.close()
+
+    def test_closing_during_ranking_cannot_publish_and_interrupts_original_click(self):
+        now = datetime.fromisoformat('2026-12-10T15:31:00+08:00')
+        batch = SubscriptionBatch(now)
+        with tempfile.TemporaryDirectory() as folder:
+            owner = Owner()
+            reader = self.make_reader(folder, runner=batch, clock=lambda: now, owner=owner)
+            ranking, resume = threading.Event(), threading.Event()
+
+            def rank(*args, **kwargs):
+                ranking.set()
+                resume.wait(3)
+                return []
+
+            with patch.object(news_hot_live, 'rank', side_effect=rank):
+                reader.runtime.request_hot_refresh('a' * 32)
+                self.assertTrue(ranking.wait(2))
+                closing = threading.Thread(target=reader.close)
+                closing.start()
+                try:
+                    self.assertTrue(reader.runtime.stop.wait(2))
+                    self.assertFalse(owner.released)
+                finally:
+                    resume.set()
+                    closing.join(3)
+            self.assertTrue(owner.released)
+            self.assertEqual(news_hot_live.operation(reader.root, 'a' * 32)['state'], 'interrupted')
+            self.assertIsNone(news_hot_live.latest(reader.root)['current'])
 
     def test_non_owner_reads_without_writes_or_start(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -370,7 +707,7 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(news_hot.current(reader.root), previous)
             reader.close()
 
-    def test_hot_pending_retry_expires_before_next_date_can_publish(self):
+    def test_hot_pending_retry_keeps_its_original_date_after_midnight(self):
         from control_everything.workspace import news_hot_history
 
         now = datetime.fromisoformat('2026-11-30T23:59:20+08:00')
@@ -385,9 +722,10 @@ class RuntimeTests(unittest.TestCase):
                 now += timedelta(minutes=1)
                 reader.runtime.tick()
                 reader.runtime.request_feed()
-                window.assert_called_once()
+                self.assertEqual(window.call_count, 2)
+                self.assertEqual(window.call_args_list[0].args[2], window.call_args_list[1].args[2])
                 state = reader.runtime.hot_snapshot()
-                self.assertEqual((state['state'], state['reason'], state['retry_at']), ('failed', 'publish_failed', None))
+                self.assertEqual((state['state'], state['reason'], state['date']), ('retry_wait', 'publish_busy', '2026-11-30'))
             reader.close()
 
     def test_hot_coverage_checkpoint_failure_prevents_publication(self):
@@ -685,6 +1023,10 @@ class RuntimeTests(unittest.TestCase):
             reader.runtime.worker.join(3)
             self.assertEqual(reader.runtime.snapshot()['result'], 'success')
             self.assertEqual(reader.runtime.hot_snapshot()['collection_reason'], 'hot_history_write_failed')
+            live_attempt = news_hot_live.latest(reader.root)['last_attempt']
+            self.assertEqual(live_attempt['reason'], 'snapshot_write_failed')
+            self.assertGreater(live_attempt['successful_sources'], 0)
+            self.assertIsNone(live_attempt['snapshot_id'])
             self.assertEqual(reader._read('runtime.json', {})['hot']['collection_reason'], 'hot_history_write_failed')
             self.assertEqual(reader._read('feeds.json', {})['ai']['items'][0]['url'], 'https://example.org/0')
             self.assertFalse(reader.runtime.blocked)

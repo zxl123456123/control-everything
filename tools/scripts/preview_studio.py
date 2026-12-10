@@ -9,6 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2] / "web" / "workspace"
 RESOURCES = {
+    "/news-collection-progress.css": ("news-collection-progress.css", "text/css; charset=utf-8"),
     "/news": ("hot.html", "text/html; charset=utf-8"),
     "/hot": ("hot.html", "text/html; charset=utf-8"),
     "/hot-daily.js": ("hot-daily.js", "text/javascript; charset=utf-8"),

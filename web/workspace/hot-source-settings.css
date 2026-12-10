@@ -32,6 +32,7 @@
 }
 .news-settings-dialog button { padding: 7px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); cursor: pointer; }
 .news-settings-dialog footer { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+.news-settings-dialog section:has(input[type=time]) > button { margin:10px 0 6px; }
 .news-settings-dialog footer button:first-child { background:var(--accent); color:var(--surface); }
 @media (max-width: 500px) {
   .news-settings-dialog { padding: 16px; }

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from control_everything.workspace.news_reader import NewsReader
+from control_everything.workspace.news_reader import NewsReader, reader_identity
 from control_everything.workspace.news_research import ResearchJobs
 from tests.backend import test_execution_http
 from control_everything.http.gateway import PanelServer
@@ -374,6 +374,130 @@ class ReaderTests(unittest.TestCase):
 class ReaderHTTPTests(unittest.TestCase):
     request = test_execution_http.ExecutionHTTPTests.request
 
+    def test_cold_hot_routes_only_read_existing_data(self):
+        from control_everything.workspace import news_hot
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / 'missing'
+            self.server.news_reader_root = root
+            self.server.news_reader = None
+            with patch('control_everything.http.news_reader.NewsReader') as constructor:
+                hot = '/api/workspace/news/hot'
+                status, payload = self.request(hot)
+                self.assertEqual(status, 200)
+                self.assertIsNone(payload['edition'])
+                self.assertEqual(payload['status']['state'], 'blocked')
+                self.assertEqual(self.request(hot + '/schedule')[1]['time'], '06:31')
+                self.assertIsNone(self.request(hot + '/latest')[1]['current'])
+                self.assertEqual(self.request(hot + '/operations/' + 'a' * 32)[0], 404)
+                self.assertFalse(root.exists())
+                edition = news_hot.publish(root, [{**item(), 'title': 'OpenAI launches a coding model'}],
+                                           datetime(2026, 10, 23, 9, tzinfo=timezone.utc))
+                self.assertEqual(self.request(hot)[1]['edition'], edition)
+                self.assertEqual(self.request(hot + '/latest')[1]['last_nonempty_daily'], edition['date'])
+                constructor.assert_not_called()
+
+    def test_cold_live_catalog_survives_a_broken_daily_archive(self):
+        from control_everything.workspace import news_hot, news_hot_live
+        with TemporaryDirectory() as directory:
+            root = self.server.news_reader_root = Path(directory)
+            self.server.news_reader = None
+            now = datetime(2026, 12, 10, 7, tzinfo=timezone.utc)
+            news_hot_live.store_seed(root, 1, now, [], now)
+            news_hot_live.begin(root, 'a' * 32, now, 1, [])
+            (root / news_hot.DB).write_bytes(b'invalid database')
+            status, catalog = self.request('/api/workspace/news/hot/latest')
+            self.assertEqual(status, 200)
+            self.assertTrue(catalog['daily_archive_unavailable'])
+            self.assertEqual(catalog['current']['story_count'], 0)
+            self.assertEqual(catalog['last_attempt']['state'], 'unconfirmed')
+            self.assertIsNone(catalog['settings_revision'])
+            self.server.news_reader = self.reader
+            self.reader.runtime.settings = {'revision': 2}
+            self.reader.runtime.clock.return_value = now
+            catalog = self.request('/api/workspace/news/hot/latest')[1]
+            self.assertEqual((catalog['settings_revision'], catalog['current']['settings_revision']), (2, 1))
+
+    def test_refresh_and_version_routes(self):
+        from control_everything.workspace import news_hot
+        with TemporaryDirectory() as directory:
+            self.server.news_reader_root = self.reader.root = Path(directory)
+            op = 'f' * 32
+            receipt = {'operation_id': op, 'run_id': 'a' * 32, 'state': 'running'}
+            self.reader.runtime.request_hot_refresh.return_value = receipt
+            hot = '/api/workspace/news/hot'
+            self.assertEqual(self.request(hot + '/refresh', 'POST', {'operation_id': op}), (202, receipt))
+            self.reader.runtime.request_hot_refresh.assert_called_once_with(op, 'latest')
+            self.assertEqual(self.request(hot + '/refresh', 'POST', {'operation_id': op, 'kind': 'daily'}), (202, receipt))
+            self.reader.runtime.request_hot_refresh.assert_called_with(op, 'daily')
+            self.assertEqual(self.request(hot + '/refresh', 'POST', {'operation_id': op, 'kind': 'other'})[0], 400)
+            self.assertEqual(self.request(hot + '/refresh', 'POST', {'operation_id': 'bad'})[0], 400)
+            self.assertEqual(self.request(hot + '/refresh', 'POST', {'operation_id': op},
+                                         headers={'X-Session-CSRF': ''})[0], 403)
+            edition = news_hot.publish(self.reader.root, [{**item(), 'title': 'OpenAI releases an AI model'}],
+                                       datetime(2026, 10, 23, 9, tzinfo=timezone.utc))
+            key = edition['stories'][0]['id']
+            path = hot + '/editions/daily/' + edition['date']
+            self.assertEqual(self.request(path), (200, {'edition': edition}))
+            self.assertEqual(self.request(path + '/events/' + key), (200, {'story': edition['stories'][0]}))
+            self.assertEqual(self.request(hot + '/editions/daily/2026-02-31')[0], 400)
+            doc = '/news?embedded=1&view=hot&kind=latest&version=' + op + '&event=' + key
+            status, body = self.request(doc)
+            self.assertEqual(status, 200)
+            self.assertIn(b'data-hot-version="' + op.encode() + b'"', body)
+            self.assertEqual(self.request(doc + '&kind=daily')[0], 400)
+
+    def test_schedule_conflict_discloses_current_schedule_and_checks_write_permission(self):
+        from control_everything.workspace.news_runtime import RevisionConflict
+        route = '/api/workspace/news/hot/schedule'
+        settings = {'time': '08:15', 'revision': 1, 'timezone': 'Asia/Shanghai',
+                    'next_run_at': '2026-12-11T08:15:00+08:00'}
+        self.server.news_reader_root = Path('.')
+        self.reader.runtime.save_hot_schedule.return_value = settings
+        self.reader.runtime.hot_schedule_snapshot.return_value = settings
+        body = {'time': '08:15', 'revision': 0}
+        self.assertEqual(self.request(route, 'POST', body, headers={'X-Session-CSRF': ''})[0], 403)
+        self.reader.runtime.save_hot_schedule.assert_not_called()
+        self.assertEqual(self.request(route, 'POST', body), (200, settings))
+        self.assertEqual(self.request(route), (200, settings))
+        self.reader.runtime.save_hot_schedule.side_effect = RevisionConflict
+        self.assertEqual(self.request(route, 'POST', body), (409, {**settings, 'error': 'revision_conflict'}))
+
+    def test_formal_archive_is_readable_when_manual_store_is_unavailable(self):
+        from control_everything.workspace import news_hot, news_hot_live
+        with TemporaryDirectory() as directory:
+            root = self.server.news_reader_root = self.reader.root = Path(directory)
+            self.reader.runtime.lock = threading.RLock()
+            self.reader.runtime.clock.return_value = datetime(2026, 12, 10, tzinfo=news_hot.BEIJING)
+            self.reader.runtime.hot_snapshot.return_value = {'state': 'idle'}
+            archive = news_hot.publish(root, [], datetime(2026, 12, 9, 6, 31, tzinfo=news_hot.BEIJING))
+            (root / news_hot_live.DB).write_bytes(b'invalid database')
+            status, catalog = self.request('/api/workspace/news/hot')
+            self.assertEqual(status, 200)
+            self.assertEqual(catalog['edition'], archive)
+            self.assertIsNone(catalog['current_daily'])
+            self.assertTrue(catalog['manual_daily_unavailable'])
+
+    def test_daily_catalog_picks_newer_cutoff_and_keeps_formal_link(self):
+        from control_everything.workspace import news_hot, news_hot_live
+        with TemporaryDirectory() as directory:
+            root = self.server.news_reader_root = self.reader.root = Path(directory)
+            early = datetime(2026, 12, 10, 6, 31, tzinfo=news_hot.BEIJING)
+            formal = news_hot.publish(root, [], early)
+            self.reader.runtime.lock = threading.RLock()
+            self.reader.runtime.hot_snapshot.return_value = {'state': 'published'}
+            self.reader.runtime.clock.return_value = early.replace(hour=16)
+            later = early.replace(hour=15)
+            manual = {'version': 'd' * 32, 'date': formal['date'], 'as_of': later.isoformat(), 'stories': []}
+            path = '/api/workspace/news/hot'
+            with patch.object(news_hot_live, 'current_daily', return_value=manual):
+                catalog = self.request(path)[1]
+                self.assertEqual((catalog['current_daily'], catalog['scheduled_daily']), (manual, formal))
+                manual['as_of'] = early.replace(hour=5).isoformat()
+                self.assertEqual(self.request(path)[1]['current_daily'], formal)
+            self.assertEqual(self.request(path + '/editions/daily/' + formal['date']), (200, {'edition': formal}))
+            with patch.object(news_hot_live, 'daily_edition', return_value=manual):
+                self.assertEqual(self.request(path + '/editions/daily/' + manual['version']), (200, {'edition': manual}))
+
     def setUp(self):
         self.reader = Mock()
         self.reader.sample.return_value = {'sample': {}}
@@ -444,6 +568,7 @@ class ReaderHTTPTests(unittest.TestCase):
             self.server.news_reader_root = self.reader.root = Path(directory)
             self.reader.runtime.lock = threading.RLock()
             self.reader.runtime.hot_snapshot.return_value = {'state': 'published'}
+            self.reader.runtime.clock.return_value = datetime(2026, 10, 23, 10, tzinfo=timezone.utc)
             route = '/api/workspace/news/hot'
             self.assertEqual(self.request(route, headers={'X-Session-Client': ''})[0], 403)
             self.assertEqual(self.request(route + '?date=latest')[0], 400)
@@ -451,7 +576,9 @@ class ReaderHTTPTests(unittest.TestCase):
             doc = {**item(), 'title': 'OpenAI launches a coding model'}
             published = news_hot.publish(self.reader.root, [doc], datetime(2026, 10, 23, 9, tzinfo=timezone.utc))
             story = published['stories'][0]
-            self.assertEqual(self.request(route), (200, {'edition': published, 'status': {'state': 'published'}}))
+            self.assertEqual(self.request(route), (200, {'edition': published, 'status': {'state': 'published'},
+                             'today': published['date'], 'reader_id': reader_identity(self.reader.root),
+                             'current_daily': published, 'scheduled_daily': published}))
             self.assertEqual(self.request(route + '/' + story['id']), (200, {'story': story}))
             self.assertEqual(self.request(route + '/missing')[0], 404)
             status, content = self.request('/hot/story/' + story['id'] + '?embedded=1')

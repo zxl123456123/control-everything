@@ -1,0 +1,26 @@
+/* Shared collection dialog motion and progress ring for the reader and the hot rankings. */
+dialog.news-collection-progress{--state:var(--brand);flex-direction:column;width:min(480px,calc(100vw - 24px));max-height:min(720px,calc(100dvh - 24px));margin:auto;padding:0;overflow:hidden;border:1px solid var(--line);border-radius:22px;background:var(--paper);color:var(--ink);box-shadow:0 28px 70px -14px rgba(0,0,0,.34),0 2px 6px rgba(0,0,0,.06);opacity:0;transform:translateY(14px) scale(.95);transition:opacity .16s var(--ease-in),transform .16s var(--ease-in),display .16s allow-discrete,overlay .16s allow-discrete}
+dialog.news-collection-progress[open]{display:flex;opacity:1;transform:none;transition:opacity .22s var(--ease-out),transform .42s var(--ease-spring),display .42s allow-discrete,overlay .42s allow-discrete}
+@starting-style{dialog.news-collection-progress[open]{opacity:0;transform:translateY(14px) scale(.95)}}
+dialog.news-collection-progress::backdrop{background:rgba(8,10,14,.5);backdrop-filter:blur(6px);opacity:0;transition:opacity .2s var(--ease-std),display .2s allow-discrete,overlay .2s allow-discrete}
+dialog.news-collection-progress[open]::backdrop{opacity:1}
+@starting-style{dialog.news-collection-progress[open]::backdrop{opacity:0}}
+@scope (.news-collection-progress) {
+.research-ring{position:relative;flex:none;width:92px;height:92px;color:var(--state)}
+.research-ring>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ring-rail,.ring-fill{fill:none;stroke-width:8}
+.ring-rail{stroke:var(--rail)}
+.ring-fill{stroke:var(--state);stroke-linecap:round;stroke-dasharray:100;stroke-dashoffset:100;transform:rotate(-90deg);transform-origin:50% 50%;transition:stroke-dashoffset .7s var(--ease-std),stroke .3s var(--ease-std)}
+.research-ring.indeterminate .ring-fill{stroke-dasharray:26 74;stroke-dashoffset:0!important;animation:rp-orbit 1.15s linear infinite}
+.ring-value{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;line-height:1;color:var(--ink)}
+.ring-value svg{width:26px;height:26px;color:var(--state);animation:rp-twinkle 1.8s var(--ease-std) infinite}
+}
+@keyframes rp-orbit{to{transform:rotate(270deg)}}
+@keyframes rp-twinkle{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.55;transform:scale(.82)}}
+@media (max-width:560px) {
+  dialog.news-collection-progress{width:100%;max-width:100%;margin:auto 0 0;max-height:calc(100dvh - 16px);border-radius:22px 22px 0 0;border-bottom:0;transform:translateY(40px)}
+  @starting-style{dialog.news-collection-progress[open]{transform:translateY(40px)}}
+}
+@media (prefers-reduced-motion:reduce) {
+  dialog.news-collection-progress, dialog.news-collection-progress::backdrop, .news-collection-progress .ring-fill, .news-collection-progress .ring-value svg { transition:none!important; animation:none!important; }
+}

@@ -1,43 +1,84 @@
-"""Validated news schedules and pure UTC deadline calculation."""
-from datetime import datetime, timedelta, timezone
+"""News collection schedules and profile-local daily edition deadlines."""
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+import json
+from pathlib import Path
 import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 TOPICS = {'coding', 'agents', 'claude', 'models', 'tibo'}
-HOT_SCHEDULE = {'enabled': True, 'mode': 'daily', 'times': ['06:31'], 'timezone': 'Asia/Shanghai'}
+HOT_ZONE = ZoneInfo('Asia/Shanghai')
+DEFAULT_HOT_TIME = '06:31'
+HOT_PLAN_FILE = 'hot-schedule.json'
 HOT_RETRY_DELAYS = (timedelta(seconds=30), timedelta(seconds=60))
 
 
-def hot_cutoff(now):
-    local = now.astimezone(ZoneInfo(HOT_SCHEDULE['timezone']))
-    return datetime.combine(local.date(), datetime.strptime(HOT_SCHEDULE['times'][0], '%H:%M').time(), local.tzinfo)
+def validate_hot_time(value):
+    if not isinstance(value, str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', value):
+        raise ValueError('hot_schedule.time')
+    return value
+
+
+@dataclass(frozen=True)
+class HotSchedule:
+    time: str = DEFAULT_HOT_TIME
+    revision: int = 0
+    first_day: date | None = None
+    previous_cutoff: datetime | None = None
+
+    def cutoff(self, day):
+        return datetime.combine(day, time.fromisoformat(self.time), HOT_ZONE)
+
+    def window(self, day):
+        if self.first_day and day < self.first_day:
+            return None
+        end = self.cutoff(day)
+        start = self.previous_cutoff if day == self.first_day else end - timedelta(days=1)
+        return start, end
+
+    def change(self, now, value, started_cutoff):
+        today = now.astimezone(HOT_ZONE).date()
+        next_cutoff = datetime.combine(today, time.fromisoformat(value), HOT_ZONE)
+        if started_cutoff or next_cutoff <= now:
+            next_cutoff += timedelta(days=1)
+        old_window = self.window(today)
+        previous = started_cutoff or (old_window[0] if old_window else self.previous_cutoff)
+        return HotSchedule(value, self.revision + 1, next_cutoff.date(), previous)
+
+    def payload(self):
+        return {'time': self.time, 'revision': self.revision, 'first_day': self.first_day.isoformat(),
+                'previous_cutoff': self.previous_cutoff.isoformat()}
+
+    def snapshot(self, now):
+        day = now.astimezone(HOT_ZONE).date()
+        cutoff = self.cutoff(max(day, self.first_day or day))
+        if cutoff <= now:
+            cutoff += timedelta(days=1)
+        return {'time': self.time, 'revision': self.revision, 'timezone': HOT_ZONE.key,
+                'next_run_at': cutoff.astimezone(timezone.utc).isoformat()}
+
+
+def load_hot_schedule(root):
+    try:
+        data = json.loads((Path(root) / HOT_PLAN_FILE).read_bytes())
+    except FileNotFoundError:
+        return HotSchedule()
+    try:
+        value = validate_hot_time(data['time'])
+        revision = data['revision']
+        day = date.fromisoformat(data['first_day'])
+        previous = datetime.fromisoformat(data['previous_cutoff'])
+        plan = HotSchedule(value, revision, day, previous)
+        if type(revision) is not int or revision < 1 or previous.utcoffset() is None or previous >= plan.cutoff(day):
+            raise ValueError('hot_schedule.invalid')
+        return plan
+    except (TypeError, KeyError, ValueError) as error:
+        raise ValueError('hot_schedule.invalid') from error
 
 
 def poll_slot(now):
     utc = now.astimezone(timezone.utc)
     return utc.replace(minute=(utc.minute // 30) * 30, second=0, microsecond=0).isoformat()
-
-
-def due_hot_date(now, status, *, manual=False):
-    cutoff = hot_cutoff(now)
-    date = cutoff.date().isoformat()
-    if now < cutoff or (status['date'] and status['date'] > date):
-        return None
-    if status['date'] == date:
-        attempts = status['attempts']
-        if not 1 <= attempts <= len(HOT_RETRY_DELAYS):
-            return None
-        if status['state'] == 'retry_wait':
-            retry_at = datetime.fromisoformat(status['retry_at'])
-        elif (manual and status['state'] == 'failed'
-              and status['reason'] in ('no_window_observations', 'no_enabled_sources', 'partial_no_eligible_articles')):
-            # An explicit refresh can use newly available historical observations.
-            retry_at = datetime.fromisoformat(status['last_attempt_at']) + HOT_RETRY_DELAYS[attempts - 1]
-        else:
-            return None
-        if now < retry_at:
-            return None
-    return date
 
 
 def validate_schedule(value):

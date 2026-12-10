@@ -891,5 +891,19 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 
 /* Native desktop backdrop reaches the overview through its Shadow DOM host. */
 @media(prefers-reduced-transparency:no-preference) and (forced-colors:none){
- :host-context(html[data-ce-native-backdrop=true]) #ce-studio[data-unified=true]{background:transparent;backdrop-filter:none}
+ :host-context(html[data-ce-native-backdrop=true]) #ce-studio[data-unified=true]:not([data-news-active]){background:transparent;backdrop-filter:none}
+}
+
+/* Draw one reading surface across the rail, toolbar and embedded news canvas. */
+#ce-studio[data-news-active]{background:var(--ce-panel)}
+@media(prefers-reduced-transparency:no-preference) and (forced-colors:none){
+ #ce-studio[data-news-active]{
+  --ce-news-panel-amount:calc(78% + 22% * var(--ce-workbench-effective-opacity,1));
+  --ce-news-muted:color-mix(in srgb,var(--ce-text) 32%,var(--ce-sub));
+  background:color-mix(in srgb,var(--ce-panel) var(--ce-news-panel-amount),transparent);
+ }
+ #ce-studio[data-news-active] :is(.ce-nav:not(.is-current),.ce-crumbs){color:var(--ce-news-muted)}
+}
+@media(forced-colors:active){
+ #ce-studio[data-news-active]{background:Canvas;color:CanvasText}
 }
