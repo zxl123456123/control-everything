@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { focusTerminalTabSurface } from '@/lib/focus-terminal-tab-surface'
+import { workspaceKindForWorktreeId } from '../../../../shared/workspace-launch-kind'
 import type { WindowsTerminalCapabilities } from '@/lib/windows-terminal-capabilities'
 import { useAppStore } from '../../store'
 import type { TabAgentLaunchOption } from './tab-agent-launch-options'
@@ -86,15 +87,16 @@ export function useTabBarCreateMenuController({
   // Why: <webview> clicks are out-of-process, so Radix's document-pointerdown outside-click check misses them; use window blur.
   const [newTabMenuOpen, setNewTabMenuOpen] = useState(false)
   const [createMenuQuery, setCreateMenuQuery] = useState('')
+  const projectMenu = workspaceKindForWorktreeId(worktreeId) !== 'floating'
   const agentMenu = useNewTabAgentMenuRows(
     worktreeId,
     newTabMenuOpen && showAgentLaunchItems,
-    agentDetectionTarget
+    agentDetectionTarget,
+    projectMenu ? 'project' : undefined
   )
-  const commandOverrides = useAppStore((state) => state.settings?.agentCmdOverrides)
   const agentLaunchOptions = buildTabAgentLaunchOptionsFromRows(
-    agentMenu.state === 'settled' ? agentMenu.rows : [],
-    commandOverrides
+    showAgentLaunchItems && agentMenu.state === 'settled' ? agentMenu.rows : [],
+    agentMenu.state === 'settled' ? agentMenu.commandOverrides : undefined
   )
   const pendingNewTabMenuFocusRef = useRef<{ focus: () => void; synchronous?: true } | null>(null)
   const pendingNewTabMenuFocusAnimationRef = useRef<number | null>(null)
@@ -231,6 +233,7 @@ export function useTabBarCreateMenuController({
   const launchAgentRow = useTabAgentMenuLaunch({
     worktreeId,
     groupId: resolvedGroupId,
+    bindTerminalToHost: projectMenu,
     launchSource: 'tab_bar_quick_launch',
     onFocusTerminal: queueTerminalTabFocusAfterNewTabMenuClose,
     onFocusHostTerminal: queueNewActiveTerminalFocusAfterNewTabMenuClose,

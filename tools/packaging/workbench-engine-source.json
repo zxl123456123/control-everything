@@ -327340,7 +327340,9 @@
     "src/shared/markdown-map-discovery.ts",
     "src/shared/rpc-contract/markdown-map-bound-read.ts",
     "src/shared/workspace-markdown-map.test.ts",
-    "src/shared/workspace-markdown-map.ts"
+    "src/shared/workspace-markdown-map.ts",
+    "src/renderer/src/components/tab-bar/project-tab-agent-menu.test.tsx",
+    "src/renderer/src/components/tab-bar/use-project-agent-menu-host.ts"
   ],
   "adapted_files": [
     {
@@ -329188,8 +329190,8 @@
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "upstream_sha256": "a7ceebd563b9c0405b9b72489d6d3386dae6fe24a7abe68d1d2185df3b1231e7",
-      "current_sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
-      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+      "current_sha256": "d003e0e5f18a5998a8b5bbe492a15bedd8ff59b5496d77ed3eb52137cf4089ae",
+      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/lib/app-font-family.ts",
@@ -329452,8 +329454,8 @@
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "upstream_sha256": "80d9d9800a00b8441914d0f223af22c4bbc66318ab27141506c9b33edfe35209",
-      "current_sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
-      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+      "current_sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
+      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/lib/tab-number-shortcuts.ts",
@@ -330130,32 +330132,32 @@
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "upstream_sha256": "23bf50fa0feac6e876c21c41adcb92badd4912f21ad21d3b0ad107db20b2e281",
-      "current_sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "upstream_sha256": "2513e02bc2a98cc2e307df970af346bc93919e388cb22fcc27c85a2df9455796",
-      "current_sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "upstream_sha256": "17cacca69bdcbbc321e6dab8a6b0e950f3d2d7ccb03f5f259e7fac5e3e3fbc9b",
-      "current_sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "upstream_sha256": "efd93a9740a88438cc5c17d3db077172e1de23d7d370628ac952520c29d5d20d",
-      "current_sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "upstream_sha256": "d28d34edd8a908bbcf85131235bff6fda0b1133558e21d2ad5ad87703864a1a0",
-      "current_sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证"
+      "current_sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/lib/ephemeral-vm-workspace-target.integration.test.ts",
@@ -339516,6 +339518,36 @@
       "upstream_sha256": "7c5f6dfa03bbb4e2baee6ddb0e390bd863051ae066697577ed4d58d5fa8f4454",
       "current_sha256": "7a6286ee0c0675dee9e13abeed282017e75bae82ea5e1d29c45110db92e9bd43",
       "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/QuickLaunchButton.tsx",
+      "upstream_sha256": "cc72f7f9ddddf35bbcafe18f3e9cfeec05b16ee9a5fe507748eb7e7b2ecb943e",
+      "current_sha256": "cc5be88683832b3e11afde1ef959da7d3fc3f5329a8fd0c98def1fcecaee90cb",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/tab-agent-row-presentation.ts",
+      "upstream_sha256": "0b6fa2688e5d034f1a40afe0f5ffaddc23e9ff42194f1470b6a25149fd7444ac",
+      "current_sha256": "5f0e76bba8171224f8857cd4da84c56c736a00264390e699b7d12d34115c8f1c",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-new-tab-agent-menu-rows.test.tsx",
+      "upstream_sha256": "007779424e4e651c779b8f6f2e2a175aed38bfd599d579015046bf960bf62d0f",
+      "current_sha256": "6d740677ba53193da7073a3860d593855454d34e8086b2624df6ff5eac671545",
+      "reason": "验证新建标签按当前执行主机展示可用启动方式。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-new-tab-agent-menu-rows.ts",
+      "upstream_sha256": "c55db06538f630492abbd84a32cca1cec2b59d4b64f5d40d95c6d797666777d3",
+      "current_sha256": "292e002a8ba76e294f3e8ca112516e133e30c5993ebbc0ca0ff280404063b606",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-tab-bar-create-menu-controller.ts",
+      "upstream_sha256": "b33957e03a3cfd2bde9c0a9a42276175465119b5dd35bf5b54ceb6945bcec4a5",
+      "current_sha256": "dcb1df03577cea27695b801b4d62c17928e5d967986988606d36644706b4e853",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     }
   ],
   "reviewed_findings": [
@@ -340915,197 +340947,197 @@
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
-      "line": 12227,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12229,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
-      "line": 12227,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12229,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
-      "line": 12213,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12215,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
-      "line": 12213,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12215,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "absolute-windows-path",
-      "line": 11868,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11870,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "personal-home-path",
-      "line": 11868,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11870,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "absolute-windows-path",
-      "line": 11882,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11884,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "personal-home-path",
-      "line": 11882,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11884,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "absolute-windows-path",
-      "line": 11972,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11974,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "personal-home-path",
-      "line": 11972,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11974,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "absolute-windows-path",
-      "line": 11986,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11988,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "personal-home-path",
-      "line": 11986,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11988,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "absolute-windows-path",
-      "line": 11873,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11875,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "personal-home-path",
-      "line": 11873,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11875,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "absolute-windows-path",
-      "line": 11887,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11889,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "personal-home-path",
-      "line": 11887,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11889,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "absolute-windows-path",
-      "line": 11873,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11875,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "personal-home-path",
-      "line": 11873,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11875,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "absolute-windows-path",
-      "line": 11887,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11889,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "personal-home-path",
-      "line": 11887,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11889,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "absolute-windows-path",
       "line": 6723,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "personal-home-path",
       "line": 6723,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "absolute-windows-path",
       "line": 7905,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "personal-home-path",
       "line": 7905,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
-      "line": 11935,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11937,
+      "sha256": "d003e0e5f18a5998a8b5bbe492a15bedd8ff59b5496d77ed3eb52137cf4089ae",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
-      "line": 11935,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11937,
+      "sha256": "d003e0e5f18a5998a8b5bbe492a15bedd8ff59b5496d77ed3eb52137cf4089ae",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
-      "line": 11921,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11923,
+      "sha256": "d003e0e5f18a5998a8b5bbe492a15bedd8ff59b5496d77ed3eb52137cf4089ae",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
-      "line": 11921,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11923,
+      "sha256": "d003e0e5f18a5998a8b5bbe492a15bedd8ff59b5496d77ed3eb52137cf4089ae",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {

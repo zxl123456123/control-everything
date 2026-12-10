@@ -16230,6 +16230,8 @@
             "c5aaee8c39": "Desafixar Aba"
           },
           "QuickLaunchButton": {
+            "hostUnverified": "Não foi possível verificar o estado do host deste espaço de trabalho",
+            "inventoryUnavailable": "Não foi possível ler a lista de agentes deste espaço de trabalho",
             "348a04c1ad": "Configurações do agente…",
             "ec2adf093e": "Iniciar {{value0}} em um novo terminal",
             "465e432ef1": "Não foi possível construir o comando de inicialização para {{value0}}.",

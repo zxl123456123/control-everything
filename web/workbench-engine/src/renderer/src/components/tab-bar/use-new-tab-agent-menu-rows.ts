@@ -4,7 +4,11 @@ import {
   STRUCTURED_AGENT_SESSION_AVAILABILITY_RUNTIME_CAPABILITY as AVAILABILITY,
   STRUCTURED_AGENT_SESSION_REGISTERED_AGENTS_RUNTIME_CAPABILITY as CATALOG
 } from '../../../../shared/protocol-version'
-import { LOCAL_EXECUTION_HOST_ID, parseExecutionHostId } from '../../../../shared/execution-host'
+import {
+  LOCAL_EXECUTION_HOST_ID,
+  parseExecutionHostId,
+  isUnresolvedOwnerHostId
+} from '../../../../shared/execution-host'
 import { lastVerifiedRuntimeStatus } from '../../../../shared/runtime-host-status'
 import { runtimeHostContactForEntry } from '../../../../shared/runtime-host-contact'
 import { isTuiAgent } from '../../../../shared/tui-agent-config'
@@ -44,11 +48,29 @@ import {
 import { readDetectedAgentsForTarget } from '@/lib/agent-detection-target-inventory'
 import { resolveAgentMenuSelection } from '@/lib/agent-menu-selection'
 import type { TuiAgent } from '../../../../shared/tui-agent'
+import type { RuntimeClientTarget } from '../../../../shared/runtime-client-target'
+import { ipcOrRuntimeTargetForHostId } from '@/runtime/runtime-client-target'
 import type { AgentLaunchSurface } from '@/lib/agent-session-launch-plan'
+import { selectWorktreeHostConnectionPhase } from '@/lib/worktree-host-connection-phase'
+import {
+  projectAgentMenuConnection,
+  useProjectAgentLaunchSettings,
+  type ProjectAgentMenuEmptyReason
+} from './use-project-agent-menu-host'
 
-export type NewTabAgentMenuModel =
+export type NewTabAgentMenuModel = (
   | { state: 'loading'; placeholderCount: number }
-  | { state: 'settled'; rows: NewTabAgentMenuRow[]; detection: UseDetectedAgentsResult }
+  | {
+      state: 'settled'
+      rows: NewTabAgentMenuRow[]
+      detection: UseDetectedAgentsResult
+      emptyReason?: ProjectAgentMenuEmptyReason
+      commandOverrides?: Partial<Record<TuiAgent, string>>
+    }
+) & {
+  /** An unresolved project owner cannot open another host's settings. Shared menus omit this. */
+  settingsHost?: RuntimeClientTarget | null
+}
 
 function catalogUnlearned(
   host: string,
@@ -74,15 +96,17 @@ export type AgentMenuRowsTarget = {
 export function useNewTabAgentMenuRows(
   target: string | AgentMenuRowsTarget,
   open: boolean,
-  detectionTarget: AgentDetectionTarget | undefined
+  detectionTarget: AgentDetectionTarget | undefined,
+  mode?: 'project'
 ): NewTabAgentMenuModel {
-  return useAgentMenuObservation(target, open, detectionTarget).model
+  return useAgentMenuObservation(target, open, detectionTarget, mode).model
 }
 
 export function useAgentMenuObservation(
   target: string | AgentMenuRowsTarget | null,
   open: boolean,
-  detectionTarget: AgentDetectionTarget | undefined
+  detectionTarget: AgentDetectionTarget | undefined,
+  mode?: 'project'
 ) {
   const worktreeId = typeof target === 'string' ? target : target?.workspace.worktreeId
   const launchCwd = typeof target === 'string' ? undefined : target?.launchCwd
@@ -114,6 +138,7 @@ export function useAgentMenuObservation(
     typeof target === 'string'
       ? { kind: workspaceKindForWorktreeId(target), worktreeId: target }
       : (target?.workspace ?? { kind: 'floating' as const })
+  const projectMenu = mode === 'project' && workspace.kind !== 'floating'
   const facts = useAppStore(
     useShallow((state) => {
       const input = buildAgentLaunchRouteInput(state, { agent: 'claude', workspace })
@@ -125,6 +150,13 @@ export function useAgentMenuObservation(
       const contact = runtimeHostContactForEntry(status)
       return {
         executionHostId: input.executionHostId,
+        menuEnvironmentId: projectMenu && host?.kind === 'runtime' ? host.environmentId : undefined,
+        menuConnection: projectMenu
+          ? projectAgentMenuConnection(
+              host?.kind === 'runtime' ? contact : undefined,
+              selectWorktreeHostConnectionPhase(state, worktreeId ?? null).phase
+            )
+          : ('ready' as const),
         runtimeId: host?.kind === 'runtime' ? lastVerifiedRuntimeStatus(status)?.runtimeId : null,
         pairingRevision:
           host?.kind === 'runtime' ? getRuntimeEnvironmentRevision(host.environmentId) : undefined,
@@ -135,6 +167,14 @@ export function useAgentMenuObservation(
         capabilities: input.hostCapabilities?.join(',')
       }
     })
+  )
+  const ownerPending =
+    projectMenu && (unresolvedTarget || isUnresolvedOwnerHostId(facts.executionHostId))
+  const hostSettings = useProjectAgentLaunchSettings(
+    facts.menuEnvironmentId,
+    facts.pairingRevision,
+    facts.contact,
+    open && !ownerPending && facts.menuConnection === 'ready'
   )
   const state = useAppStore.getState()
   const input = buildAgentLaunchRouteInput(state, { agent: 'claude', workspace })
@@ -243,11 +283,14 @@ export function useAgentMenuObservation(
       ...(launchCwd ? { tuiCustomization: { cwd: launchCwd } } : {})
     })
     const preliminary = hostChatAnswer(roster ? { ...route, hostStructuredAgents: roster } : route)
+    const verdict =
+      availability?.state === 'received' ? availability.byAgent.get(agent)?.state : undefined
+    if (projectMenu && published && preliminary === 'yes' && (!roster || verdict === 'unknown')) {
+      return 'not-yet-known'
+    }
     if (!roster || !['yes', 'not-yet-known', 'not-on-host'].includes(preliminary)) {
       return preliminary
     }
-    const verdict =
-      availability?.state === 'received' ? availability.byAgent.get(agent)?.state : undefined
     // An agent the host could not check keeps this client's facts; the click's admission decides.
     return !verdict || verdict === 'refused' ? 'not-on-host' : preliminary
   }
@@ -255,19 +298,52 @@ export function useAgentMenuObservation(
     ? undefined
     : parseExecutionHostId(facts.executionHostId)?.id
   const rows = buildNewTabAgentMenuRows({
-    settings,
+    settings: hostSettings
+      ? { ...settings, disabledTuiAgents: hostSettings.disabledTuiAgents }
+      : settings,
     detectedOnHost: detection.detectedIds,
     chatAgents,
     hostChatAnswer: answerFor
   }).map((row) => ({ ...row, executionHostId }))
-  const model: NewTabAgentMenuModel = loading
-    ? {
-        state: 'loading',
-        placeholderCount: Math.max(chatAgents.length, detection.detectedIds?.length ?? 0, 2)
-      }
-    : { state: 'settled', rows, detection }
+  const loadingModel = {
+    state: 'loading' as const,
+    placeholderCount: Math.max(chatAgents.length, detection.detectedIds?.length ?? 0, 2)
+  }
+  let model: NewTabAgentMenuModel
+  if (!projectMenu) {
+    model = loading
+      ? loadingModel
+      : { state: 'settled', rows, detection, commandOverrides: settings?.agentCmdOverrides }
+  } else if (
+    facts.menuConnection === 'host-unavailable' ||
+    facts.menuConnection === 'host-unverified'
+  ) {
+    model = { state: 'settled', rows: [], detection, emptyReason: facts.menuConnection }
+  } else if (detection.needsServerUpdate) {
+    model = { state: 'settled', rows: [], detection }
+  } else if (ownerPending || facts.menuConnection === 'connecting') {
+    model = loadingModel
+  } else if (detection.detectionFailed && detection.detectedIds === null) {
+    model = { state: 'settled', rows: [], detection, emptyReason: 'inventory-unavailable' }
+  } else if (hostSettings === null) {
+    model = { state: 'settled', rows: [], detection, emptyReason: 'settings-unavailable' }
+  } else if (loading || (facts.menuEnvironmentId ? !hostSettings : !settings)) {
+    model = loadingModel
+  } else {
+    model = {
+      state: 'settled',
+      rows: rows.filter((row) => row.kind !== 'chat-unavailable'),
+      detection,
+      commandOverrides: hostSettings ? hostSettings.agentCmdOverrides : settings?.agentCmdOverrides
+    }
+  }
   return {
-    model,
+    model: projectMenu
+      ? {
+          ...model,
+          settingsHost: ownerPending ? null : ipcOrRuntimeTargetForHostId(executionHostId)
+        }
+      : model,
     detection,
     contextKey: JSON.stringify([workspace, launchCwd, facts]),
     selectionFor: (agent: TuiAgent | null, surface?: AgentLaunchSurface) =>
