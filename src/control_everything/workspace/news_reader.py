@@ -4,9 +4,11 @@ import copy
 import hashlib
 import json
 import re
+import sqlite3
 from pathlib import Path
 import threading
 
+from . import news_hot, news_hot_live
 from .news_article import HOSTS, load_article, load_article_cover, read_article_cache
 from .news_parse import article_id
 from .news_research import ResearchJobs
@@ -15,10 +17,38 @@ from .news_settings import atomic_bytes, legacy_source_id
 from .news_sections import SectionFeeds, SectionStore
 
 
+def reader_identity(root):
+    return hashlib.sha256(str(Path(root).resolve()).encode('utf-8')).hexdigest()[:32]
+
+
+def daily_catalog(root, now):
+    day = now.astimezone(news_hot.BEIJING).date().isoformat()
+    errors = {}
+    try:
+        archive = news_hot.current(root)
+    except (OSError, sqlite3.Error) as error:
+        archive = None
+        errors['daily_archive_unavailable'] = error
+    scheduled = archive if archive and archive['date'] == day else None
+    try:
+        manual = news_hot_live.current_daily(root, day)
+    except (OSError, sqlite3.Error) as error:
+        manual = None
+        errors['manual_daily_unavailable'] = error
+    if errors and not (manual or archive):
+        raise next(iter(errors.values()))
+    current = manual or scheduled
+    if manual and scheduled and datetime.fromisoformat(scheduled['as_of']) > datetime.fromisoformat(manual['as_of']):
+        current = scheduled
+    return {'edition': archive, 'today': day, 'reader_id': reader_identity(root),
+            'current_daily': current, 'scheduled_daily': scheduled,
+            **dict.fromkeys(errors, True)}
+
+
 class NewsReader:
     def __init__(self, root, source, *, runtime_factory=NewsRuntime, runtime=None, fetcher=None):
         self.root, self.source = Path(root).resolve(), source
-        self.reader_id = hashlib.sha256(str(self.root).encode('utf-8')).hexdigest()[:32]
+        self.reader_id = reader_identity(self.root)
         self.lock = threading.RLock()
         self.research = {item['id']: item for item in self._read('research-items.json', [])}
         self.feeds = self._read('feeds.json', {})

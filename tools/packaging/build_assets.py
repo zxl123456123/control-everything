@@ -23,6 +23,7 @@ WEB_ASSETS = (
     "workspace/task-center.js", "workspace/project-space.js", "workspace/execution.js", "workspace/observation.js",
     "workspace/news.js", "workspace/quota.js",
     "workspace/news-reader.css", "workspace/news-reader.js",
+    "workspace/news-collection-progress.css",
     "workspace/hot.html", "workspace/hot.css", "workspace/hot-cards.css", "workspace/hot-data.js", "workspace/hot.js",
     "workspace/hot-story-data.js", "workspace/hot-story-data.json", "workspace/hot-story.js", "workspace/hot-story.css",
     "workspace/hot-daily.js", "workspace/hot-source-settings.js", "workspace/hot-source-settings.css",

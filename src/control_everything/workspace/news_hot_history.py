@@ -4,10 +4,10 @@ from datetime import timedelta, timezone
 import json
 from pathlib import Path
 import sqlite3
+import unicodedata
 
 from .news_hot import _key, _utc
 from .news_hot_covers import feed_cover
-from .news_sections import keep
 from .news_settings import legacy_source_id
 
 DB = 'hot-history.sqlite3'
@@ -39,9 +39,41 @@ def _payload(item):
     row['feed_content'] = (item.get('feed_content') or '')[:1200]
     row['body_blocks'] = [{'type': 'p', 'text': block['text'][:600]}
                           for block in item.get('body_blocks', ()) if block.get('type') == 'p'][:4]
+    row['subscription_text'] = _subscription_text(item)
     if cover := feed_cover(item):
         row['cover_candidate'] = cover
     return json.dumps(row, ensure_ascii=False)
+
+
+def _fold(text):
+    return unicodedata.normalize('NFKC', text).lower()
+
+
+def _subscription_text(item):
+    blocks = [block.get('text', '') for block in item.get('body_blocks', ())]
+    return _fold(' '.join([item.get('title') or '', item.get('summary') or '', *blocks]))
+
+
+def subscription_matches(item, include, exclude):
+    if not include and not exclude:
+        return True
+    text = item.get('subscription_text')
+    if text is None:
+        text = _subscription_text(item)
+    return (not any(_fold(word) in text for word in exclude)
+            and (not include or any(_fold(word) in text for word in include)))
+
+
+def _cached_texts(streams):
+    texts = {}
+    for stream in (streams or {}).values():
+        subscriptions = {src['id']: src.get('url') for src in stream.get('sources', ())}
+        for item in stream.get('items', ()):
+            sid = item.get('source_id')
+            key, fetched_at = _key(item.get('url')), _utc(item.get('fetched_at'))
+            if key and fetched_at and subscriptions.get(sid):
+                texts[sid, subscriptions[sid], key[0], _stamp(fetched_at)] = _subscription_text(item)
+    return texts
 
 
 def record_frames(root, sources, frames):
@@ -76,14 +108,38 @@ def record_frames(root, sources, frames):
                            (link, sid, url, seen, _payload(item)))
 
 
-def window(root, sources, cutoff):
-    """Return eligible first discoveries in [cutoff - 24h, cutoff) and covered subscriptions."""
-    end = _stamp(cutoff)
-    begin = _stamp(cutoff.astimezone(timezone.utc) - timedelta(days=1))
-    path = (Path(root) / DB).absolute()
+def _subscriptions(sources):
     selected = {(s['id'], s['url']): s for s in sources if s['enabled']}
     selected.update({(alias, url): source for (sid, url), source in list(selected.items())
                      if (alias := legacy_source_id(sid, url))})
+    return selected
+
+
+def last_success(root, sources, now):
+    """Find the newest confirmed fetch of a currently configured feed in the last day."""
+    path = (Path(root) / DB).absolute()
+    selected = _subscriptions(sources)
+    if not selected or not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='successes'").fetchone():
+            return None
+        rows = db.execute('SELECT source, feed_url, MAX(seen) FROM successes WHERE seen>? AND seen<=? '
+                          'GROUP BY source,feed_url', (_stamp(now - timedelta(days=1)), _stamp(now)))
+        return max((_utc(seen) for sid, url, seen in rows if (sid, url) in selected), default=None)
+
+
+def window(root, sources, cutoff, *, start=None, live=False, cached_feeds=None):
+    """Daily windows are left-closed. Live windows include the completed fetch at cutoff."""
+    if cutoff.utcoffset() is None:
+        raise ValueError('aware_time_required')
+    end_time = cutoff.astimezone(timezone.utc)
+    # Observations have microsecond precision, so both windows can use one indexed query.
+    if live:
+        end_time += timedelta(microseconds=1)
+    begin, end = _stamp(start if start is not None else end_time - timedelta(days=1)), _stamp(end_time)
+    path = (Path(root) / DB).absolute()
+    selected = _subscriptions(sources)
     if not selected or not path.is_file():
         return [], set()
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=15)) as db:
@@ -94,16 +150,26 @@ def window(root, sources, cutoff):
         successes = {selected[sid, url]['id'] for sid, url in db.execute(
             'SELECT DISTINCT source,feed_url FROM successes WHERE seen>=? AND seen<?', (begin, end))
                      if (sid, url) in selected}
-        rows = db.execute('''SELECT l.link, l.first_seen, o.source, o.feed_url, o.item
+        rows = db.execute('''SELECT l.link, l.first_seen, o.source, o.feed_url, o.seen, o.item
                              FROM links l JOIN observations o ON l.link=o.link
                              WHERE l.first_seen>=? AND l.first_seen<? AND o.seen<?
                              ORDER BY l.first_seen, l.link, o.seen, o.source, o.feed_url''', (begin, end, end))
         items = {}
-        for link, first, sid, url, payload in rows:
+        cached = None
+        for link, first, sid, url, seen, payload in rows:
             source = selected.get((sid, url))
             if source and link not in items:
                 row = json.loads(payload)
                 row.update(first_observed_at=first, source_id=source['id'], source_name=source['name'])
-                if keep(row, source['include'], source['exclude']):
+                if 'subscription_text' not in row and (source['include'] or source['exclude']):
+                    if cached is None:
+                        cached = _cached_texts(cached_feeds)
+                    old_text = cached.get((source['id'], url, link, seen))
+                    if old_text is None:
+                        # Older observations retained only an excerpt and the first paragraph blocks.
+                        old_text = _subscription_text(row) + ' ' + _fold(row.get('feed_content') or '')
+                    row['subscription_text'] = old_text
+                if subscription_matches(row, source['include'], source['exclude']):
+                    row.pop('subscription_text', None)
                     items[link] = row
     return list(items.values()), successes

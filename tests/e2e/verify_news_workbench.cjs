@@ -11,6 +11,25 @@ const output = path.resolve(process.env.NEWS_EVIDENCE_DIR || 'work/hot-replica/w
 const headers = {'X-Session-Client':'panel'};
 const api = origin + '/api/workspace/news/hot';
 const embedded = '/news?embedded=1&view=hot';
+const scheduleApi = api + '/schedule';
+
+async function verifyScheduleField(dialog, plan) {
+  const input = dialog.getByLabel('日榜自动出榜时间（北京时间）', {exact:true});
+  assert.equal(await input.inputValue(), plan.time);
+  assert.equal(await input.getAttribute('type'), 'time');
+  const next = new Intl.DateTimeFormat('zh-CN', {timeZone:plan.timezone, month:'long', day:'numeric',
+    hour:'2-digit', minute:'2-digit', hourCycle:'h23'}).format(new Date(plan.next_run_at));
+  assert.ok((await dialog.innerText()).includes('下次出榜：' + next + '（北京时间）'));
+  return input;
+}
+
+function verifyVersionLink(href, kind, version, eventId = null) {
+  const url = new URL(href, origin);
+  assert.equal(url.pathname, '/news');
+  assert.equal(url.searchParams.get('kind'), kind);
+  assert.equal(url.searchParams.get('version'), version);
+  assert.equal(url.searchParams.get('event'), eventId);
+}
 
 async function inspectEdition(page, width, height) {
   await page.setViewportSize({width, height});
@@ -31,13 +50,16 @@ async function inspectEdition(page, width, height) {
   const cards = frame.locator('.hr-story');
   await frame.locator('html[data-daily-hot][data-hot-embedded]').waitFor();
   await cards.first().waitFor({timeout:120000});
-  const {edition,status} = await (await page.request.get(api, {headers})).json();
+  const {current_daily:edition, status, today} = await (await page.request.get(api, {headers})).json();
+  assert.equal(edition?.date, today);
   assert.ok(edition?.stories?.length, 'The collector must produce at least one real story to check navigation.');
   assert.ok(edition.stories.length <= 10);
   assert.equal(await cards.count(), edition.stories.length);
   assert.deepEqual(await cards.allTextContents(), edition.stories.map(s => s.title));
-  assert.equal(await frame.locator('.intro time').getAttribute('datetime'), edition.generated_at);
-  assert.match(await frame.locator('.intro').innerText(), /06:31 更新/);
+  assert.ok((await frame.locator('.desktop-date').textContent()).includes(edition.date));
+  const plan = await (await page.request.get(scheduleApi, {headers})).json();
+  assert.equal(plan.timezone, 'Asia/Shanghai');
+  await frame.getByText('每天 ' + plan.time + ' 出榜（北京时间）', {exact:true}).waitFor();
   assert.equal(await frame.locator('.sidebar').isVisible(), false);
   assert.equal(await frame.locator('.phone-nav').isVisible(), false);
   const fits = element => element.ownerDocument.documentElement.scrollWidth <= element.ownerDocument.defaultView.innerWidth;
@@ -52,19 +74,25 @@ async function inspectEdition(page, width, height) {
   await sourceSettings.click();
   const dialog = frame.getByRole('dialog', {name:'来源与更新'});
   await dialog.waitFor({state:'visible'});
-  assert.match(await dialog.innerText(), /北京时间 06:31/);
+  await verifyScheduleField(dialog, plan);
   assert.ok(await dialog.evaluate(fits));
   await dialog.getByRole('button', {name:'取消', exact:true}).click();
   await dialog.waitFor({state:'hidden'});
+  const adjust = frame.getByRole('button', {name:'调整时间', exact:true});
+  await adjust.click();
+  const timeDialog = frame.getByRole('dialog');
+  await timeDialog.getByRole('heading', {name:'调整日榜时间', exact:true}).waitFor();
+  const timeInput = await verifyScheduleField(timeDialog, plan);
+  assert.ok(await timeInput.evaluate(el => el.ownerDocument.activeElement === el));
+  await timeDialog.getByRole('button', {name:'完成', exact:true}).click();
+  await timeDialog.waitFor({state:'hidden'});
+  assert.ok(await adjust.evaluate(el => el.ownerDocument.activeElement === el));
 
   const targetTheme = await frame.locator('html').getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
   await page.locator('#studio-topbar [data-action="theme"]').click();
   await frame.locator('html[data-theme="' + targetTheme + '"]').waitFor();
-  const dark = targetTheme === 'dark';
-  const embed = await page.locator('iframe.ce-hot-frame').elementHandle();
-  const content = await embed.contentFrame();
-  await content.waitForFunction(expected => getComputedStyle(document.body).color === expected, dark ? 'rgb(231, 236, 235)' : 'rgb(32, 42, 48)');
-  assert.equal(await frame.locator('body').evaluate(body => getComputedStyle(body).backgroundColor),dark ? 'rgb(19, 25, 28)' : 'rgb(250, 249, 246)');
+  assert.equal(await frame.locator('body').evaluate(body => getComputedStyle(body).backgroundColor), 'rgba(0, 0, 0, 0)');
+  assert.equal(await frame.locator('html').evaluate(el => getComputedStyle(el).opacity), '1');
   await page.screenshot({path:path.join(output,'studio-theme-' + width + '.png')});
   await page.locator('#studio-topbar [data-action="theme"]').click();
   await frame.locator('html:not([data-theme="' + targetTheme + '"])').waitFor();
@@ -75,8 +103,7 @@ async function inspectEdition(page, width, height) {
     await heading.waitFor();
     assert.equal(page.url(), origin + '/studio#news');
     assert.equal(await frame.locator('html').getAttribute('data-hot-event'), story.id);
-    assert.equal(await heading.evaluate(el => el.ownerDocument.location.pathname + el.ownerDocument.location.search),
-      embedded + '&event=' + story.id);
+    verifyVersionLink(await heading.evaluate(el => el.ownerDocument.location.href), 'daily', edition.version || edition.date, story.id);
     assert.equal(await frame.locator('.hs-report').count(), story.reports.length);
     assert.equal(await frame.locator('.hs-daily-history li').count(), story.history.length);
     assert.equal(await frame.locator('.hs-latest a').getAttribute('href'), new URL(story.representative.url).href);
@@ -126,38 +153,51 @@ async function checkStandaloneRanking(page) {
   const card = page.locator('#hot-list .hr-story').first();
   await card.waitFor();
   const story = await card.getAttribute('href');
-  assert.match(story, /^\/hot\/story\/[0-9a-f]{24}$/);
+  const {current_daily:edition, scheduled_daily:scheduled} = await (await page.request.get(api, {headers})).json();
+  verifyVersionLink(story, 'daily', edition.version || edition.date, edition.stories[0].id);
   await card.click();
   await page.waitForURL(origin + story);
   const back = page.locator('.hs-crumb a');
   await back.waitFor();
-  assert.equal(await back.getAttribute('href'), '/news');
+  verifyVersionLink(await back.getAttribute('href'), 'daily', edition.version || edition.date);
   await back.click();
-  await page.waitForURL(origin + '/news');
   await card.waitFor();
+  await page.goto(origin + '/hot/story/' + scheduled.stories[0].id);
+  await page.getByRole('heading', {level:1, name:scheduled.stories[0].title, exact:true}).waitFor();
 }
 
 async function checkStatusDisplays(page) {
   // Only this secondary page uses synthetic service states; the workbench flows above use real editions.
-  let state = {edition:null, status:{state:'pending'}};
+  const emptyDay = {today:'2026-11-10', current_daily:null, scheduled_daily:null, edition:null, reader_id:'fixture'};
+  let state = {...emptyDay, status:{state:'pending'}};
   let reads = 0;
   await page.route(api, route => { reads++; return route.fulfill({json:state}); });
+  await page.route(api + '/latest', route => route.fulfill({json:{today:emptyDay.today,
+    reader_id:'fixture',current:null,last_nonempty:null,last_attempt:null,last_nonempty_daily:null}}));
   await page.goto(origin + '/news', {waitUntil:'domcontentloaded'});
   const message = page.locator('#hot-load-status');
   await message.getByText(/已排队/).waitFor();
   assert.equal(await page.locator('.hr-story').count(), 0);
-  state = {edition:{date:'2026-11-09',generated_at:'2026-11-08T22:15:00Z',stories:[]},status:{state:'failed'}};
+  const previous = {date:'2026-11-09',version:'2026-11-09',as_of:'2026-11-08T22:31:00Z',
+    generated_at:'2026-11-08T22:31:00Z',stories:[]};
+  state = {...emptyDay, edition:previous, status:{state:'failed',reason:'no_window_observations',next_run_at:'2026-11-10T22:31:00Z'}};
   await page.reload({waitUntil:'domcontentloaded'});
-  await message.getByText(/最近一期/).waitFor();
-  assert.equal(await page.locator('.intro time').getAttribute('datetime'),state.edition.generated_at);
+  await message.getByText(/今天的日榜尚未生成/).waitFor();
+  assert.match(await message.textContent(), /11\/11 06:31/);
+  assert.equal(await page.locator('#hot-daily-view').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.desktop-date').textContent(), '');
   assert.equal(await page.locator('.hr-story').count(), 0);
   await page.screenshot({path:path.join(output,'synthetic-stale-empty.png')});
   await page.setViewportSize({width:390,height:844});
   assert.ok(await message.evaluate(el => el.ownerDocument.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({path:path.join(output,'synthetic-stale-empty-390.png')});
+  await page.route(api + '/editions/daily/' + previous.date, route => route.fulfill({json:{edition:previous}}));
+  await page.goto(origin + '/news?kind=daily&version=' + previous.date);
+  await page.locator('.desktop-date').filter({hasText:previous.date}).waitFor();
+  assert.equal(await page.locator('.hr-story').count(), 0);
   await page.setViewportSize({width:1440,height:900});
   await page.clock.install();
-  state = {edition:null,status:{state:'pending'}};
+  state = {...emptyDay,status:{state:'pending'}};
   await page.goto(origin + '/studio#news');
   const frame = page.frameLocator('.ce-hot-frame');
   await frame.getByText(/本期更新已排队/).waitFor();
@@ -166,17 +206,18 @@ async function checkStatusDisplays(page) {
   const before = reads;
   await page.clock.fastForward(61000);
   assert.equal(reads, before, 'The hidden workbench should stop polling.');
-  state = {edition:null,status:{state:'running'}};
+  state = {...emptyDay,status:{state:'running'}};
   await page.locator('#studio-rail a[href="#news"]').click();
   await frame.getByText(/正在生成本期热点榜/).waitFor();
   assert.ok(reads > before, 'Returning to the workbench should reload the latest edition.');
   const due = await page.evaluate(() => Date.now() + 55000);
-  state = {edition:null,status:{state:'retry_wait',retry_at:new Date(due).toISOString()}};
+  state = {...emptyDay,status:{state:'retry_wait',retry_at:new Date(due).toISOString()}};
   await page.clock.fastForward(15000);
-  await frame.getByText(/本期暂未出榜/).waitFor();
-  state = {edition:null,status:{state:'published'}};
+  await frame.getByText(/将于北京时间.*重试|正在等待重试/).waitFor();
+  state = {...emptyDay,status:{state:'published'}};
   await page.clock.fastForward(41000);
-  await frame.getByText(/首期榜单尚未生成/).waitFor();
+  await frame.getByText(/将于北京时间.*重试|正在等待重试/).waitFor({state:'hidden'});
+  await frame.getByText(/今天的日榜尚未生成/).waitFor();
   await page.unroute(api);
 }
 
@@ -187,6 +228,7 @@ async function checkRemoteLifecycle(browser, errors) {
   let remoteStandalone = false;
   let reads = 0;
   let saves = 0;
+  let scheduleSaves = 0;
   let nextRanking;
   let nextBootstrap;
   let rejectDetail = false;
@@ -211,7 +253,7 @@ async function checkRemoteLifecycle(browser, errors) {
     };
   }
   await context.route(url =>
-    (url.pathname === '/news' && (url.searchParams.get('view') === 'hot' || (remoteStandalone && !url.search))) ||
+    (url.pathname === '/news' && (url.searchParams.get('view') === 'hot' || remoteStandalone)) ||
     (remoteStudio && url.pathname === '/studio'),
     async route => {
     const response = await route.fetch();
@@ -235,7 +277,7 @@ async function checkRemoteLifecycle(browser, errors) {
         await waiting.wait(route);
         return;
       }
-    } else if (pathname.startsWith('/api/workspace/news/hot/') && rejectDetail) {
+    } else if (pathname.includes('/events/') && rejectDetail) {
       await route.fulfill({status:403,json:{error:'synthetic_context_rejected'}});
       return;
     } else if (pathname === '/api/bootstrap' && nextBootstrap) {
@@ -245,6 +287,8 @@ async function checkRemoteLifecycle(browser, errors) {
       return;
     } else if (pathname === '/api/workspace/news/settings' && route.request().method() === 'POST') {
       saves++;
+    } else if (pathname === '/api/workspace/news/hot/schedule' && route.request().method() === 'POST') {
+      scheduleSaves++;
     }
     await forward(route);
   });
@@ -337,6 +381,7 @@ async function checkRemoteLifecycle(browser, errors) {
     await frame.getByRole('alertdialog', {name:'工作区登录状态已失效'}).waitFor();
     assert.equal(await dialog.count(), 0);
     assert.equal(saves, 0);
+    assert.equal(scheduleSaves, 0);
     await page.screenshot({path:path.join(output,'synthetic-remote-retired.png')});
     await second.close();
 
@@ -357,6 +402,30 @@ async function checkRemoteLifecycle(browser, errors) {
     assert.equal(saved.request().headers()['x-session-csrf'], csrf);
     assert.equal(saves, 1);
     await dialog.waitFor({state:'hidden'});
+    const scheduleBefore = await (await page.request.get(scheduleApi, {headers})).json();
+    await frame.getByRole('button', {name:'调整时间', exact:true}).click();
+    const timeDialog = frame.getByRole('dialog');
+    await timeDialog.getByRole('heading', {name:'调整日榜时间', exact:true}).waitFor();
+    const clockField = await verifyScheduleField(timeDialog, scheduleBefore);
+    const time = scheduleBefore.time === '07:42' ? '08:12' : '07:42';
+    await clockField.fill(time);
+    const tokenResponse = page.waitForResponse(response =>
+      response.url() === origin + '/api/bootstrap' && response.frame().url().startsWith(origin + embedded));
+    const schedulePost = page.waitForResponse(response => response.url() === scheduleApi && response.request().method() === 'POST');
+    await timeDialog.getByRole('button', {name:'保存时间', exact:true}).click();
+    const savedTime = await schedulePost;
+    assert.equal(savedTime.status(), 200);
+    assert.equal(savedTime.request().headers()['x-session-csrf'], (await (await tokenResponse).json()).csrf_token);
+    assert.deepEqual(savedTime.request().postDataJSON(), {revision:scheduleBefore.revision,time});
+    const plan = await savedTime.json();
+    assert.equal(plan.time, time);
+    assert.ok(plan.revision > scheduleBefore.revision);
+    await timeDialog.getByText(/已保存/).waitFor();
+    await verifyScheduleField(timeDialog, plan);
+    await timeDialog.getByRole('button', {name:'完成', exact:true}).click();
+    await frame.getByText('每天 ' + time + ' 出榜（北京时间）', {exact:true}).waitFor();
+    assert.equal(scheduleSaves, 1);
+    assert.equal(saves, 1, 'Saving the daily time must not rewrite source settings.');
     const accountTab = await context.newPage();
     await accountTab.goto(origin + '/hot');
     await accountTab.evaluate(() => localStorage.setItem('ce.remote.session-change','synthetic-next-account-change'));
@@ -367,19 +436,20 @@ async function checkRemoteLifecycle(browser, errors) {
     const standalone = accountTab.locator('#hot-list .hr-story').first();
     await standalone.waitFor();
     const event = await standalone.getAttribute('href');
-    assert.match(event, /^\/news\?embedded=1&view=hot&event=[0-9a-f]{24}$/);
+    const {current_daily:edition} = await (await page.request.get(api, {headers})).json();
+    verifyVersionLink(event, 'daily', edition.version || edition.date, edition.stories[0].id);
     await standalone.click();
     await accountTab.waitForURL(origin + event);
     await accountTab.locator('.hs-report').first().waitFor();
     assert.equal(await accountTab.locator('html[data-hot-embedded]').count(), 0);
     const back = accountTab.locator('.hs-crumb a');
-    assert.equal(await back.getAttribute('href'), '/news');
+    verifyVersionLink(await back.getAttribute('href'), 'daily', edition.version || edition.date);
     await back.click();
-    await accountTab.waitForURL(origin + '/news');
     await standalone.waitFor();
     return {fixture:true,checks:['hidden request cancellation and one resumed read','pagehide/pageshow persisted events',
       '401 ranking and 403 detail retirement','storage event cancellation before settings writes',
-      'scoped preferences and successful bootstrap/CSRF settings save','iframe removed on parent credential retirement',
+      'scoped preferences and successful bootstrap/CSRF settings save','separate remote schedule save with CSRF and a new revision',
+      'iframe removed on parent credential retirement',
       'remote standalone detail returns to the canonical top-level ranking']};
   } finally {
     await context.close();

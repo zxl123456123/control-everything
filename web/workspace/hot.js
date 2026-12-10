@@ -9,8 +9,15 @@
   const embedded = page.hasAttribute("data-hot-embedded") && (!daily || window.top !== window);
   if (daily && !embedded) page.removeAttribute("data-hot-embedded");
   const embeddedRanking = "/news?embedded=1&view=hot";
-  window.hotPagePath = (id) => {
+  window.hotPagePath = (id, kind = page.dataset.hotKind, version = page.dataset.hotVersion) => {
     if (daily) {
+      if (kind && version) {
+        const query = new URLSearchParams(embedded ? "embedded=1&view=hot" : "");
+        query.set("kind", kind);
+        query.set("version", version);
+        if (id) query.set("event", id);
+        return "/news?" + query;
+      }
       if (!id) return embedded ? embeddedRanking : "/news";
       if (embedded || window.CERemoteContext?.context) return embeddedRanking + "&event=" + encodeURIComponent(id);
       return "/hot/story/" + encodeURIComponent(id);
@@ -97,17 +104,28 @@
     });
   }
   if (studio) {
-    const observer = new MutationObserver(applyTheme);
-    function followStudioTheme() {
-      observer.observe(studio, { attributes: true, attributeFilter: ["data-theme"] });
+    const parentRoot = studio.ownerDocument.documentElement;
+    const media = ["(prefers-reduced-transparency: reduce)", "(forced-colors: active)"].map(q => matchMedia(q));
+    function syncMaterial() {
       applyTheme();
+      const style = studio.ownerDocument.defaultView.getComputedStyle(studio);
+      const tokens = {panel:"--ce-panel", ink:"--ce-text", muted:style.getPropertyValue("--ce-news-muted").trim() ? "--ce-news-muted" : "--ce-sub", line:"--ce-line",
+        selected:"--ce-soft", control:"--ce-workbench-control", ring:"--ce-ring", accent:"--ce-primary"};
+      for (const [role, name] of Object.entries(tokens)) {
+        const value = style.getPropertyValue(name).trim();
+        if (value) page.style.setProperty("--hot-studio-" + role, value);
+      }
     }
-    followStudioTheme();
-    window.addEventListener("pagehide", () => observer.disconnect());
-    window.addEventListener("pageshow", () => {
-      if (window.CERemoteContext?.active !== false) followStudioTheme();
+    const observer = new MutationObserver(syncMaterial);
+    window.HotDaily.watchActivity(state => {
+      observer.disconnect();
+      for (const query of media) query.removeEventListener("change", syncMaterial);
+      if (state !== "visible") return;
+      observer.observe(studio, {attributes:true, attributeFilter:["data-theme", "data-news-active", "style"]});
+      observer.observe(parentRoot, {attributes:true, attributeFilter:["data-ce-native-backdrop", "class", "style"]});
+      for (const query of media) query.addEventListener("change", syncMaterial);
+      syncMaterial();
     });
-    window.CERemoteContext?.onInactive(() => observer.disconnect());
   } else {
     applyTheme();
     darkMode.addEventListener("change", applyTheme);
@@ -253,10 +271,11 @@
         if (pending !== controller || !window.HotDaily.isVisible()) return;
         window.renderHotStory(root, story, detail);
         loaded = true;
-      } catch {
+      } catch (error) {
         if (pending !== controller || !window.HotDaily.isVisible()) return;
         const heading = document.createElement("h1");
-        heading.textContent = "事件详情暂时无法加载";
+        heading.textContent = error.status === 404 && page.dataset.hotVersion
+          ? "这版热点已过期，或该事件不在此版中" : "事件详情暂时无法加载";
         const back = document.createElement("a");
         back.href = window.hotPagePath();
         back.textContent = "返回热点榜";
