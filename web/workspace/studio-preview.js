@@ -463,7 +463,15 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       const next = await client.snapshot();
       if (disposed || current !== request) return;
       state = next; lastRead = Date.now(); refreshMessage = ''; loadFailure = '';
-      const summarizeProject = project => ({ id: project.id, name: project.name, directory: project.directories?.find(row => row.id === 'main')?.path || project.root });
+      const summarizeProject = project => {
+        const directories = project.directories || [];
+        const additional = directories.filter(row => row.id !== 'main').map(row => [row.id, row.path]);
+        return {
+          id: project.id, name: project.name,
+          directory: directories.find(row => row.id === 'main')?.path || project.root,
+          ...(additional.length ? { additionalDirectoriesKey: JSON.stringify(additional) } : {}),
+        };
+      };
       onProjects(projects().filter(project => !project.archived).map(summarizeProject), {
         archived: projects().filter(project => project.archived).map(summarizeProject) });
       render();

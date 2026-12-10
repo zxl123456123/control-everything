@@ -203,7 +203,8 @@ def _project(workspace, identity):
     directory = next((row["path"] for row in project.get("directories", []) if row["id"] == "main"), None)
     if not directory:
         raise ProfileError("project_directory_unavailable", status=409)
-    return {"id": project["id"], "name": project["name"], "directory": directory, "updated_at": project.get("updated_at")}
+    return {"id": project["id"], "name": project["name"], "directory": directory,
+            "directories": project["directories"], "updated_at": project.get("updated_at")}
 
 
 def _material_scope(handler, body):
@@ -314,7 +315,10 @@ def handle_post(handler, path):
             refresh = handler.server.__dict__.get("refresh_workspace_roots")
             if refresh:
                 refresh()
-            result = manager.bootstrap(project["id"], project["name"], project["directory"], **({"remote": True} if is_remote else {}))
+            options = {"remote": True} if is_remote else {}
+            if len(project["directories"]) > 1:
+                options["directories"] = project["directories"]
+            result = manager.bootstrap(project["id"], project["name"], project["directory"], **options)
             if _project(handler.server.workspace, project["id"]) != project:
                 raise ProfileError("project_directory_changed", status=409)
             response = {"project": {"id": project["id"], "name": project["name"]},

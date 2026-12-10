@@ -39,6 +39,7 @@ class RuntimeConfig:
     platform_installation_id: str | None = None
     inherit_host_environment: bool = False
     credential_root: Path | None = None
+    bound_repository_paths: tuple[Path, ...] = ()
 
 
 def safe_path(value):
@@ -447,17 +448,21 @@ class WorkbenchRuntime:
             raise WorkbenchUnavailable("runtime_protocol_error")
         return reply["result"]
 
+    def _installation_identity(self):
+        try:
+            installation = read_json(self.config.data_root / 'state/host-installation.json', 4096)['installationId']
+            environment = str(uuid.uuid5(uuid.NAMESPACE_URL, 'control-everything:workbench:' + str(uuid.UUID(installation))))
+            return installation, environment
+        except (KeyError, ValueError, OSError, TypeError):
+            raise WorkbenchUnavailable('runtime_identity_mismatch') from None
+
     def inspect_repo(self, environment_id, runtime_id, repo_id):
         """Read an existing native repo from this owned runtime, without creating an offer."""
         with self._lock:
             if not self.ready:
                 raise WorkbenchUnavailable()
             metadata, _, _, _ = self._read_identity()
-            try:
-                installation = read_json(self.config.data_root / 'state/host-installation.json', 4096)['installationId']
-                environment = str(uuid.uuid5(uuid.NAMESPACE_URL, 'control-everything:workbench:' + str(uuid.UUID(installation))))
-            except (KeyError, ValueError, OSError, TypeError):
-                raise WorkbenchUnavailable('runtime_identity_mismatch') from None
+            _, environment = self._installation_identity()
             if environment_id != environment or runtime_id != metadata['runtimeId']:
                 raise WorkbenchUnavailable('runtime_identity_mismatch')
             reply = self._rpc('repo.list', {})
@@ -517,31 +522,67 @@ class WorkbenchRuntime:
             info = tree.stat()
             return tree, (instance['nonce'], row.get('instanceId'), info.st_dev, info.st_ino)
 
-    def bootstrap(self, project_id, project_name, directory, *, remote=False):
+    def _open_bound_repo(self, path, name, repos, hosts, *, primary):
+        def owned(row):
+            return row.get('connectionId') is None and row.get('executionHostId') in hosts
+
+        matches = [row for row in repos if owned(row) and isinstance(row.get('path'), str)
+                   and Path(row['path']) == path]
+        if len(matches) > 1:
+            raise WorkbenchUnavailable("project_directory_mismatch")
+        if matches:
+            repo = matches[0]
+        else:
+            kind = "git" if not primary or (path / ".git").exists() else "folder"
+            reply = self._rpc("repo.add", {"path": str(path), "displayName": name, "kind": kind})
+            repo = reply.get("repo") if isinstance(reply, dict) else None
+        if (not isinstance(repo, dict) or not isinstance(repo.get('id'), str) or not repo['id'] or not owned(repo)
+                or not isinstance(repo.get('path'), str) or safe_path(repo['path']) != path):
+            raise WorkbenchUnavailable("project_directory_mismatch")
+        if primary and matches and repo.get("displayName") != name:
+            # The platform owns the primary repo name; preserve its sessions and member repo names.
+            updated = self._rpc("repo.update", {"repo": "id:" + repo["id"], "updates": {"displayName": name}})["repo"]
+            if updated.get('id') != repo['id'] or not owned(updated) or safe_path(updated['path']) != path:
+                raise WorkbenchUnavailable("project_directory_mismatch")
+        return repo
+
+    def _repository_bindings(self, directories, primary_repo, repos, hosts, roots):
+        members = []
+        for directory in directories:
+            raw_path = Path(directory['path'])
+            member = {'bindingId': directory['id'], 'name': raw_path.name or str(raw_path)}
+            members.append(member)
+            try:
+                path = safe_path(raw_path)
+                if path not in self.config.bound_repository_paths and not any(path.is_relative_to(root) for root in roots):
+                    continue
+                if not path.is_dir() or not safe_path(path / '.git').exists():
+                    continue
+                repo = primary_repo if directory['id'] == 'main' else self._open_bound_repo(
+                    path, member['name'], repos, hosts, primary=False)
+                if repo.get('kind', 'git') == 'git':
+                    member['repoId'] = repo['id']
+            except (WorkbenchUnavailable, OSError):
+                # Preserve this binding as unavailable while the other repositories load.
+                continue
+        return members
+
+    def bootstrap(self, project_id, project_name, directory, *, directories=(), remote=False):
         with self._lock:
             path = safe_path(directory)
             roots = tuple(safe_path(value) for value in self.config.allowed_workspace_roots)
             if not path.is_dir() or not any(path == root or path.is_relative_to(root) for root in roots):
                 raise WorkbenchUnavailable("project_directory_not_allowed")
             repos = self._rpc("repo.list", {})["repos"]
-            matches = [repo for repo in repos if repo.get("path") and Path(repo["path"]).resolve() == path]
-            if len(matches) > 1:
-                raise WorkbenchUnavailable("project_directory_mismatch")
-            if matches:
-                repo = matches[0]
-            else:
-                # Keep the registered directory as the project boundary, including non-Git folders.
-                kind = "git" if (path / ".git").exists() else "folder"
-                repo = self._rpc("repo.add", {"path": str(path), "displayName": str(project_name), "kind": kind})["repo"]
-            if not repo.get("id") or safe_path(repo["path"]) != path:
-                raise WorkbenchUnavailable("project_directory_mismatch")
-            if matches and repo.get("displayName") != str(project_name):
-                # The platform owns the project name; preserve the native repo and its sessions.
-                repo = self._rpc("repo.update", {"repo": "id:" + repo["id"],
-                                 "updates": {"displayName": str(project_name)}})["repo"]
+            _, environment = self._installation_identity()
+            hosts = (None, 'local', 'runtime:' + environment)
+            repo = self._open_bound_repo(path, str(project_name), repos, hosts, primary=True)
             self._rpc("worktree.list", {"repo": "id:" + repo["id"]})
+            target = {"repoId": repo["id"]}
+            if len(directories) > 1:
+                target["repositories"] = self._repository_bindings(directories, repo, repos, hosts, roots)
             result = self._bootstrap_runtime("Platform Web " + str(project_id), remote=remote)
-            return {**result, "target": {"repoId": repo["id"]}}
+            return {**result, "target": target}
 
     def bootstrap_runtime(self, *, remote=False):
         with self._lock:
@@ -558,10 +599,9 @@ class WorkbenchRuntime:
                     or not offer.get("deviceToken") or not offer.get("pairedDeviceId")
                     or paired.get("deviceId") != offer["pairedDeviceId"]):
                 raise WorkbenchUnavailable("runtime_protocol_error")
-            installation = read_json(self.config.data_root / "state/host-installation.json", 4096)["installationId"]
+            installation, environment = self._installation_identity()
             if offer.get("hostDescriptor", {}).get("installationId") != installation:
                 raise WorkbenchUnavailable("runtime_identity_mismatch")
-            environment = str(uuid.uuid5(uuid.NAMESPACE_URL, "control-everything:workbench:" + str(uuid.UUID(installation))))
         except (WorkbenchUnavailable, ValueError, KeyError, OSError):
             if paired.get("deviceId"):
                 self._rpc("platform.revokeDevice", {"deviceId": paired["deviceId"]})

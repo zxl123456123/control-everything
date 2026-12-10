@@ -42,6 +42,10 @@ vi.mock('./platform-project-bootstrap', () => ({
   createPlatformEnvironment: (value: unknown) => value
 }))
 vi.mock('./web-preload-api', () => ({ installWebPreloadApi: vi.fn() }))
+vi.mock('./PlatformRepositoryOverview', () => ({
+  default: ({ data }: { data: PlatformProjectBootstrap }) =>
+    <div aria-label="Project repositories">{data.target.repositories?.map(repo => repo.name).join(', ')}</div>
+}))
 vi.mock('../store', () => ({ useAppStore: { getState: () => ({ openModal: fixture.openModal }) } }))
 vi.mock('./platform-project-actions', () => ({ setPlatformProjectActionHost: fixture.setActionHost }))
 vi.mock('./preload-api/web-runtime-session', () => ({ webRuntimeState: {}, manuallyDisconnectedEnvironmentIds: new Set() }))
@@ -284,6 +288,19 @@ it('keeps the focused native name input and its newer draft while a saved name i
   expect(screen.getByRole('textbox', { name: 'Native name draft' })).toBe(input)
   expect(view.container.querySelector('.platform-project-content')!.hasAttribute('hidden')).toBe(false)
   expect(fixture.load).toHaveBeenCalledTimes(1)
+})
+
+it('retires the repository overview immediately when a secondary binding changes', async () => {
+  const membership = [{ bindingId: 'main', name: 'Frontend', repoId: 'repo-a' },
+    { bindingId: 'service', name: 'Service', repoId: 'repo-b' }]
+  fixture.load.mockResolvedValue({ ...bootstrap(), target: { repoId: 'repo-a', repositories: membership } })
+  render(<PlatformProjectEntry />)
+  publish([{ ...project, additionalDirectoriesKey: 'service-v1' }])
+  expect((await screen.findByLabelText('Project repositories')).textContent).toBe('Frontend, Service')
+  fixture.load.mockImplementation(() => new Promise(() => {}))
+  publish([{ ...project, additionalDirectoriesKey: 'service-v2' }])
+  expect(screen.queryByLabelText('Project repositories')).toBeNull()
+  expect(fixture.load).toHaveBeenCalledTimes(2)
 })
 
 it.each(['directory', 'archive'])(

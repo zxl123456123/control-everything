@@ -190,6 +190,31 @@ it.each(['empty', 'disconnected', 'activation'] as const)('keeps %s recovery rea
   expect(screen.queryByRole('button')).toBeNull()
 })
 
+it('keeps secondary navigation in the read-only project scope and rejects the same tree ID on a different host', () => {
+  const multi = { ...data, target: { ...data.target, repositories: [
+    { bindingId: 'main', name: 'Frontend', repoId: 'repo-a' },
+    { bindingId: 'service', name: 'Service', repoId: 'repo-b' }
+  ] } }
+  fixture.state.repos.push({ id: 'repo-b', executionHostId: 'runtime:env-a', path: 'C:/example/service' })
+  fixture.state.worktrees = { 'repo-a': [worktree], 'repo-b': [
+    { ...worktree, id: 'tree-b', repoId: 'repo-b', path: 'C:/example/service' }
+  ] }
+  fixture.activate.mockReturnValue(true)
+  fixture.state.activeWorkspaceExecutionHostId = 'runtime:env-a'
+  fixture.state.activeWorktreeId = 'main'
+  const props = { data: multi, projects, active: true, onSelection: vi.fn() }
+  const view = render(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith('p-one')
+  fixture.state.activeWorktreeId = 'tree-b'
+  view.rerender(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith(null, 'p-one')
+  expect(screen.getByText('目录：C:/example/service')).toBeTruthy()
+  fixture.state.activeWorkspaceExecutionHostId = 'runtime:other'
+  view.rerender(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith(null)
+  expect(screen.queryByText('目录：C:/example/service')).toBeNull()
+})
+
 it('reports source navigation ready without activating or waking a workspace', () => {
   fixture.state.worktrees = { 'repo-a': [worktree] }
   const onReady = vi.fn(), onSelection = vi.fn()

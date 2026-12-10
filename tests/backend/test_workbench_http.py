@@ -99,6 +99,23 @@ class WorkbenchHTTPTests(unittest.TestCase):
         self.assertNotIn("authToken", json.dumps(value))
         self.assertEqual(value["returnUrl"], "/studio#project/" + self.project["id"])
 
+    def test_bootstrap_uses_server_bindings_and_rechecks_secondary_directory(self):
+        bindings = [*self.project['directories'], {'id': 'd-' + 'b' * 32, 'path': str(self.root / 'service')}]
+        current = {**self.project, 'directories': bindings}
+        self.workspace.registered_projects = Mock(return_value=[current])
+        result = self.runtime.bootstrap.return_value
+        result['target']['repositories'] = [{'bindingId': 'main', 'name': 'repo', 'repoId': 'fixture-repo'},
+                                            {'bindingId': bindings[1]['id'], 'name': 'service', 'repoId': 'repo-b'}]
+        request = {'project_id': self.project['id']}
+        status, response = self.request("/api/workbench/bootstrap", "POST", request)
+        self.assertEqual((status, response['target']), (200, result['target']))
+        self.runtime.bootstrap.assert_called_once_with(current['id'], current['name'], bindings[0]['path'], directories=bindings)
+        changed = {**current, 'directories': [bindings[0], {**bindings[1], 'path': str(self.root / 'replacement')}]}
+        self.workspace.registered_projects.side_effect = [[current], [changed]]
+        status, response = self.request("/api/workbench/bootstrap", "POST", request)
+        self.assertEqual((status, response['reason']), (409, 'project_directory_changed'))
+        self.runtime.discard_bootstrap.assert_called_once_with(result)
+
     def native_adopt_fixture(self, directory=None):
         body = {'environment_id': '60a8f814-a084-44de-923e-b920354aef21',
                 'runtime_id': 'runtime-fixture', 'repo_id': 'native-repo'}

@@ -375,13 +375,15 @@ class DesktopAssemblyTests(unittest.TestCase):
         desktop.server.workspace.registered_projects.return_value = []
         desktop.refresh_workspace_roots()
         self.assertEqual(desktop.runtime.config.allowed_workspace_roots, ())
+        self.assertEqual(desktop.runtime.config.bound_repository_paths, ())
         project = root / 'project'; project.mkdir()
+        service = root / 'service'
         desktop.server.workspace.registered_projects.return_value = [
-            {'directories':[{'id':'main','path':str(project)}]},
-            {'archived':True,'directories':[{'id':'main','path':str(root)}]},
-            {'directories':[{'id':'other','path':str(root)}]}]
+            {'directories':[{'id':'main','path':str(project)}, {'id':'secondary','path':str(service)}]},
+            {'archived':True,'directories':[{'id':'main','path':str(root)}, {'id':'secondary','path':str(root)}]}]
         desktop.refresh_workspace_roots()
         self.assertEqual(desktop.runtime.config.allowed_workspace_roots, (project.resolve(),))
+        self.assertEqual(desktop.runtime.config.bound_repository_paths, (service,))
         desktop.runtime.close.assert_not_called()
         desktop.runtime.start.assert_not_called()
         desktop.server.workspace.registered_projects.return_value = [{'directories':[{'id':'main','path':'relative'}]}]

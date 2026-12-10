@@ -123,7 +123,8 @@ class WorkbenchRuntimeTests(unittest.TestCase):
         if method == 'repo.list':
             return {'repos': self.repos}
         if method == 'repo.add':
-            repo = {'id': 'repo-id', 'path': params['path'], 'displayName': params['displayName']}
+            repo = {'id': 'repo-id' if not self.repos else f'repo-{len(self.repos) + 1}',
+                    'path': params['path'], 'displayName': params['displayName'], 'kind': params['kind']}
             self.repos.append(repo)
             return {'repo': repo}
         if method == 'repo.update':
@@ -465,6 +466,62 @@ class WorkbenchRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(WorkbenchUnavailable, 'project_directory_not_allowed'):
             self.manager.bootstrap('project', 'Demo', self.root)
         self.assertEqual(self.rpc_calls, [])
+
+    def test_multiple_bindings_register_and_reuse_each_git_root_on_its_owner(self):
+        service = self.root / 'service'
+        service.mkdir()
+        for path in (self.repo, service):
+            (path / '.git').mkdir()
+        self.repos.append({'id': 'remote', 'path': str(service), 'displayName': 'Remote',
+                           'connectionId': 'ssh-host', 'kind': 'git'})
+        self.manager.config = replace(self.config, bound_repository_paths=(service,))
+        bindings = [{'id': 'main', 'path': str(self.repo)}, {'id': 'secondary', 'path': str(service)}]
+        self.start()
+        target = self.manager.bootstrap('project', 'Demo', self.repo, directories=bindings)['target']
+        primary_id, member_id = (row['id'] for row in self.repos[1:])
+        self.assertNotEqual(primary_id, member_id)
+        self.assertEqual(target, {'repoId': primary_id, 'repositories': [
+            {'bindingId': 'main', 'name': self.repo.name, 'repoId': primary_id},
+            {'bindingId': 'secondary', 'name': 'service', 'repoId': member_id}]})
+        self.assertEqual(self.repos[0]['displayName'], 'Remote')
+        self.repos[2]['displayName'] = 'Native display name'
+        self.rpc_calls.clear()
+        self.assertEqual(self.manager.bootstrap('project', 'Demo', self.repo, directories=bindings)['target'], target)
+        self.assertEqual([method for method, _ in self.rpc_calls], ['repo.list', 'worktree.list', 'platform.bootstrapDevice'])
+        self.assertEqual(self.repos[2]['displayName'], 'Native display name')
+        # A secondary binding is only valid for reading that exact member.
+        with self.assertRaisesRegex(WorkbenchUnavailable, 'project_directory_not_allowed'):
+            self.manager.bootstrap('other-project', 'Other', service)
+
+    def test_unavailable_members_do_not_hide_healthy_bindings(self):
+        (self.repo / '.git').mkdir()
+        plain = self.repo.parent / 'plain'
+        plain.mkdir()
+        denied = self.root / 'outside'
+        (denied / '.git').mkdir(parents=True)
+        unavailable = [plain, self.repo.parent / 'missing', denied]
+        bindings = [{'id': 'main', 'path': str(self.repo)}]
+        bindings.extend({'id': path.name, 'path': str(path)} for path in unavailable)
+        self.start()
+        members = self.manager.bootstrap('project', 'Demo', self.repo, directories=bindings)['target']['repositories']
+        self.assertEqual(members[0]['repoId'], 'repo-id')
+        self.assertEqual(members[1:], [{'bindingId': path.name, 'name': path.name} for path in unavailable])
+        self.assertEqual([args['path'] for method, args in self.rpc_calls if method == 'repo.add'], [str(self.repo)])
+
+    def test_member_registration_checks_returned_path_kind_and_owner(self):
+        service = self.repo.parent / 'service'
+        (service / '.git').mkdir(parents=True)
+        bindings = [{'id': 'main', 'path': str(self.repo)}, {'id': 'secondary', 'path': str(service)}]
+        self.start()
+        base = {'id': 'b', 'path': str(service), 'kind': 'git'}
+        for overrides in ({'path': str(self.repo)}, {'kind': 'folder'}, {'executionHostId': 'runtime:other'}):
+            def reply(method, params):
+                if method == 'repo.add' and params['path'] == str(service):
+                    return {'repo': {**base, **overrides}}
+                return self.rpc(method, params)
+            with self.subTest(overrides=overrides), patch.object(self.manager, '_owner_call', side_effect=reply):
+                target = self.manager.bootstrap('project', 'Demo', self.repo, directories=bindings)['target']
+                self.assertEqual(target['repositories'][1], {'bindingId': 'secondary', 'name': 'service'})
 
     def test_bootstrap_opens_plain_project_directory_as_folder(self):
         self.start()

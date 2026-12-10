@@ -47,6 +47,7 @@ class Desktop:
 
     def refresh_workspace_roots(self):
         roots = []
+        repository_paths = []
         for project in self.server.workspace.registered_projects():
             if project.get('archived') or project.get('binding_available') is False:
                 continue
@@ -55,7 +56,11 @@ class Desktop:
                     path = safe_path(directory['path'])
                     if path.is_dir():
                         roots.append(path)
-        self.runtime.config = replace(self.runtime.config, allowed_workspace_roots=tuple(roots))
+                else:
+                    # The overview validates each binding when it opens that repository.
+                    repository_paths.append(Path(directory['path']))
+        self.runtime.config = replace(self.runtime.config, allowed_workspace_roots=tuple(roots),
+                                      bound_repository_paths=tuple(repository_paths))
 
     def configure_runtime(self):
         access = self.connector.remote_access if self.connector else None
