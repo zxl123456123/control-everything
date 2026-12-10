@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 from .news_article import cover_image_url
 from .news_hot_covers import feed_cover
 from .news_parse import safe_news_url
+from .news_schedule import HotSchedule, load_hot_schedule
 
 BEIJING = ZoneInfo('Asia/Shanghai')
 WINDOW = timedelta(hours=48)
@@ -242,11 +243,7 @@ def _article_quality(report):
     return _primary(report), min(len(report['summary']), 220), report['activityAt'], report['url']
 
 
-def _stories(db, items, now):
-    groups, features = defaultdict(list), defaultdict(list)
-    snapshot = db.execute('SELECT url_key, event_id, body FROM reports WHERE activity BETWEEN ? AND ? ORDER BY url_key',
-                          ((now - WINDOW).isoformat(), now.isoformat()))
-    prior = {key: (group, json.loads(raw)) for key, group, raw in snapshot}
+def _candidates(items, now):
     candidates = {}
     for item in items:
         result = _report(item, now)
@@ -254,15 +251,20 @@ def _stories(db, items, now):
             key, report = result
             if key not in candidates or _article_quality(report) > _article_quality(candidates[key]):
                 candidates[key] = report
+    return candidates
+
+
+def _group_reports(candidates, prior, already_registered):
+    groups, features = defaultdict(list), defaultdict(list)
+    assignments = {}
     index = _CandidateIndex({**candidates, **{key: report for key, (_, report) in prior.items()}})
     for key, (group, report) in prior.items():
         shape = _features(report['title'])
         groups[group].append(report)
         features[group].append(shape)
         index.add(group, key, shape, index.vector(key))
-    active = set()
     for key, report in sorted(candidates.items()):
-        if db.execute('SELECT 1 FROM reports WHERE url_key=?', (key,)).fetchone():
+        if key in already_registered:
             continue
         shape = _features(report['title'])
         vector = index.vector(key)
@@ -271,10 +273,11 @@ def _stories(db, items, now):
         groups[event_id].append(report)
         features[event_id].append(shape)
         index.add(event_id, key, shape, vector)
-        active.add(event_id)
-        db.execute('INSERT INTO reports VALUES (?, ?, ?, ?)',
-                   (key, event_id, report['activityAt'], json.dumps(report, ensure_ascii=False)))
+        assignments[key] = event_id
+    return groups, assignments
 
+
+def _rank(groups, active, now):
     ranked = []
     for event_id in active:
         reports = sorted(groups[event_id], key=lambda r: (r['activityAt'], r['url']), reverse=True)
@@ -292,12 +295,84 @@ def _stories(db, items, now):
     return sorted(ranked, key=lambda s: (-s['score'], -_utc(s['reports'][0]['activityAt']).timestamp(), s['id']))[:10]
 
 
-def _edition(db):
-    row = db.execute('SELECT day, stamp FROM editions ORDER BY day DESC LIMIT 1').fetchone()
+def _stories(db, items, now):
+    snapshot = db.execute('SELECT url_key, event_id, body FROM reports WHERE activity BETWEEN ? AND ? ORDER BY url_key',
+                          ((now - WINDOW).isoformat(), now.isoformat()))
+    prior = {key: (group, json.loads(raw)) for key, group, raw in snapshot}
+    candidates = _candidates(items, now)
+    registered = {key for key in candidates if db.execute(
+        'SELECT 1 FROM reports WHERE url_key=?', (key,)).fetchone()}
+    groups, new = _group_reports(candidates, prior, registered)
+    for key, event_id in new.items():
+        report = candidates[key]
+        db.execute('INSERT INTO reports VALUES (?, ?, ?, ?)',
+                   (key, event_id, report['activityAt'], json.dumps(report, ensure_ascii=False)))
+    return _rank(groups, set(new.values()), now)
+
+
+def _live_details(db, stories, now):
+    for item in stories:
+        item['history'] = []
+        reports = sorted(item['reports'], key=lambda r: r['url'] != item['representative']['url'])
+        allowed_urls = {r['url'] for r in reports}
+        item['cover'] = next(({'source_url': r['url'], 'url': r['cover_candidate']}
+                              for r in reports if r.get('cover_candidate')), None)
+        if db is None:
+            continue
+        rows = db.execute('SELECT r.day,r.score,r.body FROM ranking r JOIN editions e ON e.day=r.day '
+                          'WHERE r.event_id=? AND e.stamp<=? ORDER BY r.day DESC LIMIT 30',
+                          (item['id'], now.isoformat()))
+        for day, score, body in rows:
+            item['history'].append({'date': day, 'score': score})
+            if item['cover'] is None:
+                prior = json.loads(body).get('cover')
+                if prior and prior['source_url'] in allowed_urls and cover_image_url(prior['url'], prior['source_url']):
+                    item['cover'] = prior
+        item['history'].reverse()
+    return stories
+
+
+def live_stories(root, items, now):
+    """Use approved reports for scores and details, and official records only for identity and history."""
+    now = now.astimezone(timezone.utc)
+    candidates = _candidates(items, now)
+
+    def known_groups(db):
+        prior = {}
+        for key, report in sorted(candidates.items()):
+            row = db.execute('SELECT event_id FROM reports WHERE url_key=?', (key,)).fetchone()
+            if row:
+                prior[key] = row[0], report
+        return prior
+
+    prior = _read(root, known_groups) or {}
+    groups, assigned = _group_reports(candidates, prior, prior)
+    assigned.update({key: group for key, (group, _) in prior.items()})
+    stories = _rank(groups, set(assigned.values()), now)
+    filled = _read(root, lambda db: _live_details(db, stories, now))
+    return _live_details(None, stories, now) if filled is None else filled
+
+
+def _edition(db, day=None):
+    if day is None:
+        row = db.execute('SELECT day, stamp FROM editions ORDER BY day DESC LIMIT 1').fetchone()
+    else:
+        row = db.execute('SELECT day, stamp FROM editions WHERE day=?', (day,)).fetchone()
     if not row:
         return None
+    bounds = _edition_bounds(db, row[0])
     stories = db.execute('SELECT body FROM ranking WHERE day=? ORDER BY position', (row[0],))
-    return {'date': row[0], 'generated_at': row[1], 'stories': [json.loads(s[0]) for s in stories]}
+    return {'date': row[0], 'version': row[0], 'generated_at': row[1], 'window_start': bounds[0],
+            'as_of': bounds[1], 'stories': [json.loads(s[0]) for s in stories]}
+
+
+def _edition_bounds(db, day):
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edition_windows'").fetchone():
+        bounds = db.execute('SELECT window_start, cutoff FROM edition_windows WHERE day=?', (day,)).fetchone()
+        if bounds is not None:
+            return bounds
+    # Editions written before editable schedules always used the original Beijing cutoff.
+    return tuple(t.astimezone(timezone.utc).isoformat() for t in HotSchedule().window(datetime.fromisoformat(day).date()))
 
 
 def _read(root, fn, *, timeout=5):
@@ -305,6 +380,7 @@ def _read(root, fn, *, timeout=5):
     if not path.is_file():
         return None
     with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=timeout)) as db:
+        db.execute('BEGIN')
         if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='editions'").fetchone():
             return None
         return fn(db)
@@ -313,6 +389,38 @@ def _read(root, fn, *, timeout=5):
 def current(root, *, timeout=5):
     """Read the last completed edition, including a successfully published empty edition."""
     return _read(root, _edition, timeout=timeout)
+
+
+def edition(root, day):
+    return _read(root, lambda db: _edition(db, day))
+
+
+def publication_schedule(root):
+    plan = load_hot_schedule(root)
+    if plan.first_day is None:
+        return plan
+
+    def reconcile(db):
+        row = db.execute('SELECT day FROM editions ORDER BY day DESC LIMIT 1').fetchone()
+        if row is None:
+            return plan
+        day = datetime.fromisoformat(row[0]).date()
+        if day < plan.previous_cutoff.astimezone(BEIJING).date():
+            return plan
+        # A downgraded writer can seal a day at its old cutoff without changing the settings file.
+        cutoff = datetime.fromisoformat(_edition_bounds(db, row[0])[1])
+        first = max(plan.first_day, day + timedelta(days=1))
+        return HotSchedule(plan.time, plan.revision, first, cutoff)
+
+    return _read(root, reconcile) or plan
+
+
+def read_hot_schedule(root, now):
+    return publication_schedule(root).snapshot(now)
+
+
+def last_nonempty_date(root):
+    return _read(root, lambda db: db.execute('SELECT MAX(day) FROM ranking').fetchone()[0])
 
 
 def store_covers(root, day, covers):
@@ -342,17 +450,21 @@ def story(root, event_id):
     return _read(root, find)
 
 
-def publish(root, items, now, *, allow_empty=True, generated_at=None):
+def publish(root, items, now, *, allow_empty=True, generated_at=None, window_start=None):
     """Commit one successful collection. Callers must not publish failed or cached batches."""
     if now.utcoffset() is None or (generated_at is not None and generated_at.utcoffset() is None):
         raise ValueError('aware_time_required')
     now = now.astimezone(timezone.utc)
+    if window_start is not None and (window_start.utcoffset() is None or window_start >= now):
+        raise ValueError('invalid_edition_window')
+    begin = (window_start or now - timedelta(days=1)).astimezone(timezone.utc).isoformat()
     day = now.astimezone(BEIJING).date().isoformat()
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(root / DB, timeout=15)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('CREATE TABLE IF NOT EXISTS editions(day TEXT PRIMARY KEY, stamp TEXT NOT NULL)')
+        db.execute('CREATE TABLE IF NOT EXISTS edition_windows(day TEXT PRIMARY KEY, window_start TEXT, cutoff TEXT)')
         db.execute('CREATE TABLE IF NOT EXISTS reports(url_key TEXT PRIMARY KEY, event_id TEXT, activity TEXT, body TEXT)')
         db.execute('CREATE INDEX IF NOT EXISTS report_window ON reports(activity)')
         db.execute('CREATE TABLE IF NOT EXISTS ranking(day TEXT, event_id TEXT, position INTEGER, score REAL, body TEXT, '
@@ -367,10 +479,12 @@ def publish(root, items, now, *, allow_empty=True, generated_at=None):
             return None
         stamp = (generated_at or now).astimezone(timezone.utc).isoformat()
         db.execute('INSERT INTO editions VALUES (?, ?)', (day, stamp))
+        db.execute('INSERT INTO edition_windows VALUES (?, ?, ?)', (day, begin, now.isoformat()))
         for i, row in enumerate(stories):
             history = db.execute('SELECT day, score FROM ranking WHERE event_id=? ORDER BY day DESC LIMIT 30',
                                  (row['id'],)).fetchall()
             row['history'] = [{'date': d, 'score': s} for d, s in reversed(history)] + [{'date': day, 'score': row['score']}]
             db.execute('INSERT INTO ranking VALUES (?, ?, ?, ?, ?)',
                        (day, row['id'], i + 1, row['score'], json.dumps(row, ensure_ascii=False)))
-        return {'date': day, 'generated_at': stamp, 'stories': stories}
+        return {'date': day, 'version': day, 'generated_at': stamp, 'window_start': begin,
+                'as_of': now.isoformat(), 'stories': stories}

@@ -6,6 +6,7 @@
   <title>新闻 · 阅读室</title>
   <script src="/ui-theme.js" data-ce-theme-key="ce.news.theme"></script>
   <link rel="stylesheet" href="/news-reader.css">
+  <link rel="stylesheet" href="/news-collection-progress.css">
   <link rel="stylesheet" href="/news-sections.css">
   <script src="/news-spider.js" defer></script>
   <script src="/news-pets.js" defer></script>
@@ -92,7 +93,7 @@
   <footer class="room-footer" hidden><p id="snapshot-note" role="status">正在载入新闻…</p></footer>
   <div id="toast" role="status" hidden><span id="toast-text"></span><button id="undo" type="button" hidden>撤销</button><button id="dismiss" type="button" aria-label="关闭提示">×</button></div>
 </main>
-<dialog id="research-panel" aria-labelledby="research-title" aria-describedby="research-description">
+<dialog id="research-panel" class="news-collection-progress" aria-labelledby="research-title" aria-describedby="research-description">
   <header class="research-head">
     <span class="research-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2c1.2 6 3.8 8.8 10 10-6.2 1.2-8.8 4-10 10-1.2-6-3.8-8.8-10-10C8.2 10.8 10.8 8 12 2Z"/></svg></span>
     <div class="research-titles"><h2 id="research-title">采集新闻</h2><p id="research-description">按关键词检索公开来源并整理成可读新闻；关闭窗口后仍会继续采集。</p></div>

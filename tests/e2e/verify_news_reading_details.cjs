@@ -57,7 +57,7 @@ async function makePage(rows=items,time='2026-10-27T04:00:00Z',articleFor=null){
       return route.fulfill({json:articleFor?await articleFor(id,row):value});
     }
     const file=url.pathname==='/'?'news-reader.html':url.pathname.slice(1);
-    if(['news-reader.html','news-reader.js','news-reader.css','news-spider.js','news-sections.css','news-sections.js','news-section-editor.js','news-search.js','news-pets.js','news-pet-dial.js','news-pet-wheel.js','news-pet-prefs.js','news-pet-director.js','news-pet-status.js','news-naidragon.js','news-tabbycat.js','ui-theme.js'].includes(file))return route.fulfill({path:path.join(root,file),headers:{'Content-Security-Policy':csp}});
+    if(['news-reader.html','news-reader.js','news-reader.css','news-collection-progress.css','news-spider.js','news-sections.css','news-sections.js','news-section-editor.js','news-search.js','news-pets.js','news-pet-dial.js','news-pet-wheel.js','news-pet-prefs.js','news-pet-director.js','news-pet-status.js','news-naidragon.js','news-tabbycat.js','ui-theme.js'].includes(file))return route.fulfill({path:path.join(root,file),headers:{'Content-Security-Policy':csp}});
     return route.abort();
   });
   await page.goto(origin+'/');

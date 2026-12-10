@@ -137,6 +137,7 @@ class PackagingTests(TestCase):
             '/hot-cards.css': ('hot-cards.css', 'text/css'),
             '/hot-data.js': ('hot-data.js', 'text/javascript'),
             '/hot-daily.js': ('hot-daily.js', 'text/javascript'),
+            '/news-collection-progress.css': ('news-collection-progress.css', 'text/css'),
             '/hot-source-settings.js': ('hot-source-settings.js', 'text/javascript'),
             '/hot-source-settings.css': ('hot-source-settings.css', 'text/css'),
             '/news-settings.js': ('news-settings.js', 'text/javascript'),

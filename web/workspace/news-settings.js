@@ -2,14 +2,15 @@
 'use strict';
 (function () {
   const clone = value => JSON.parse(JSON.stringify(value));
-  const fold = value => String(value || '').normalize('NFKC').toLocaleLowerCase();
+  const fold = value => String(value || '').normalize('NFKC').toLowerCase();
   function matches(item, settings, view = 'inbox') {
     if (!settings || view !== 'inbox') return true;
     const source = settings.sources.find(source => source.id === item.source_id);
     if (source && !source.enabled) return false;
     if (settings.view.source_id && settings.view.source_id !== item.source_id) return false;
     if (settings.view.group && source?.group !== settings.view.group) return false;
-    const text = fold([item.title, item.summary, ...(item.body_blocks || []).map(block => block.text)].join(' '));
+    const blocks = Array.isArray(item.body_blocks) ? item.body_blocks : [];
+    const text = fold([item.title, item.summary, ...blocks.map(block => block?.text)].join(' '));
     return (!source?.include.length || source.include.some(word => text.includes(fold(word)))) && !source?.exclude.some(word => text.includes(fold(word)));
   }
   function validateDraft(draft) {
@@ -37,7 +38,7 @@
     if (runtime.result === 'failed' || runtime.result === 'partial' || runtime.result === 'interrupted') return ({failed:'上次更新失败',partial:'上次更新部分失败',interrupted:'上次更新已中断'}[runtime.result]) + (runtime.reason ? '：' + runtime.reason : '');
     return runtime.next_run_at ? '下次更新：' + new Date(runtime.next_run_at).toLocaleString('zh-CN', {timeZone:settings.schedule.timezone}) + ' · ' + settings.schedule.timezone : '等待服务计算下次更新';
   }
-  function mount(root, {request, onSettings = () => {}, dailyHot = false}) {
+  function mount(root, {request, onSettings = () => {}, dailyHot = false, renderHotSchedule}) {
     const document = root.ownerDocument, dialog = document.createElement('dialog'); dialog.className = 'news-settings-dialog'; dialog.setAttribute('aria-label', '来源与更新'); root.append(dialog);
     let current, draft, runtime, destroyed = false, saving = false;
     const make = (tag, text) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; return node; };
@@ -61,9 +62,10 @@
     }
     function render() {
       if (!draft) return;
+      dialog.setAttribute('aria-label','来源与更新');
       dialog.replaceChildren(); dialog.append(make('h2', '来源与更新'));
       if (dailyHot) {
-        dialog.append(make('p', '每半小时读取已启用的来源，每天北京时间 06:31 用过去 24 小时收录的文章更新热点榜。'));
+        renderHotSchedule?.(dialog);
       } else {
         const status = make('p', runtimeText(runtime, current)); status.setAttribute('role','status'); dialog.append(status);
         if(runtime?.next_run_at && current.schedule.enabled) dialog.append(make('p','下次更新：'+new Date(runtime.next_run_at).toLocaleString('zh-CN',{timeZone:current.schedule.timezone})+' · '+current.schedule.timezone));
@@ -105,7 +107,28 @@
       cancel.onclick=()=>{if(!destroyed)dialog.close();};reload.onclick=()=>{if(!destroyed){draft=clone(current);render();}};footer.append(save,cancel,reload);dialog.append(footer);
     }
     dialog.addEventListener('close', () => { draft = null; });
-    return {close(){if(!destroyed)dialog.close();},open(){if(destroyed || !current)return;draft ||= clone(current);render();dialog.showModal();},setSnapshot(value){if(destroyed)return;current=value.settings;runtime=value.runtime;onSettings(value);},setRuntime(value){if(!destroyed)runtime=value;},destroy(){if(destroyed)return;destroyed=true;dialog.close();dialog.remove();}};
+    return {
+      close(){if(!destroyed)dialog.close();},
+      open(){if(destroyed || !current)return;draft ||= clone(current);render();dialog.showModal();},
+      openTime() {
+        if (destroyed || !renderHotSchedule) return;
+        dialog.setAttribute('aria-label','调整日榜时间');
+        dialog.replaceChildren(make('h2', '调整日榜时间'));
+        const form = make('form'), footer = make('footer'), done = make('button', '完成');
+        const {input, save, submit} = renderHotSchedule(form, () => { done.textContent = '完成'; });
+        save.type = 'submit';
+        save.onclick = null;
+        form.onsubmit = event => { event.preventDefault(); void submit(); };
+        done.type = 'button';
+        done.onclick = () => dialog.close();
+        input.addEventListener('input', () => { done.textContent = input.value === input.defaultValue ? '完成' : '取消'; });
+        footer.append(save,done); form.append(footer); dialog.append(form);
+        dialog.showModal(); input.focus();
+      },
+      setSnapshot(value){if(destroyed)return;current=value.settings;runtime=value.runtime;onSettings(value);},
+      setRuntime(value){if(!destroyed)runtime=value;},
+      destroy(){if(destroyed)return;destroyed=true;dialog.close();dialog.remove();}
+    };
   }
   window.NewsSettings = {mount, matches, validateDraft, runtimeText};
 })();
