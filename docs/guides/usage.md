@@ -60,6 +60,36 @@
 
 如果项目已绑定获授权的飞书群，也可以在群里提出需求、讨论和选择方案，再确认交付结果。工具运行结束后仍需核对改动和测试记录，Agent 自述不等于人工验收。
 
+在原事项的「任务流水线」查看本次交付。验收要求按事项简报中的非空行列出。每行显示实测结果，可以打开本版的截图或检查记录。曾经提交过的版本可从历史交付查看。「未验证」表示这一步还需要复验，决定由原有的验收人作出。
+
+#### 验证命令如何提供证据
+
+项目登记的固定验证命令先完成原有检查。当环境中有 `CE_EVIDENCE_DIR` 和 `CE_EVIDENCE_STEP_ID` 时，再将本次截图或检查记录写入指定的新目录，并以 UTF-8 写入 `evidence.json`。例如，下面的验证程序从同目录的 `process_check.py` 调用项目已有的检查函数。该函数实际检查操作系统进程，返回原始退出码和可供验收人阅读的进程记录。候选与目标复测也调用同一检查函数。
+
+```python
+import json
+import os
+from pathlib import Path
+from process_check import check_codex_cwd
+
+exit_code, process_record = check_codex_cwd()
+output = os.environ.get("CE_EVIDENCE_DIR")
+step_id = os.environ.get("CE_EVIDENCE_STEP_ID")
+if output and step_id:
+    evidence_dir = Path(output)
+    (evidence_dir / "process.txt").write_text(process_record, encoding="utf-8")
+    checks = [
+        {"requirement": "Codex 实际运行在 B 项目目录", "status": "passed" if exit_code == 0 else "failed",
+         "actual": "进程工作目录检查通过。" if exit_code == 0 else "进程工作目录检查失败。", "file": "process.txt"},
+        {"requirement": "实体双机复验", "status": "unverified", "actual": "等待在两台实体电脑上复验。"},
+    ]
+    manifest = {"step_id": step_id, "checks": checks}
+    (evidence_dir / "evidence.json").write_text(json.dumps(manifest, ensure_ascii=False), encoding="utf-8")
+raise SystemExit(exit_code)
+```
+
+`requirement` 使用本版简报中对应行的完整文字，每项只能出现一次。`status` 取 `passed`、`failed` 或 `unverified`。`actual` 写本次观察或待复验的步骤。`file` 可省略，声明通过时需有可核对的附件。文件名以英文字母或数字开头，主体可含下划线和连字符，最长 80 个字符，扩展名用 `.png` 或 `.txt`。每次最多 32 项，要求和实测说明分别最多 1000 和 2000 个字符。PNG 上限 4 MiB，清单和单份文本记录各 128 KiB。材料应适合查看该事项的人阅读，保存在本机验证数据目录。验收人打开附件时，系统会按本次交付保存的摘要核对文件。
+
 ### 外部执行器最小流程（源码开发版）
 
 使用旧事项管理时，直接打开 `/workspace-admin`，在兼容管理页配置 Codex 或 DSH。需要从 Codex、Claude Code 或 OpenCode 导入项目来源时，也在这里操作。以下流程适用于从事项中启动的外部执行器。

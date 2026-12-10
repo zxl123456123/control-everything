@@ -327182,6 +327182,7 @@
     "src/renderer/src/components/sidebar/use-workspace-kanban-search.test.tsx",
     "src/renderer/src/components/stats/ShareUsageCard.branding.test.tsx",
     "src/renderer/src/web/PlatformTaskWorkflow.tsx",
+    "src/renderer/src/web/DeliveryEvidence.tsx",
     "src/renderer/src/web/PlatformTaskWorkflow.test.tsx",
     "src/renderer/src/web/ProjectAutomationControls.tsx",
     "src/renderer/src/web/PlatformWorkspaceHeader.tsx",
