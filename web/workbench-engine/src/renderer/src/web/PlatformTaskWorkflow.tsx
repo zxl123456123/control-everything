@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { lazyWithRetry as lazy } from '@/lib/lazy-with-retry'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet'
 import { contextFetch, onContextInactive, remoteContext } from './remote-context'
+import { DeliveryEvidence } from './DeliveryEvidence'
 import type { PlatformProjectBootstrap } from './platform-project-bootstrap'
 import type { PendingAutomation } from './ProjectAutomationControls'
 
@@ -32,7 +33,7 @@ const automationSchema = z.object({
     requirement_revision: z.number().nullable(), steps: z.array(stepSchema), reviews: z.array(reviewSchema)
   }))
 })
-const taskDetail = z.object({ item: taskSchema, automation: automationSchema })
+const taskDetail = z.object({ item: taskSchema.extend({ current_delivery_id: z.string().nullish() }), automation: automationSchema })
 type Task = z.infer<typeof taskSchema>
 type Automation = z.infer<typeof automationSchema>
 type Flow = Automation['flows'][number]
@@ -95,7 +96,9 @@ function StatusIcon({ status }: { status: string }): React.JSX.Element {
   return <Icon size={17} className={`shrink-0 ${color}`} aria-hidden="true" />
 }
 
-function StageList({ flow, current }: { flow: Flow; current: boolean }): React.JSX.Element {
+function StageList({ flow, current, versions, onDelivery }: {
+  flow: Flow; current: boolean; versions: Map<string, number>; onDelivery: (id: string) => void
+}): React.JSX.Element {
   const deliveries = flow.steps.filter((step) => step.delivery_id)
   const lastReview = flow.reviews.filter((review) => review.delivery_id === deliveries.at(-1)?.delivery_id).at(-1)
   const integration = flow.steps.filter((step) => step.kind === 'integrate').at(-1)
@@ -146,9 +149,10 @@ function StageList({ flow, current }: { flow: Flow; current: boolean }): React.J
                   {step.target_sha && <> · 提交 <code className="break-all">{step.target_sha}</code></>}
                   {Number.isFinite(Date.parse(step.updated_at)) && <> · {clock.format(new Date(step.updated_at))}</>}
                 </p>)}
-                {kind === 'acceptance' && deliveries.map((step, index) => (
+                {kind === 'acceptance' && deliveries.map((step) => (
                   <div key={step.delivery_id}>
-                    <p>交付第 {index + 1} 版</p>
+                    {step.delivery_id && <button type="button" className="platform-evidence-link"
+                      onClick={() => onDelivery(step.delivery_id!)}>查看第 {versions.get(step.delivery_id)} 版交付证据</button>}
                     {flow.reviews.filter((review) => review.delivery_id === step.delivery_id).map((review) =>
                       <p key={review.created_at}>
                         {label(review.verdict)}{review.reason && ` · ${review.reason}`}
@@ -203,23 +207,25 @@ function WorkflowProgress({ projectId, task, execution, pending }: {
   pending: Map<string, PendingAutomation>
 }): React.JSX.Element {
   const taskId = task.id
-  const [workflow, setWorkflow] = useState<Automation>()
+  const [detail, setDetail] = useState<z.infer<typeof taskDetail>>()
   const [unavailable, setUnavailable] = useState(false)
+  const [choice, setChoice] = useState<{ scope: string; id: string }>()
+  const evidenceHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop = () => { controller.abort(); clearTimeout(timer) }
-    const unsubscribe = onContextInactive(stop)
+    const unsubscribe = onContextInactive(() => { stop(); setDetail(undefined); setUnavailable(true) })
     const poll = async (): Promise<void> => {
       try {
         const result = taskDetail.parse(await get(`/api/workspace/agent-tasks/${encodeURIComponent(taskId)}`, controller.signal))
         if (controller.signal.aborted) return
         if (result.item.id !== taskId || result.item.project_id !== projectId) {
-          setWorkflow(undefined)
+          setDetail(undefined)
           setUnavailable(true)
           return
         }
-        setWorkflow(result.automation)
+        setDetail(result)
         setUnavailable(false)
       } catch {
         if (!controller.signal.aborted) setUnavailable(true)
@@ -230,14 +236,46 @@ function WorkflowProgress({ projectId, task, execution, pending }: {
     if (!controller.signal.aborted) void poll()
     return () => { unsubscribe(); stop() }
   }, [projectId, taskId])
-  if (!workflow) return <p role="status" className="text-muted-foreground">{unavailable ? '暂时无法读取流水线，正在重试。' : '正在读取流水线…'}</p>
+  if (!detail) return <p role="status" className="text-muted-foreground">{unavailable ? '暂时无法读取流水线，正在重试。' : '正在读取流水线…'}</p>
+  const workflow = detail.automation
   const [current, ...history] = workflow.flows
+  const versions = new Map<string, number>()
+  for (const flow of [...workflow.flows].reverse()) {
+    for (const step of flow.steps) {
+      if (step.delivery_id) versions.set(step.delivery_id, versions.size + 1)
+    }
+  }
+  const latest = current?.steps.filter((step) => ['implement', 'verify'].includes(step.kind)).at(-1)
+  const currentId = !workflow.pending_since && latest?.delivery_id === detail.item.current_delivery_id
+    ? latest?.delivery_id : null
+  const scope = [current?.id, currentId, workflow.pending_since].join(':')
+  const selectedId = choice?.scope === scope && versions.has(choice.id) ? choice.id : currentId
+  const version = selectedId ? `${selectedId === currentId ? '本次交付' : '历史交付'} · 第 ${versions.get(selectedId)} 版` : '本次交付'
+  const openVersion = (id: string): void => {
+    setChoice({ scope, id })
+    evidenceHeading.current?.focus()
+  }
   const activeFlow = Boolean(current && !terminal.has(current.status))
   const inProgress = Boolean(workflow.pending_since || activeFlow)
   const integration = current?.steps.filter((step) => step.kind === 'integrate').at(-1)
   const integrationState = current && integrationStatus(current, integration)
   return (
     <div className="grid gap-4">
+      {!unavailable && (versions.size > 0 || latest?.status === 'failed') && <section className="grid min-w-0 gap-2" aria-label="交付证据">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 ref={evidenceHeading} tabIndex={-1} className="text-lg font-semibold">{version}</h3>
+          {(versions.size > 1 || !currentId) && <select aria-label="交付版本" className="platform-evidence-version"
+            value={selectedId ?? ''} onChange={(event) => setChoice({ scope, id: event.target.value })}>
+            {!currentId && <option value="">本轮验收</option>}
+            {[...versions].reverse().map(([id, number]) => <option key={id} value={id}>
+              {id === currentId ? '当前' : '历史'} · 第 {number} 版
+            </option>)}
+          </select>}
+        </div>
+        {selectedId ? <DeliveryEvidence key={selectedId} taskId={taskId} deliveryId={selectedId} version={version} />
+          : <p className="text-sm text-muted-foreground">{latest?.status === 'failed'
+            ? '本轮验证失败，未生成本次交付证据。' : '本轮尚无已发布的交付证据，验收要求待验证。'}</p>}
+      </section>}
       {execution && <Suspense fallback={null}>
         <RunAutomation execution={execution} task={task} pending={pending} available={!inProgress && !unavailable}
           pendingDispatch={Boolean(workflow.pending_since)}
@@ -251,12 +289,12 @@ function WorkflowProgress({ projectId, task, execution, pending }: {
             {integrationState ? label(integrationState) : (current.reason && reasons[current.reason]) || label(current.status)}
             {integrationState === 'integrated' && <> · 提交 <code className="break-all">{integration?.target_sha}</code></>}
           </p>
-          <StageList flow={current} current />
+          <StageList flow={current} current versions={versions} onDelivery={openVersion} />
         </div>
       ) : !workflow.pending_since && !execution && <p className="text-muted-foreground">本事项暂无自动推进记录。</p>}
       {history.map((flow) => <details key={flow.id} className="border-t border-border/60">
         <summary className="cursor-pointer rounded py-3 focus-visible:outline-2 focus-visible:outline-primary">历史流程 · 需求版本 {flow.requirement_revision ?? '未知'} · {label(flow.status)}</summary>
-        <div className="pt-2"><StageList flow={flow} current={false} /></div>
+        <div className="pt-2"><StageList flow={flow} current={false} versions={versions} onDelivery={openVersion} /></div>
       </details>)}
     </div>
   )

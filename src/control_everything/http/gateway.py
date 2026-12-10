@@ -45,6 +45,7 @@ EXECUTION_RUN_ROUTE = re.compile(r"/api/workspace/execution/runs/([^/]+)\Z")
 EXECUTION_ACTION_ROUTE = re.compile(r"/api/workspace/execution/runs/([^/]+)/(cancel|approvals/([^/]+))\Z")
 AGENT_TASK_ROUTE = re.compile(r"/api/agent/tasks/([^/]+)(?:/(claim|progress|submit-review|review))?\Z")
 AGENT_BROWSER_TASK_ROUTE = re.compile(r"/api/workspace/agent-tasks/([^/]+)\Z")
+DELIVERY_EVIDENCE_ROUTE = re.compile(r"/api/workspace/agent-tasks/([^/]+)/deliveries/([^/]+)/evidence(?:/([0-9]{1,5}))?\Z")
 AGENT_BROWSER_CANCEL_ROUTE = re.compile(r"/api/workspace/agent-tasks/([^/]+)/cancel\Z")
 TASK_BRIEF_ROUTE = re.compile(r"/api/workspace/tasks/([^/]+)/brief\Z")
 TASK_DISPATCH_ROUTE = re.compile(r"/api/workspace/tasks/([^/]+)/dispatch(-preview)?\Z")
@@ -1155,6 +1156,15 @@ class PanelHandler(BaseHTTPRequestHandler):
             if path.query:
                 raise ValueError("invalid_query")
             self.reply(200, agent_adapters.catalog())
+        elif match := DELIVERY_EVIDENCE_ROUTE.fullmatch(route):
+            from control_everything.workspace.delivery_evidence import delivery_attachment, delivery_evidence
+            if path.query:
+                raise ValueError("invalid_query")
+            task_id, delivery_id = canonical_uuid(match[1]), canonical_uuid(match[2])
+            if match[3] is None:
+                self.reply(200, delivery_evidence(profile, task_id, delivery_id))
+            else:
+                self.reply(200, *delivery_attachment(profile, task_id, delivery_id, int(match[3])))
         elif AGENT_BROWSER_TASK_ROUTE.fullmatch(route):
             if path.query:
                 raise ValueError("invalid_query")
