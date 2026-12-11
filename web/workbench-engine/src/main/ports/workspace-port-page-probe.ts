@@ -20,7 +20,7 @@ type ProbeResponse = {
   status: number
   location: string | undefined
   contentType: string
-  embeddingRestricted: boolean
+  headers: http.IncomingHttpHeaders
   body: Buffer
 }
 
@@ -56,7 +56,9 @@ export async function probeWorkspacePortPage(
     const html = response.body.toString('utf8')
     return {
       kind: 'page',
-      ...(response.embeddingRestricted ? { embeddingRestricted: true } : {}),
+      ...(restrictsEmbedding(response.headers, url, request.embeddingOrigin)
+        ? { embeddingRestricted: true }
+        : {}),
       title: extractHtmlTitle(html),
       faviconDataUrl: await fetchFaviconDataUrl(html, url)
     }
@@ -94,8 +96,7 @@ function fetchLoopback(url: URL, maxBytes: number): Promise<ProbeResponse | null
             status: response.statusCode ?? 0,
             location: response.headers.location,
             contentType: response.headers['content-type'] ?? '',
-            embeddingRestricted: /^(?:deny|sameorigin)$/i.test(String(response.headers['x-frame-options']).trim()) ||
-              /(?:^|;)\s*frame-ancestors\s+'(?:none|self)'\s*(?:;|$)/i.test(String(response.headers['content-security-policy'])),
+            headers: response.headers,
             body: Buffer.concat(chunks)
           })
         response.on('data', (chunk: Buffer) => {
@@ -114,6 +115,83 @@ function fetchLoopback(url: URL, maxBytes: number): Promise<ProbeResponse | null
     request.on('timeout', () => request.destroy())
     request.on('error', () => resolve(null))
   })
+}
+
+// The preview window is top-level, so the frame has one HTTP(S) ancestor.
+// Match its origin locally; the browser still enforces the service's original headers.
+function allowsAncestor(source: string, page: URL, ancestor: URL): boolean {
+  const value = source.toLowerCase()
+  if (value === '*') return true
+  if (value === "'self'") {
+    return (
+      page.origin === ancestor.origin ||
+      (page.protocol === 'http:' &&
+        ancestor.protocol === 'https:' &&
+        page.hostname === ancestor.hostname &&
+        page.port === ancestor.port)
+    )
+  }
+  const schemeMatches = (scheme: string): boolean =>
+    scheme === ancestor.protocol ||
+    scheme === 'ws:' ||
+    ((scheme === 'http:' || scheme === 'wss:') && ancestor.protocol === 'https:')
+  if (value.endsWith(':')) return schemeMatches(value)
+
+  // A frame-ancestors check compares the origin URL, whose path is always "/".
+  const hostSource = /^(?:(https?|wss?):\/\/)?(\*|(?:\*\.)?[a-z0-9.-]+)(?::(\*|\d+))?\/?$/.exec(
+    value
+  )
+  if (!hostSource) return false
+  const [, scheme, host, port] = hostSource
+  if (!schemeMatches(scheme ? scheme + ':' : page.protocol)) return false
+  if (
+    host !== '*' &&
+    !(host.startsWith('*.')
+      ? ancestor.hostname.endsWith(host.slice(1))
+      : host === ancestor.hostname)
+  )
+    return false
+  if (port === undefined) return ancestor.port === ''
+  const ancestorPort = Number(ancestor.port || (ancestor.protocol === 'https:' ? 443 : 80))
+  return port === '*' || Number(port) === ancestorPort
+}
+
+function restrictsEmbedding(
+  headers: http.IncomingHttpHeaders,
+  page: URL,
+  embeddingOrigin?: string
+): boolean {
+  const ancestor =
+    embeddingOrigin && URL.canParse(embeddingOrigin) ? new URL(embeddingOrigin) : null
+  const knownOrigin =
+    ancestor &&
+    ancestor.origin === embeddingOrigin &&
+    ['http:', 'https:'].includes(ancestor.protocol)
+      ? ancestor
+      : null
+  let hasFrameAncestors = false
+  for (const policy of String(headers['content-security-policy'] ?? '').split(',')) {
+    for (const directive of policy.split(';')) {
+      const [name, ...sources] = directive.trim().split(/\s+/)
+      if (name.toLowerCase() !== 'frame-ancestors') continue
+      hasFrameAncestors = true
+      if (!knownOrigin || !sources.some((source) => allowsAncestor(source, page, knownOrigin)))
+        return true
+      // CSP ignores duplicate directives in a single policy, but enforces every policy.
+      break
+    }
+  }
+  if (hasFrameAncestors) return false
+  const options = new Set(
+    String(headers['x-frame-options'] ?? '')
+      .toLowerCase()
+      .split(',')
+      .map((s) => s.trim())
+  )
+  return (
+    options.has('deny') ||
+    (options.has('sameorigin') && (options.size > 1 || knownOrigin?.origin !== page.origin))
+  )
 }
 
 function extractHtmlTitle(html: string): string | null {

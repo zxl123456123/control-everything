@@ -122,7 +122,7 @@ function CandidatePanel({ row, taskId, baseline, chosen, onChoose, selecting, on
   onChoose: () => void; selecting: boolean; onStart: () => void; starting?: string
 }): React.JSX.Element {
   const { slot, state, worktree_id: tree } = row
-  const [preview, setPreview] = useState<'checking' | 'ready' | 'waiting' | 'unavailable'>('checking')
+  const [preview, setPreview] = useState<'checking' | 'ready' | 'external' | 'waiting' | 'unavailable'>('checking')
   useEffect(() => {
     if (state !== 'running' || !tree) return
     const controller = new AbortController()
@@ -135,7 +135,7 @@ function CandidatePanel({ row, taskId, baseline, chosen, onChoose, selecting, on
         })
         if (!r.ok) throw new Error()
         const result = await r.json()
-        if (!controller.signal.aborted) setPreview(result.ready === true ? 'ready' : 'waiting')
+        if (!controller.signal.aborted) setPreview(result.ready ? 'ready' : result.externalOnly ? 'external' : 'waiting')
       } catch {
         if (!controller.signal.aborted) setPreview('unavailable')
       } finally {
@@ -152,9 +152,10 @@ function CandidatePanel({ row, taskId, baseline, chosen, onChoose, selecting, on
       <span className="candidate-status" data-state={state}><i aria-hidden="true" />{status}</span></header>
     <h4>{short.length > 48 ? short.slice(0, 47) + '…' : short}</h4>
     <div className="candidate-actions">
-      {state === 'running' && (preview === 'ready'
-        ? <a className="candidate-preview-link" aria-label={'打开 ' + slot + ' 预览'} target="_blank" rel="noopener noreferrer"
-          href={'/candidate-preview/' + encodeURIComponent(taskId) + '/' + slot}>打开预览 <ArrowUpRight size={15} /></a>
+      {state === 'running' && (preview === 'ready' || preview === 'external'
+        ? <a className="candidate-preview-link" aria-label={preview === 'external' ? '查看 ' + slot + ' 外部打开入口' : '打开 ' + slot + ' 预览'}
+          target="_blank" rel="noopener noreferrer" href={'/candidate-preview/' + encodeURIComponent(taskId) + '/' + slot}>
+          {preview === 'external' ? '查看外部打开入口' : '打开预览'} <ArrowUpRight size={15} /></a>
         : <span className="candidate-note">{preview === 'checking' ? '正在查找预览…' : preview === 'waiting' ? '等待网页服务' : '暂时无法检查预览'}</span>)}
       {state === 'pending' && <button className={quietClass} onClick={onStart} disabled={starting === '正在启动…'}>{'启动方案 ' + slot}</button>}
       {(state === 'running' || chosen) && <button className="candidate-choice" aria-label={(chosen ? '已选方案 ' : '选择方案 ') + slot}
