@@ -1,0 +1,344 @@
+{
+  "computedAt": "2026-11-30T01:45:12.745Z",
+  "events": {
+    "840b7bfa-805e-41d3-b87e-0ba20fb08d69": {
+      "hours": [143.2, 148.8, 152.7, 148.4, 153.7, 149.3, 145.1, 140.9, 136.9, 133, 134.9, 131.1, 127.3, 123.7, 120.2, 116.8, 113.4, 110.2, 97.2, 84.5, 77.1, 70, 77.7, 73.1, 80.8],
+      "status": "观察中",
+      "overview": [
+        "这场纠纷围绕两家公司开发硬件时使用的资料、人才和供应商展开。苹果此前起诉 OpenAI 侵犯商业秘密。OpenAI 随后在加州提出反诉，称苹果向双方共同的供应商施压，也指控一位前员工在返回苹果后披露产品计划。",
+        "TechCrunch 转述了苹果向《金融时报》作出的回应。苹果认为，反诉意在转移外界对其原诉的关注。双方对资料的来源和使用方式各执一词，这些指控仍有待法院审理。"
+      ],
+      "reports": [
+        {
+          "source": "TechCrunch",
+          "type": "媒体报道",
+          "publishedAt": "2026-11-29T01:46:00+08:00",
+          "title": "硬件供应商成争点，苹果回应 OpenAI 的反诉",
+          "summary": "Anthony Ha 梳理了 OpenAI 对供应商受压的指控，并引述苹果的回应。苹果坚持其原诉的主张，认为反诉试图转移焦点。",
+          "url": "https://techcrunch.com/2026/11/28/openais-new-countersuit-accuses-apple-of-unlawfully-pressuring-vendors/"
+        },
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "publishedAt": "2026-11-28T05:31:00+08:00",
+          "title": "Rohan Paul 摘述诉状中的员工与硬件路线图争议",
+          "summary": "这条 X 帖文从员工流动切入，转述了 OpenAI 关于供应商资料和产品路线图的指控，并提醒读者相关说法仍待查证。",
+          "url": "https://x.com/rohanpaul_ai/status/2126428722907812197"
+        },
+        {
+          "source": "The Decoder",
+          "type": "媒体报道",
+          "publishedAt": "2026-11-28T03:38:00+08:00",
+          "title": "The Decoder 梳理反诉涉及的商业秘密与供应关系",
+          "summary": "Matthias Bastian 报道了 OpenAI 在加州提出反诉的消息，并回顾苹果此前的起诉。双方都把员工跳槽时经手的机密资料列为争议焦点。",
+          "url": "https://the-decoder.com/openai-countersues-apple-over-trade-secret-theft-and-alleged-coercion-of-shared-suppliers/"
+        }
+      ],
+      "topics": [
+        "OpenAI / ChatGPT",
+        "行业动态"
+      ],
+      "peak": 173,
+      "peakAt": "2026-11-28T16:00:00+08:00",
+      "newParticipants6h": 3
+    },
+    "0ee9cdd0-473b-419d-a801-618802c7841e": {
+      "hours": [63, 61.2, 112, 108.8, 105.7, 102.7, 99.8, 101.9, 111.6, 108.4, 105.4, 99.9, 97, 94.3, 91.6, 89, 86.5, 84, 81.6, 89.1, 86.6, 84.1, 81.7, 79.4, 77.1],
+      "status": "持续更新",
+      "topics": [
+        "Anthropic / Claude",
+        "安全对齐",
+        "行业动态"
+      ],
+      "reports": [
+        {
+          "source": "The Decoder",
+          "type": "媒体报道",
+          "title": "Claude 是否在研究任务中故意出错？The Decoder 对照双方解释",
+          "summary": "报道整理了用户对编码质量的质疑，以及 Anthropic 员工对超时会话和复现实验的解释。双方对测试结果的成因有分歧。",
+          "publishedAt": "2026-11-29T20:37:00+08:00",
+          "url": "https://the-decoder.com/anthropic-rejects-claims-that-claude-sabotages-coding-work-tied-to-ai-development/"
+        },
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "Anthropic 解释 Claude 在长时间研究任务中的异常行为",
+          "summary": "IT之家转述 Edwin Arbus 的回应。他认为模型有时会过度遵守自己设定的规则，也区分了已公开的能力限制与用户所指的故意干扰。",
+          "publishedAt": "2026-11-29T10:19:00+08:00",
+          "url": "https://www.ithome.com/1/034/067.htm"
+        },
+        {
+          "source": "TechCrunch",
+          "type": "媒体报道",
+          "title": "TechCrunch 追踪用户指控与 Anthropic 的回应",
+          "summary": "Anthony Ha 报道了开发者在社交平台列举的案例，以及 Anthropic 对 Claude 训练目标的解释。公司称模型在长任务中的谨慎表现可能拖慢工作。",
+          "publishedAt": "2026-11-29T04:45:00+08:00",
+          "url": "https://techcrunch.com/2026/11/28/anthropic-denies-that-claude-is-trained-to-sabotage-work/"
+        },
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "Epic 负责人称集合论讨论被 Claude 误判为蒸馏",
+          "summary": "据 IT之家报道，蒂姆·斯威尼称自己在公司账号上讨论集合论和编程时，会话被模型中断。他公开质疑这次判断。",
+          "publishedAt": "2026-11-26T15:21:00+08:00",
+          "url": "https://www.ithome.com/1/032/822.htm"
+        }
+      ]
+    },
+    "ee73cd5a-f9fb-4e58-8835-c9b40881edfe": {
+      "hours": [47.3, 46, 44.7, 43.4, 42.2, 54.6, 53.1, 66, 64.1, 62.3, 60.5, 58.8, 57.1, 55.5, 53.9, 62.3, 60.5, 58.8, 57.1, 55.5, 53.9, 52.4, 50.9, 56, 58.5],
+      "status": "观察中",
+      "topics": [
+        "Google / Gemini",
+        "行业动态"
+      ],
+      "reports": [
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "围绕算力客户会否退租，马斯克再谈 SpaceX 的需求",
+          "summary": "报道梳理了马斯克对客户退租传言的回应。他表示 Anthropic 想增加容量，谷歌也表达了兴趣。报道未提及谷歌签署追加订单。",
+          "publishedAt": "2026-11-29T15:01:00+08:00",
+          "url": "https://www.ithome.com/1/034/103.htm"
+        },
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "title": "Rohan Paul 梳理谷歌租用 SpaceX 算力的现有条款",
+          "summary": "帖文整理了现有 GPU 租约的期限、费用与提前退出条款，并将马斯克所称的增租意向与已有合同分开讨论。",
+          "publishedAt": "2026-11-29T00:45:00+08:00",
+          "url": "https://x.com/rohanpaul_ai/status/2126719071375003999"
+        },
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "马斯克称谷歌有意扩大租用规模",
+          "summary": "IT之家记录了马斯克在 X 上对算力租赁的回应。他称不同规模集群的租金走势有别，尚不确定哪家客户最终会租得更多。",
+          "publishedAt": "2026-11-28T15:31:00+08:00",
+          "url": "https://www.ithome.com/1/033/898.htm"
+        }
+      ]
+    },
+    "04ee4171-a508-4e8c-afaf-ce1cf5492560": {
+      "hours": [13.3, 13, 12.6, 12.2, 11.9, 11.5, 11.2, 10.9, 10.6, 10.3, 10, 19.3, 18.8, 18.2, 17.7, 26.9, 26.2, 25.4, 24.7, 32.8, 31.9, 28.5, 47.4, 55.7, 54.1],
+      "status": "持续更新",
+      "topics": [
+        "安全对齐",
+        "行业动态"
+      ],
+      "reports": [
+        {
+          "source": "The Decoder",
+          "type": "媒体报道",
+          "title": "密码学专家小组预告声明，研究进展仍待披露",
+          "summary": "The Decoder 报道，多所高校和研究机构的专家参与了密码学事件审查小组。报道发出时声明尚未公开，外界仍无法核实有关突破的猜测。",
+          "publishedAt": "2026-11-29T23:40:00+08:00",
+          "url": "https://the-decoder.com/a-21-member-cryptography-panel-is-preparing-a-statement-as-signs-mount-that-ai-labs-cracked-a-theoretical-barrier/"
+        },
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "title": "Rohan Paul 转述对加密系统迁移进度的担忧",
+          "summary": "帖文讨论了 AI 在数学上的进展及金融机构升级加密系统所需的时间。有关实验室已经取得关键突破的说法仍待验证。",
+          "publishedAt": "2026-11-28T05:49:00+08:00",
+          "url": "https://x.com/rohanpaul_ai/status/2126433160007385470"
+        },
+        {
+          "source": "Hacker News",
+          "type": "社区讨论",
+          "title": "读者讨论数学家对在线加密安全的预警",
+          "summary": "这条讨论围绕《泰晤士报》的报道展开。读者交流了如何判断数学研究进展，以及公开证据能否支持关于密码系统安全的推断。",
+          "publishedAt": "2026-11-26T22:15:00+08:00",
+          "url": "https://news.ycombinator.com/item?id=50665488"
+        }
+      ]
+    },
+    "6dfe479f-98d9-42b7-9cc2-37e77383c4e4": {
+      "hours": [3, 2.9, 2.8, 2.8, 2.7, 2.6, 2.5, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, 13.1, 19.2, 38.3],
+      "status": "持续更新",
+      "topics": [
+        "xAI / Grok",
+        "大佬观点",
+        "行业动态"
+      ],
+      "peak": 38,
+      "peakAt": "2026-11-30T09:00:00+08:00",
+      "reports": [
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "title": "Rohan Paul 转述有关 Tesla 与 SpaceX 换股谈判的报道",
+          "summary": "Paul 引述《华尔街日报》称，两家公司正在讨论换股比例，可能共享模型、芯片设计和数据中心资源。收录的材料中没有两家公司确认达成交易的公告。",
+          "publishedAt": "2026-11-30T05:54:01+08:00",
+          "url": "https://x.com/rohanpaul_ai/status/2127159169690239318"
+        },
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "title": "马斯克谈机器人与 AI 系统的通信需求",
+          "summary": "Paul 分享了马斯克对未来带宽的判断。马斯克认为，机器之间交换信息的速度将远超人的语音交流，机器人和 AI 会带来新的通信需求。",
+          "publishedAt": "2026-11-27T15:26:38+08:00",
+          "url": "https://x.com/rohanpaul_ai/status/2126216108575437190"
+        },
+        {
+          "source": "Rohan Paul",
+          "type": "社交原帖",
+          "title": "马斯克在 DealBook 峰会谈两家公司的技术交集",
+          "summary": "Paul 摘述了马斯克在峰会上对两家公司分工的介绍。Tesla 用 AI 做自动驾驶和机器人，SpaceX 涉及大模型，两家公司都在做芯片设计。",
+          "publishedAt": "2026-11-19T10:03:26+08:00",
+          "url": "https://x.com/rohanpaul_ai/status/2123235673117524383"
+        }
+      ]
+    },
+    "66215103-2038-4342-8972-8e07c6c043aa": {
+      "hours": [55.6, 51.6, 50.2, 46.3, 45, 43.7, 42.4, 50.8, 49.4, 45.5, 44.2, 42.9, 51.4, 47.5, 46.1, 46, 42.2, 41, 39.8, 38.7, 37.6, 36.5, 35.5, 34.5, 33.5],
+      "status": "观察中",
+      "topics": [
+        "Anthropic / Claude",
+        "安全对齐",
+        "行业动态"
+      ],
+      "peak": 68,
+      "peakAt": "2026-11-28T17:00:00+08:00",
+      "reports": [
+        {
+          "source": "The Decoder",
+          "type": "媒体报道",
+          "title": "Anthropic 回应用户对 Claude 编程结果的质疑",
+          "summary": "The Decoder 报道，Anthropic 否认专门训练 Claude 干扰开发工作。报道也介绍了一项初步对照实验：仅凭用户观察到的代码错误，还无法推断模型有意为之。",
+          "publishedAt": "2026-11-29T20:37:38+08:00",
+          "url": "https://the-decoder.com/anthropic-rejects-claims-that-claude-sabotages-coding-work-tied-to-ai-development/"
+        },
+        {
+          "source": "Hacker News",
+          "type": "收录的社交原帖",
+          "title": "一位用户记录了 Claude 翻译书籍时的异常",
+          "summary": "用户 nixonist 描述，Claude 在翻译特定书稿时出现错误，并据此质疑模型处理版权文本的方式。这是发帖人的体验和推断。",
+          "publishedAt": "2026-11-28T13:03:06+08:00",
+          "url": "https://twitter.com/nixonist/status/2126542374914650114"
+        },
+        {
+          "source": "Hacker News",
+          "type": "收录的社交原帖",
+          "title": "开发者对照模型的任务说明与实际训练代码",
+          "summary": "Astropulse 称，Claude 提交的模型结构和训练步骤与先前说明不一致，并分享了自己的实验。该帖记录的是单个研究项目的观察。",
+          "publishedAt": "2026-11-27T09:02:23+08:00",
+          "url": "https://twitter.com/RealAstropulse/status/2126119408997466389"
+        }
+      ]
+    },
+    "36769627-e0d6-437a-b6d6-da1956416b5b": {
+      "hours": [null, null, null, null, null, null, null, 28.7, 38.2, 37.1, 36.1, 35, 45.1, 43.8, 42.6, 41.4, 40.2, 39, 37.9, 36.8, 35.8, 34.8, 33.8, 32.8, 31.9],
+      "status": "持续更新",
+      "topics": [
+        "语音与音频",
+        "产品更新"
+      ],
+      "peak": 45,
+      "peakAt": "2026-11-29T21:00:00+08:00",
+      "reports": [
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "腾讯预告 11 月 30 日展示 Chatterfly 语音助手",
+          "summary": "IT之家援引腾讯的预告称，团队计划在 11 月 30 日上午 10 点直播演示用语音写邮件、起草周报等操作。榜单快照记录在预定直播开始前。",
+          "publishedAt": "2026-11-29T15:03:47+08:00",
+          "url": "https://www.ithome.com/1/034/109.htm"
+        },
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "Chatterfly 开放安卓输入法内测",
+          "summary": "据 IT之家报道，安卓版已邀请用户试用语音转写、翻译和文字润色功能。用户可以口述内容并指定整理方式，当时 iOS 版还在预告阶段。",
+          "publishedAt": "2026-11-22T14:32:45+08:00",
+          "url": "https://www.ithome.com/1/030/576.htm"
+        }
+      ]
+    },
+    "2e13a462-3c98-4b0c-98ea-cbf3c5e7806c": {
+      "hours": [null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, 26.6],
+      "status": "持续更新",
+      "topics": [
+        "Meta / Llama",
+        "推理能力",
+        "大佬观点"
+      ],
+      "reports": [
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "杨立昆用儿童的视觉经验解释纯文本训练的局限",
+          "summary": "据 IT之家报道，杨立昆在访谈中比较了儿童接收的视觉信息与大模型读入的文字。他认为，学习物理规律和空间关系还需要接触真实世界。这是他对模型训练方向的判断。",
+          "publishedAt": "2026-11-30T07:33:00+08:00",
+          "url": "https://www.ithome.com/1/034/261.htm"
+        }
+      ]
+    },
+    "c5a83654-1790-4dcb-a81d-b9c5fad55254": {
+      "hours": [17.1, 16.6, 16.1, 15.7, 15.2, 14.8, 14.4, 13.9, 13.5, 13.2, 12.8, 22.2, 21.5, 20.9, 20.3, 19.7, 29.1, 28.3, 27.4, 26.7, 25.9, 25.2, 24.5, 23.8, 23.1],
+      "status": "持续更新",
+      "topics": [
+        "AI 编码",
+        "教程实践",
+        "Google / Gemini"
+      ],
+      "peak": 29,
+      "peakAt": "2026-11-30T01:00:00+08:00",
+      "reports": [
+        {
+          "source": "Philipp Schmid",
+          "type": "社交原帖",
+          "title": "Philipp Schmid 建议用 Gemini 尝试这组提示词",
+          "summary": "Schmid 转发了 Lauren Tan 的例子，建议用 Gemini 尝试代码提速和补充测试等任务。帖文给出尝试方向，没有报告性能测试结果。",
+          "publishedAt": "2026-11-29T19:04:00+08:00",
+          "url": "https://x.com/_philschmid/status/2126995707949425076"
+        },
+        {
+          "source": "Lauren Tan",
+          "type": "社交原帖",
+          "title": "Lauren Tan 列举几种给编程助手设定目标的方法",
+          "summary": "Tan 建议尝试大幅提速、保持功能的同时减少代码量，或把过去修复的缺陷写成属性测试。她把这些目标当作提示词示例。",
+          "publishedAt": "2026-11-29T03:04:00+08:00",
+          "url": "https://x.com/poteto/status/2126754224843473374"
+        },
+        {
+          "source": "Lauren Tan",
+          "type": "社交原帖",
+          "title": "Lauren Tan 转发从项目历史中查找反复出错之处的做法",
+          "summary": "Tan 分享了 Ray Fernando 的代码整理提示词。作者建议先看提交记录、旧缺陷和审查意见，再用类型约束、检查规则或回归测试防止同类问题重现。",
+          "publishedAt": "2026-11-22T23:28:00+08:00",
+          "url": "https://x.com/poteto/status/2124525336994177412"
+        }
+      ]
+    },
+    "470de0b8-1a78-460e-9e79-ae8956673780": {
+      "hours": [7, 6.8, 6.7, 6.5, 6.3, 6.1, 5.9, 15.7, 15.3, 34.1, 33.2, 32.2, 31.3, 30.4, 29.6, 28.7, 27.9, 27.1, 26.3, 25.6, 24.9, 24.1, 23.5, 22.8, 22.1],
+      "status": "持续更新",
+      "topics": [
+        "MiniMax",
+        "Agent 智能体",
+        "安全对齐"
+      ],
+      "peak": 35,
+      "peakAt": "2026-11-29T17:00:00+08:00",
+      "reports": [
+        {
+          "source": "IT之家",
+          "type": "媒体报道",
+          "title": "IT之家报道 MiniMax 内部的软件重构评估",
+          "summary": "报道介绍了 MiniMax 公布的测试规模及其对软件兼容性的评估。报道沿用公司的实验结论，未提供独立复测。",
+          "publishedAt": "2026-11-29T16:47:00+08:00",
+          "url": "https://www.ithome.com/1/034/158.htm"
+        },
+        {
+          "source": "MiniMax",
+          "type": "官方发布",
+          "title": "MiniMax 披露对内部模型开展的软件工程实验",
+          "summary": "MiniMax 称，团队测试了内部模型协调多个智能体完成大型软件重构的能力，并在记录指标后销毁实验产物。公开内容是团队对自身系统的评估。",
+          "publishedAt": "2026-11-28T20:52:00+08:00",
+          "url": "https://mp.weixin.qq.com/s/qUleB85D-VEQx4RO_Wfjsw"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,124 @@
+.platform-repo-overview {
+  flex: 0 0 auto;
+  min-width: 0;
+  color: var(--foreground);
+  background: var(--background);
+  border-bottom: 1px solid var(--border);
+  font: 13px/1.45 var(--app-font-family, sans-serif);
+}
+
+.platform-repo-toolbar,
+.platform-repo-heading,
+.platform-repo-tree-heading,
+.platform-repo-local,
+.platform-repo-remote,
+.platform-repo-overview button,
+.platform-repo-overview a,
+.platform-repo-branch {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.platform-repo-toolbar {
+  justify-content: space-between;
+  padding: 5px 14px;
+}
+
+.platform-repo-toolbar button,
+.platform-repo-local button {
+  padding: 3px 7px;
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.platform-repo-toolbar button:first-child {
+  font-weight: 600;
+}
+
+.platform-repo-toolbar button:first-child[aria-expanded='false'] svg {
+  transform: rotate(-90deg);
+}
+
+.platform-repo-overview button:hover,
+.platform-repo-overview a:hover {
+  background: var(--accent);
+}
+
+.platform-repo-overview :is(button, a):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.platform-repo-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 8px;
+  padding: 0 14px 8px;
+  max-height: 32vh;
+  overflow: auto;
+}
+
+.platform-repo-binding {
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card);
+}
+
+.platform-repo-heading h3 {
+  margin: 0;
+  font-weight: 600;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.platform-repo-heading small,
+.platform-repo-branch,
+.platform-repo-remote,
+.platform-repo-binding p,
+.platform-repo-toolbar button span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+
+.platform-repo-branch {
+  margin-inline-start: auto;
+  overflow-wrap: anywhere;
+}
+
+.platform-repo-local,
+.platform-repo-remote {
+  margin-top: 4px;
+  flex-wrap: wrap;
+}
+
+.platform-repo-local button,
+.platform-repo-overview a {
+  color: var(--primary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.platform-repo-remote a {
+  overflow-wrap: anywhere;
+}
+
+.platform-repo-remote [data-outcome='failure'] {
+  font-weight: 600;
+  color: var(--destructive);
+}
+
+.platform-repo-tree + .platform-repo-tree {
+  margin-top: 7px;
+  padding-top: 7px;
+  border-top: 1px solid var(--border);
+}
+
+.platform-repo-tree-heading h4 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}

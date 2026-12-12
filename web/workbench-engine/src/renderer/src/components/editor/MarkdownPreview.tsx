@@ -29,6 +29,7 @@ const EMPTY_MARKDOWN_DOCUMENTS: MarkdownDocument[] = []
 
 export default function MarkdownPreview({
   content,
+  sourceHit,
   filePath,
   sourceFileId = null,
   sourceWorktreeId = null,
@@ -98,6 +99,7 @@ export default function MarkdownPreview({
 
   return (
     <MarkdownPreviewSurface
+      sourceHit={content === foundation.renderedContent ? sourceHit : undefined}
       largePreview={largePreview}
       documentState={documentState}
       documentSearch={documentSearch}

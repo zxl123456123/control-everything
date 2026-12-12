@@ -10,7 +10,7 @@ from unittest.mock import Mock, patch
 
 from control_everything.http.remote_hub import build_server
 from control_everything.integrations.remote_hub.identity import HubError, Identity
-from .test_remote_hub_support import A, B, bind, KEY_B, service
+from .test_remote_hub_support import A, B, bind, KEY, KEY_B, service
 
 C = Identity(A.issuer, "account-c", A.azp, 10000)
 SECRET_FIELDS = ("public_key", "key_fingerprint", "proxy_secret", "control_token_hash", "http_port", "ws_port",
@@ -88,22 +88,94 @@ class MembersAdminTests(unittest.TestCase):
         self.error("admin_required", self.hub.set_member_status, B, "account-c", "disabled")
         self.assertEqual(self.hub.admin_roster(A)["items"][2]["membership"], "active")
 
-    def test_disable_blocks_access_ends_sessions_and_enable_restores(self):
-        _, cookie = self.hub.session(C, "")
-        token = cookie.split(";")[0].split("=", 1)[1]
-        self.assertEqual(self.hub.sessions.validate(C, token)["account_id"], self.hub.store.account_id(C))
-        self.assertEqual(self.hub.set_member_status(A, "account-c", "disabled"), {"sub": "account-c", "membership": "disabled"})
-        self.error("session_required", self.hub.sessions.validate, C, token)
+    def test_disabled_admin_and_alias_cannot_read_or_write(self):
+        alias = Identity(A.issuer, "admin-alias", A.azp, 10000)
+        self.hub.store.link_identity(self.hub.store.account_id(A), alias.issuer, alias.sub)
+        self.hub.store.set_member(A, "disabled")
+        self.hub.user_directory = Mock(issuer=A.issuer)
+        for actor in (A, alias):
+            self.error("membership_required", self.hub.admin_roster, actor)
+            self.error("membership_required", self.hub.set_member_status, actor, C.sub, "disabled")
+        self.hub.user_directory.page.assert_not_called()
+        self.assertEqual(self.hub.store.member_status(C), "active")
+
+    def test_admin_disabled_during_directory_read_receives_no_roster(self):
+        directory = self.hub.user_directory = Mock(issuer=A.issuer)
+        def disable_admin(*_):
+            self.hub.store.set_member(A, "disabled")
+            return [], 0
+        directory.page.side_effect = disable_admin
+        self.error("membership_required", self.hub.admin_roster, A)
+
+    def test_retry_is_idempotent_and_only_the_target_needs_a_new_session(self):
+        def session_cookie(user):
+            _, header = self.hub.session(user, "")
+            return header.split(";", 1)[0].split("=", 1)[1]
+        other = session_cookie(B)
+        original = session_cookie(C)
+        self.hub.set_member_status(A, C.sub, "disabled")
+        self.error("session_required", self.hub.sessions.validate, C, original)
+        while_disabled = session_cookie(C)
+        self.hub.set_member_status(A, C.sub, "disabled")
+        self.hub.sessions.validate(C, while_disabled)
         self.error("membership_required", self.hub.require_member, C)
-        self.assertEqual(self.hub.session(C, "")[0]["membership"], "disabled")
-        self.hub.set_member_status(A, "account-c", "active")
+        self.hub.set_member_status(A, C.sub, "active")
+        for old_cookie in (original, while_disabled):
+            self.error("session_required", self.hub.sessions.validate, C, old_cookie)
+        restored = session_cookie(C)
+        self.hub.set_member_status(A, C.sub, "active")
+        self.hub.sessions.validate(C, restored)
+        self.hub.sessions.validate(B, other)
         self.hub.require_member(C)
+
+    def test_disable_blocks_access_ends_sessions_and_enable_restores(self):
+        def open_studio(identity, cookie):
+            return self.hub.authorize(identity, cookie, method="GET", uri="/studio")
+
+        def new_session(member):
+            account, header = self.hub.session(member, "")
+            return account, header.split(";", 1)[0].split("=", 1)[1]
+
+        enrollments = {}
+        for member, installation, key in ((B, "synthetic-installation-0002", KEY_B),
+                                           (C, "synthetic-installation-0003", KEY)):
+            enrollment = bind(self.hub, member, installation, key)
+            self.hub.heartbeat(enrollment["control_token"], installation, True)
+            enrollments[member.sub] = enrollment
+
+        def assert_own_studio(member, account, cookie):
+            own_device = enrollments[member.sub]
+            self.assertEqual(account["membership"], "active")
+            self.assertEqual(account["device"]["device_id"], own_device["device_id"])
+            route = open_studio(member, cookie)
+            self.assertEqual(route["X-CE-Upstream"], f'127.0.0.1:{own_device["config"]["remote_http_port"]}')
+
+        cookies = {}
+        for member in (B, C):
+            account, cookie = new_session(member)
+            cookies[member.sub] = cookie
+            assert_own_studio(member, account, cookie)
+
+        self.hub.set_member_status(A, C.sub, "disabled")
+        self.error("membership_required", open_studio, C, cookies[C.sub])
+        disabled_account, disabled_cookie = new_session(C)
+        self.assertEqual(disabled_account["membership"], "disabled")
+        self.error("membership_required", open_studio, C, disabled_cookie)
+
+        other_account, _ = self.hub.session(B, cookies[B.sub])
+        assert_own_studio(B, other_account, cookies[B.sub])
+
+        self.hub.set_member_status(A, C.sub, "active")
+        self.error("session_required", open_studio, C, cookies[C.sub])
+        restored_account, new_cookie = new_session(C)
+        assert_own_studio(C, restored_account, new_cookie)
 
     def test_disable_validation_and_guards(self):
         self.error("cannot_change_admin", self.hub.set_member_status, A, "account-a", "disabled")
         self.error("member_not_found", self.hub.set_member_status, A, "nobody", "disabled")
+        self.assertIsNone(self.hub.store.account_id(Identity(A.issuer, "nobody", A.azp, 10000)))
         self.error("invalid_member_status", self.hub.set_member_status, A, "account-c", "deleted")
-        for sub in ("", None, 5, "x" * 257, "bad\nsub"):
+        for sub in ("", None, 5, "x" * 257, "bad\nsub", "\ud800"):
             self.error("invalid_member", self.hub.set_member_status, A, sub, "disabled")
         self.hub.set_member_status(A, "account-c", "disabled")
         self.assertEqual(self.hub.admin_roster(A)["items"][2]["membership"], "disabled")
@@ -224,6 +296,8 @@ class MembersAdminHTTPTests(unittest.TestCase):
         self.assertEqual(self.hub.admin_roster(A)["items"][2]["membership"], "active")
         self.assertEqual(self.request("POST", path, {"sub": "account-c"}, {**admin, **origin})[0], 400)
         self.assertEqual(self.request("POST", path, {**body, "extra": 1}, {**admin, **origin})[0], 400)
+        for suffix in ("?", "?offset=0"):
+            self.assertEqual(self.request("POST", path + suffix, body, {**admin, **origin})[0], 400)
         self.assertEqual(self.request("POST", path, {"sub": "account-a", "status": "disabled"}, {**admin, **origin})[0], 409)
         status, answer, _ = self.request("POST", path, body, {**admin, **origin})
         self.assertEqual((status, answer), (200, {"sub": "account-c", "membership": "disabled"}))

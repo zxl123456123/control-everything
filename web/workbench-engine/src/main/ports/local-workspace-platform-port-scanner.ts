@@ -147,7 +147,8 @@ async function scanDarwinLsofPorts(
 async function scanWindowsNetstatPorts(
   options: WorkspacePortScanOptions
 ): Promise<PlatformListeningPortScan> {
-  const { stdout, spawnMs } = await runPortScanCommand('netstat', ['-ano', '-p', 'tcp'])
+  // On Windows, "-p tcp" selects IPv4 only. The parser filters TCP listeners from both families.
+  const { stdout, spawnMs } = await runPortScanCommand('netstat', ['-ano'])
   const ports = parseNetstatListeningOutput(stdout)
   if (shouldSkipMetadataCommands(spawnMs, options)) {
     return { ports, metadataAvailable: false }

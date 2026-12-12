@@ -111,12 +111,12 @@ it('keeps native appearance reachable without taking the Studio appearance route
   expect(fixture.state.settingsNavigationTarget.pane).toBe('appearance')
 })
 
-it('closes native settings after navigation to Studio appearance is accepted', () => {
+it.each(['appearance', 'members'])('closes native settings after navigation to Studio %s is accepted', (tab) => {
   fixture.state.activeView = 'settings'
   render(<PlatformNavigation data={data} projects={projects} active selectionOnly
     settingsScope={{ kind: 'global', contextKey: 'trusted', entry: 'appearance' }} onSelection={vi.fn()} />)
   window.dispatchEvent(new CustomEvent('platform-navigation-accepted', {
-    detail: { from: '#settings/workbench-appearance', to: '#settings/appearance' }
+    detail: { from: '#settings/workbench-appearance', to: '#settings/' + tab }
   }))
   expect(fixture.state.closeSettingsPage).toHaveBeenCalledOnce()
 })
@@ -188,6 +188,31 @@ it.each(['empty', 'disconnected', 'activation'] as const)('keeps %s recovery rea
   view.rerender(<PlatformNavigation data={data} projects={projects} active={false} onSelection={vi.fn()} onReady={onReady} />)
   expect(screen.queryByRole('status')).toBeNull()
   expect(screen.queryByRole('button')).toBeNull()
+})
+
+it('keeps secondary navigation in the read-only project scope and rejects the same tree ID on a different host', () => {
+  const multi = { ...data, target: { ...data.target, repositories: [
+    { bindingId: 'main', name: 'Frontend', repoId: 'repo-a' },
+    { bindingId: 'service', name: 'Service', repoId: 'repo-b' }
+  ] } }
+  fixture.state.repos.push({ id: 'repo-b', executionHostId: 'runtime:env-a', path: 'C:/example/service' })
+  fixture.state.worktrees = { 'repo-a': [worktree], 'repo-b': [
+    { ...worktree, id: 'tree-b', repoId: 'repo-b', path: 'C:/example/service' }
+  ] }
+  fixture.activate.mockReturnValue(true)
+  fixture.state.activeWorkspaceExecutionHostId = 'runtime:env-a'
+  fixture.state.activeWorktreeId = 'main'
+  const props = { data: multi, projects, active: true, onSelection: vi.fn() }
+  const view = render(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith('p-one')
+  fixture.state.activeWorktreeId = 'tree-b'
+  view.rerender(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith(null, 'p-one')
+  expect(screen.getByText('目录：C:/example/service')).toBeTruthy()
+  fixture.state.activeWorkspaceExecutionHostId = 'runtime:other'
+  view.rerender(<PlatformNavigation {...props} />)
+  expect(props.onSelection).toHaveBeenLastCalledWith(null)
+  expect(screen.queryByText('目录：C:/example/service')).toBeNull()
 })
 
 it('reports source navigation ready without activating or waking a workspace', () => {

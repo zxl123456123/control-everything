@@ -33,7 +33,7 @@ export KEYCLOAK_ADMIN_CLIENT_SECRET=<该客户端秘密>       # 只从环境读
 python tools/scripts/keycloak_add_mobile_client.py --dry-run
 ```
 
-两种认证方式必须二选一且成对设置；混用或只提供一半会在联网前报错，`--dry-run` 也不例外。管理账号所属 realm 默认仍为 `master`，可用 `KEYCLOAK_ADMIN_REALM` 指定；它与 `KEYCLOAK_REALM` 目标 realm 独立。服务账号必须已有目标 realm 的相应客户端管理权限，脚本不创建管理员、不提权，也不接受外部 access token 直接注入。实际秘密应由受控环境注入，不将展开值写入命令历史或日志；服务账号机制见 [Keycloak 官方说明](https://www.keycloak.org/docs/latest/server_admin/index.html#_service_accounts)。
+提供管理凭据时，两种认证方式必须二选一且成对设置；混用或只提供一半会在联网前报错，`--dry-run` 也不例外。完全不提供管理凭据时，只允许无网络的 `--dry-run`：它打印期望对象，不比较服务器状态；实际写入仍需完整凭据。管理账号所属 realm 默认仍为 `master`，可用 `KEYCLOAK_ADMIN_REALM` 指定；它与 `KEYCLOAK_REALM` 目标 realm 独立。服务账号必须已有目标 realm 的相应客户端管理权限，脚本不创建管理员、不提权，也不接受外部 access token 直接注入。实际秘密应由受控环境注入，不将展开值写入命令历史或日志；服务账号机制见 [Keycloak 官方说明](https://www.keycloak.org/docs/latest/server_admin/index.html#_service_accounts)。
 
 - 只写三类对象：`workbench-mobile` 客户端本身、该客户端上的 `hub-audience` 映射器（audience 为 `workbench-hub`，只进 access token），以及该客户端的默认 `email` client scope（使 access token 与 userinfo 带邮箱）。realm 设置、用户、其它客户端一律不改；realm 只读取。
 - 客户端：公共客户端，仅标准流程；关闭隐式流程、直接密码授权和 service account；PKCE 固定 S256；重定向与退出后重定向都只有 `<scheme>:/oauth/callback`。已有同名客户端时只覆盖这些受管字段（`redirectUris` 按声明式精确替换，会清除多余的地址），其它字段和属性保持原样。已有同名机密客户端默认拒绝改为公共，须显式加 `--allow-convert-confidential`。
@@ -48,6 +48,12 @@ python tools/scripts/keycloak_add_mobile_client.py --dry-run
 
 注册和密码由自建 Keycloak 处理。管理员使用同一 `/remote` 账号入口登录，账号与设备页显示注册成员、接入状态、角色、当前电脑及注册时间；未使用邀请码的注册者也会列出。注册成功不会自动激活接入，电脑仍须在桌面端授权并明确确认绑定。管理员身份只认私有配置中的精确 `sub`，不能因用户名相同而授予权限。
 
+### 远程 Studio 中的成员启停
+
+已开通的管理员登录自己绑定的远程工作台后，可在 Studio 的“成员管理”入口（`/studio#settings/members`）查看已开通成员并停用或恢复其平台接入。停用会使该成员已有的浏览器会话失效。恢复后，成员需重新取得有效会话才能进入工作台。管理员账号及绑定到同一管理员的身份都受保护。发放新账号仍在“账号与设备”中操作。
+
+部署这一版本时，更新设备端工作台和 Hub 服务代码，在 Hub 的 `static_paths` 中精确加入 `/studio-members-admin.js`。中央站点也要将新版 `web/workspace/account-device.js` 同步到 Caddy 提供 `/remote/account-device.js` 的 `remote-ui` 目录。从已登录浏览器进入成员页，验证脚本已加载、名册可读，再用专用测试成员核对停用和恢复。独立账号页提示登录过期时，可点“重新登录”，完成登录后回到原标签继续。
+
 ### 管理员发放固定普通账号
 
 1. 在 hub 私有配置 `issuer` 对应的 Keycloak realm 中，由管理员通过 **Users → Add user** 为每人创建独立普通用户；在该用户的 **Credentials → Set Password** 设置密码，将 **Temporary** 关闭后保存。已有密码使用 Reset Password。此流程不依赖邮件，不执行 Send Email，创建和密码操作参见 [Keycloak 官方指南](https://www.keycloak.org/docs/latest/server_admin/index.html#_users)。
@@ -58,9 +64,30 @@ python tools/scripts/keycloak_add_mobile_client.py --dry-run
    python tools/scripts/remote_hub_admin.py --config <private.json> activate-member --sub <id>
    ```
 
-命令只使用配置的固定 `issuer`；不接受 `--issuer`、`--account-id` 或 `--from-*`。同一用户重复执行安全，保留原 `account_id`、设备及其他账号状态；已有 `disabled` 成员会以 `member_disabled` 拒绝，不会重新启用。该操作仅开通普通成员资格，用户无需消费邀请码；不会加入 `admin_subjects`，配置管理员及其同账号身份会被拒绝。它是本地运维命令，没有新增 HTTP 写接口，用户仍须在桌面端明确绑定本人电脑。
+命令只使用配置的固定 `issuer`；不接受 `--issuer`、`--account-id` 或 `--from-*`。同一用户重复执行安全，保留原 `account_id`、设备及其他账号状态；已有 `disabled` 成员会以 `member_disabled` 拒绝，不会重新启用。该操作仅开通普通成员资格，用户无需消费邀请码；不会加入 `admin_subjects`，配置管理员及其同账号身份会被拒绝。该命令在 hub 主机执行；网页创建与补开通入口见下一节，用户仍须在桌面端明确绑定本人电脑。
 
-以上是使用说明与本地测试覆盖，不代表该命令已经部署到真实 hub，也没有真实账号开通或登录验收证据。
+### 在账号页创建普通成员
+
+服务器启用发号功能后，已激活的管理员可在“账号与设备”的成员区填写用户名和初始密码，点击“创建并开通账号”。用户名为 3–64 位英文字母、数字或 `._-`，以字母或数字开头；密码至少 12 个字符，仍须符合身份服务的密码策略。成功后密码框清空，管理员将用户名和密码私下交给使用者。普通用户没有此入口，创建操作不授予平台管理员权限。
+
+发号使用独立的 Keycloak confidential service-account client，限定目标 realm 的用户管理权限（`realm-management` 的 `manage-users`），关闭浏览器、隐式及直接密码登录流程。不要复用只读成员目录客户端或使用 master 管理客户端。部署前核对 realm 默认角色、组与 required actions，确保新用户不会继承管理权限，也不被要求邮箱验证或首次改密；创建账号本身不更改这些 realm 设置。权限配置参见 [Keycloak 服务账号](https://www.keycloak.org/docs/latest/server_admin/#_service_accounts)，创建用户采用 [Admin REST API](https://www.keycloak.org/docs-api/latest/rest-api/)。
+
+无邮箱账号还需核对浏览器登录网关。oauth2-proxy 的 OIDC provider 要求其会话中的 email 字段非空，单设 `email_domains = ["*"]` 不能解决缺失字段。样例用官方 `oidc_email_claim = "preferred_username"` 读取已验证令牌中的用户名，保留 `user_id_claim = "sub"`、`prefer_email_to_user = false`；hub 仍以 issuer 和 subject 判断账号归属及成员资格。这里不发送邮件，也不编造邮箱或跳过令牌验证。依据见 [oauth2-proxy OIDC 实现](https://github.com/oauth2-proxy/oauth2-proxy/blob/v7.15.5/providers/oidc.go)与[字段校验](https://github.com/oauth2-proxy/oauth2-proxy/blob/v7.15.5/validator.go)；部署后仍须用真实无邮箱新账号验收登录。
+
+在 hub 私有配置中按需增加以下字段，填写独立服务客户端的真实值；未配置时不启用发号表单。现有 `user_directory` 继续使用自己的只读客户端，并用于核对创建结果与未开通用户。
+
+```json
+"user_provisioning": {
+  "client_id": "workbench-account-provisioning",
+  "client_secret": "REPLACE_IN_PRIVATE_FILE"
+}
+```
+
+创建与开通是两个系统中的操作。用户名已存在时只报告冲突，不改原密码。若账号已创建而成员资格尚未确认，点击“重试开通账号”，只补开通、不再次提交密码。网络超时导致创建结果未知时，先刷新成员列表核对；找到启用且待激活的普通账号后，可点击该行“开通账号”。不要用反复创建、删除或重设密码来掩盖部分成功。
+
+浏览器写入口为 `POST /remote/api/admin/members`（严格只接收 `username`、`password`）和 `POST /remote/api/admin/members/activate`（只接收 `sub`）；两者都校验当前管理员、有效成员资格、session、Origin 与 CSRF，并受限流保护。桌面端使用对应 `/remote/desktop/admin/members` 与 `/activate` Bearer 入口，本机网页再受本机 Origin/CSRF 限制。密码不返回网页、不入 hub 业务库或日志。设备连接与这些管理操作独立，仍须本人确认。
+
+这些样例不代表使用者的 hub 已部署相应命令，也不证明真实账号开通或登录已验收。项目已发布版本的部署与验证范围见[对应版本说明](https://github.com/zxl123456123/control-everything/releases/tag/v0.1.0a18)；其中仍保留新固定账号首次开通、登录到绑定电脑的完整流程未验收这一限制。
 
 oauth2-proxy 样例使用通用的 `provider = "oidc"`，端点由 issuer 的发现文档提供。代理配置沿用样例中的 `backend_logout_url`：取发现文档里的 `end_session_endpoint`（Keycloak 为 `…/protocol/openid-connect/logout`），由代理替换 `{id_token}`。`/oauth2/sign_out` 单独使用只会清理代理 cookie，可能在下一次登录时自动回到原账号；配置后应实测“退出→再次登录”会进入登录/注册页面。无需把 ID Token 下发浏览器或增加成员管理权限。
 
@@ -74,6 +101,20 @@ oauth2-proxy 样例使用通用的 `provider = "oidc"`，端点由 issuer 的发
 ```
 
 成员目录是可选项。未配置 `user_directory` 时，管理员页只列出 hub 已有记录的成员（登录或激活过的账号），响应带 `"source": "hub_members"`，页面会提示“未配置成员目录，仅显示已在 hub 登录或激活的成员”，成员名称显示为 `sub`；从未访问过 hub 的注册者不会出现。已配置目录但身份服务读取失败时，仍报告目录不可用，不把空列表冒充全部注册者。目录为只读分页；普通成员不可读取。登录、注册与成员列表分别通过真实浏览器验证，不能只凭样例字段存在判断现场可用。客户端权限配置依据 [Keycloak 服务账号与角色范围](https://www.keycloak.org/docs/latest/server_admin/index.html#_service_accounts)。
+
+### 重置单个成员的密码
+
+管理员在自建 Keycloak 中选定 Hub 使用的 realm，打开 **Users**，核对目标成员的用户名与 **User ID**，在该用户的 **Credentials → Reset password** 中设置新密码。需要成员在下次登录时自行改密，可启用 **Temporary**。通过私下渠道交付新密码，保留原用户、成员资格和电脑绑定。[Keycloak 26.2.5 凭据管理指南](https://www.keycloak.org/docs/26.2.5/server_admin/index.html)
+
+核验时用独立浏览器配置打开登录页，确认出现密码输入框。用旧密码尝试一次，再用新密码登录，分别记录结果。启用了临时密码时，同时核对改密提示。登录后核对原有电脑和测试项目仍可访问。原先已登录的窗口单独观察，避免把复用登录态记为新密码验证。
+
+### 两名普通成员的现场验收
+
+1. 准备两个授权测试成员 A、B，各自使用独立登录环境和受控电脑。管理员预先开通成员，两人分别用用户名和密码首次登录，确认无需邮箱或邀请码，在电脑端确认绑定。分别从手机打开自己的远程测试项目和终端，核对设备列表只显示本人的电脑。用 B 的会话打开 A 的测试项目或终端入口，核对 B 看不到 A 的内容。保留两人的可用终端作为对照。
+2. 管理员在“成员管理”中对 A 点击“停用成员”，回读名册并记下时间。先保持 A 原终端页面打开，记录最后一次成功收发与首次断开的时间。若观察结束时仍可操作，写明持续时长。再用 A 的原浏览器会话重新打开工作台，记录请求结果。同期在 B 的原终端确认仍能收发。
+3. 用另一个独立登录环境重新输入 A 的凭据，分别记录 Keycloak 登录结果与 Hub 工作台准入结果。身份验证成功时，账号页应显示“接入已停用”，再次访问工作台应受限。按测试安排点击“恢复成员”后，再用新取得的 Hub 会话检查原电脑和项目。
+
+验收记录写明手机端、桌面端和 Hub 版本、登录入口、测试代号、动作时间和实际结果。浏览器与原生 App 分开记录。截图仅保留测试标记和状态提示，隐去用户名、设备名、地址和终端正文。密码、Cookie、令牌及授权码不进入记录。缺少设备或未观察到结果的步骤标为“未验证”。
 
 ## 身份提供方与令牌校验
 

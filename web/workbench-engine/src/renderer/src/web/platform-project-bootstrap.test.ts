@@ -33,6 +33,16 @@ const data = {
 
 afterEach(() => vi.unstubAllGlobals())
 describe('platform project bootstrap', () => {
+  it('retains an unavailable member without assigning another repository as its target', () => {
+    const repositories = [
+      { bindingId: 'main', name: 'Frontend', repoId: data.target.repoId },
+      { bindingId: 'service', name: 'Service' }
+    ]
+    const result = parsePlatformProjectBootstrap({
+      ...data, target: { ...data.target, repositories }
+    }, data.project.id)
+    expect(result.target.repositories).toEqual(repositories)
+  })
   it('separates an empty runtime identity from a registered project identity', () => {
     const runtime = { runtime: data.runtime }
     expect(parsePlatformRuntimeBootstrap(runtime)).toEqual(runtime)

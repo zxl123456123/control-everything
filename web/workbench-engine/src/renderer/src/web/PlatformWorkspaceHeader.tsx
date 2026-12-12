@@ -1,23 +1,24 @@
 import { ArrowLeft, ChevronRight } from 'lucide-react'
+import { PlatformTaskWorkflow } from './PlatformTaskWorkflow'
+import type { PlatformProjectBootstrap } from './platform-project-bootstrap'
 
 export function PlatformWorkspaceHeader({
   projectName,
+  projectId,
+  execution,
   settings = false,
   active = true,
   workspaceInert = false
 }: {
   projectName?: string
+  projectId?: string
+  execution?: PlatformProjectBootstrap
   settings?: boolean
   active?: boolean
   workspaceInert?: boolean
 }): React.JSX.Element {
   return (
     <header className={active ? 'platform-workspace-header' : undefined} hidden={!active}>
-      <div className="platform-workspace-brand" aria-label="掌控一切">
-        <span className="platform-workspace-monogram" aria-hidden="true">
-          CE
-        </span>
-      </div>
       <nav
         className="platform-project-tabs"
         aria-label={projectName ? '项目工作区导航' : '项目工作台导航'}
@@ -33,6 +34,7 @@ export function PlatformWorkspaceHeader({
       </nav>
       <div id="platform-workspace-controls" inert={workspaceInert} />
       <div id="platform-workspace-info" />
+      {active && projectId && <PlatformTaskWorkflow key={projectId} projectId={projectId} execution={execution} />}
     </header>
   )
 }

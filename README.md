@@ -1,55 +1,33 @@
-# Control Everything · 开发工作台
+# 掌控一切 · Control Everything
 
-在本机工作台中管理多个项目和任务，查看开发会话、项目进度与工具用量。
+掌控一切是一个支持 Windows 和 macOS 的开发工作台。打开项目后，你可以在终端里运行命令，和 Codex 或 Claude Code 一起写代码，再用 Git 看改了哪些文件、哪几行。
 
-适合同时使用多个开发工具、在不同项目之间切换的个人开发者。项目与任务保存在本机，基础管理无需配置 Agent、SSH 或远端服务。
+如果要一边修 bug，一边试新功能，可以给同一个 Git 项目建两个工作区，各用一份代码。工作台里也能查 Codex 的剩余额度、读自己订阅的 AI 资讯。
 
-[下载安装包](https://github.com/zxl123456123/control-everything/releases/tag/v0.1.0a12) · [项目文档](docs/README.md) · [参与开发](.github/CONTRIBUTING.md)
+[Windows x64](https://github.com/zxl123456123/control-everything/releases/download/v0.1.0a21/session-panel-0.1.0a21-windows-x64.exe) · [Apple Silicon（M 系列）](https://github.com/zxl123456123/control-everything/releases/download/v0.1.0a21/Session-Panel-0.1.0a21-arm64.dmg) · [Intel Mac](https://github.com/zxl123456123/control-everything/releases/download/v0.1.0a21/Session-Panel-0.1.0a21-x64.dmg) · [0.1.0a21 早期测试版说明与校验值](https://github.com/zxl123456123/control-everything/releases/tag/v0.1.0a21) · [项目文档](docs/README.md)
 
 ## 产品展示
 
-https://github.com/user-attachments/assets/be96cc58-6bd8-4221-b0aa-77c0f9e31804
+https://github.com/user-attachments/assets/40eb7ff9-c04e-4f62-90ff-64342e417eb2
 
-| 功能 | 可以做什么 |
-| --- | --- |
-| 项目管理 | 登记项目和多个工作目录，记录人工进度、查看历史，归档或恢复项目 |
-| 任务中心 | 管理项目任务与待办，记录负责人和状态；分配负责人不会自动向 Agent 发指令 |
-| 会话与工具观察 | 选择 Codex、Claude Code、OpenCode 的本机项目；确认来源后加入工作台，支持其他 EXE 手工登记，进程指标收在诊断 |
-| 返回工具窗口 | 在 Windows 上选择已登记工具的合格可见窗口，尝试切回继续工作；不承诺定位到终端标签页 |
-| 用量与额度 | 按需读取 Codex 官方额度，查看各窗口剩余比例与重置时间 |
-| AI 资讯 | 查看 Google AI、OpenAI News、Hugging Face 等固定来源，保留日期、摘要与原文入口 |
-| 可选接入 | 按需配置文档进度来源、远端 Claude 会话、已有终端工作台和个人启动器 |
-
-例如：登记项目 → 添加任务 → 更新人工进度 → 查看工具或会话状态 → 返回工具继续开发。
-
-源码开发版现提供 Codex / DSH 最小执行闭环：选择项目与 Agent → 明确执行 → 处理具体工具审批 → 人工审核 → 填写驳回理由后继续修改。使用条件及尚未解决的 Windows 原生写入问题见[最小执行流程](docs/guides/usage.md#双-agent-最小执行流程源码开发版)。
+源码开发版的工作台「新闻」每半小时采集一次，每天北京时间 06:31 根据过去 24 小时收录的文章更新 AI 热点榜。点开事件可查看各家报道和原文。[来源与热度说明](docs/guides/usage.md#每日-ai-热点榜)
 
 ## 快速开始
 
-**Windows x64 开发预览版 0.1.0a12**：[下载安装包](https://github.com/zxl123456123/control-everything/releases/download/v0.1.0a12/session-panel-0.1.0a12-windows-x64.exe) · [ZIP](https://github.com/zxl123456123/control-everything/releases/download/v0.1.0a12/session-panel-0.1.0a12-windows-x64-delivery.zip) · [版本说明与校验值](https://github.com/zxl123456123/control-everything/releases/tag/v0.1.0a12)。安装包自带运行环境，无需另装 Python、Node.js 或 Rust。
+1. Windows 用户运行 EXE，再从开始菜单打开 **Session Panel**。macOS 用户打开对应的 DMG，将 **Session Panel** 拖入「应用程序」。Mac 测试版提供本地工作台，尚未经过 Apple 公证。在本机使用无需平台账号。
+2. 在“项目总览”点“打开项目”。如果代码已经在电脑上，选它所在的文件夹。你也可以新建项目或克隆 Git 仓库。
+3. 选好工作区后，打开终端就能运行命令。想用 Codex 或 Claude Code，先在这台电脑上配置并登录对应工具，再打开 Agent 会话。
 
-1. 下载并运行安装器，选择安装目录。
-2. 从开始菜单的 **Session Panel** 启动独立应用窗口；安装时可勾选创建桌面快捷方式。
-3. 在窗口中点击“添加项目”开始使用。
+在 Windows 上，要从另一台设备的浏览器打开项目，先用管理员发给你的账号，在“账号与设备”里绑定这台电脑。远程使用期间，电脑需要保持联网和唤醒，工作台也要开着。[远程访问步骤](docs/guides/usage.md#从浏览器访问自己的电脑)
 
-也可按[源码启动指南](docs/guides/usage.md#多-agent-工作台)运行。数据保存在本机；安装维护见 [Windows 安装指南](docs/guides/windows.md)，独立数据目录、端口设置、导入与备份见[使用指南](docs/guides/usage.md)。
+## 0.1.0a20 更新
 
-## 当前边界
+- 项目总览和工作区使用统一的玻璃材质。宽屏下使用单栏布局、侧栏没有盖住内容时，可以在终端或会话右边打开文件，对照查看 Git 改动。
+- 打开项目的“任务流水线”，选好事项和本机工作树后点“启动 Codex”，查看规划、实施、测试和审查进度。如果飞书群已获授权并绑定项目，也可以在群里提需求、选方案，最后确认改动是否符合要求。[操作步骤](docs/guides/usage.md#启动项目自动编排)
+- “账号与设备”使用半透明卡片。账号已有电脑连接时，点“查看绑定”核对原连接。
 
-- 本机进程观察与窗口返回需要 Rust 原生观察后台；源码安装缺少该组件时会显示受限，基础项目管理仍可使用。准备方式见[原生观察开发](.github/CONTRIBUTING.md#windows-原生观察开发)。
-- 会话身份、进程运行和人工任务进度分别展示；进程存在不代表 Agent 正在工作或任务已经完成。
-- 源码开发版提供需明确确认的 Codex / DSH 执行与人工审核。隔离范围与已知限制见使用指南。远端服务和个人工具需自行配置。
-- 服务只监听本机；关闭网页或 Python 网关不会结束外部 Agent，也不会停止独立观察后台。
-- 当前为开发预览版，目标平台 Windows 10/11 x64；安装器与原生程序未签名，已做本机安装验证，尚未完成干净 Win10/Win11 环境矩阵测试。
-
-## 详细说明
-
-- [架构说明](docs/architecture/architecture.md)：组件职责、目录归属、数据流与扩展边界。
-- [使用指南](docs/guides/usage.md)：项目、任务、进度、资讯、本机观察、数据迁移与恢复。
-- [可选接入](docs/guides/integrations.md)：远端会话、终端、启动器与只读 MCP。
-- [Windows 安装与维护](docs/guides/windows.md)：安装、停止、升级、回退、卸载及发布验证。
-- [参与开发](.github/CONTRIBUTING.md#开发与出包从这里开始)：日常开发工作流总入口；[构建新版本 EXE](docs/guides/windows.md#构建与技术预发布)按同一份流水线执行。
+当前下载为 0.1.0a21，修复了网关拒绝不可信 Host 请求时等待正文的问题。Windows 打包源码为 [`b4a804b9`](https://github.com/zxl123456123/control-everything/commit/b4a804b98a6cf51cc163a43d674ad9412841f000)。上面的功能从 0.1.0a20 提供；Windows 安装器尚未签名，本次安装与功能的实际测试范围见[版本说明](https://github.com/zxl123456123/control-everything/releases/tag/v0.1.0a21)。
 
 ## 许可证
 
-项目源码与文档采用 [MIT 许可证](LICENSE)。第三方依赖遵循各自的许可证。
+项目采用 [MIT 许可证](LICENSE)。内置工作台基于 [stablyai/orca](https://github.com/stablyai/orca)，保留[上游许可证](web/workbench-engine/LICENSE)及[文件来源清单](tools/packaging/workbench-engine-source.json)。

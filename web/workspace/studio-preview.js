@@ -28,7 +28,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   let state = { workspace: null }, request = 0, query = '', projectFilter = 'active', initialized = false, disposed = false;
   let projectSort = 'updated', refreshMessage = '', loadFailure = '', viewMode = 'cards';
   let studioVisible = true;
-  let railCollapsed = false, newsHost = null, newsReader = null, newsTheme = null;
+  let railCollapsed = false, newsHost = null, newsWorkspace = null;
   let overviewReturn = null;
   let refreshPromise = null, refreshAgain = false, refreshTimer = null, lastRead = 0;
   const refreshInterval = 15000;
@@ -48,7 +48,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       return { view: 'project', id, tab: ['activity', 'settings'].includes(tab) ? tab : 'workspace' };
     }
     if (['inbox', 'tasks', 'attention'].includes(view)) return { view: 'home', id: '', tab: '' };
-    if (view === 'news') return { view: 'news', id: '', tab: '' };
+    if (view === 'news') return { view: 'news', id: '', tab: id === 'hot' ? 'hot' : '' };
     if (view === 'mobile') return { view: 'mobile', id: '', tab: '' };
     if (['workbench', 'project-setup', 'workspace'].includes(view)) return { view: 'workbench', id: '', tab: '' };
     if (view === 'settings' && id === 'sources' || ['tools', 'agents'].includes(view)) return { view: 'home', id: '', tab: '' };
@@ -56,7 +56,22 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     return { view: ['tools', 'agents'].includes(view) ? 'tools' : 'home', id: '', tab: '' };
   }
   function navigate(value) { if (location.hash === '#' + value) render(); else location.hash = value; }
-  let previousRoute = route(), mobileReturnHash = '#home', disposeMobile = null, disposePets = null, disposeMembers = null, membersAdmin = false;
+  let previousRoute = route(), mobileReturnHash = '#home', disposeMobile = null, disposePets = null;
+  let disposeMembers = null, membersAdmin = false, memberProbe = null;
+  function setMembersAdmin(allowed) {
+    memberProbe?.abort();
+    if (disposed || allowed === membersAdmin || window.CERemoteContext?.active === false) return;
+    membersAdmin = allowed;
+    closeNavigation();
+    setHtml($('studio-rail'), renderNav(route()));
+  }
+  async function checkMembersAccess() {
+    memberProbe?.abort();
+    if (document.hidden || disposeMembers || !window.CERemoteContext?.context || !window.StudioMembersAdmin) return;
+    const probe = memberProbe = new AbortController();
+    const allowed = await window.StudioMembersAdmin.probe(probe.signal);
+    if (!probe.signal.aborted) setMembersAdmin(allowed);
+  }
   let acceptedHash = location.hash || '#home', navigationGeneration = 0;
   function requestProject() {
     const current = route();
@@ -114,10 +129,11 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     projectDialogTarget.dataset.theme = root.dataset.theme || 'light';
     return projectDialogTarget;
   }
-  function showPlatformNotice(text, { projects: savedProjects = [], retry = null } = {}) {
+  function showPlatformNotice(text, { projects: savedProjects = [], retry = null, label = '提示' } = {}) {
     const host = visibleDialogTarget(), trigger = currentFocus();
     const dialog = document.createElement('dialog');
     dialog.className = 'ce-project-settings';
+    dialog.setAttribute('aria-label', label);
     dialog.innerHTML = `<form><p role="status">${escape(text)}</p><button type="button" class="ce-button">关闭</button></form>`;
     dialog.querySelector('button').addEventListener('click', () => dialog.close());
     const actions = document.createElement('div'); actions.className = 'ce-registration-actions';
@@ -185,13 +201,14 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   }
   function openProjectMenu(id, trigger) {
     const project = projects().find(row => row.id === id);
-    if (!project || project.read_only || project.source?.kind === 'codex' || !client.canWrite() || nativeProjectWrites.has(id)) return;
+    if (!project) return;
     closeProjectMenu(); projectMenuTrigger = trigger;
     trigger.setAttribute('aria-expanded', 'true');
     const menu = document.createElement('div'); projectMenu = menu;
     menu.className = 'ce-project-menu'; menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', project.name);
-    menu.innerHTML = `<button type="button" role="menuitem" data-project-archive="${escape(id)}">${icon(project.archived ? 'restore' : 'archive')}<span>${project.archived ? '恢复项目' : '归档项目'}</span></button>`;
+    const writable = !project.read_only && project.source?.kind !== 'codex' && client.canWrite() && !nativeProjectWrites.has(id);
+    menu.innerHTML = `<button type="button" role="menuitem" data-project-directory>${icon('folder')}<span>查看目录</span></button>${writable ? `<button type="button" role="menuitem" data-project-archive="${escape(id)}">${icon(project.archived ? 'restore' : 'archive')}<span>${project.archived ? '恢复项目' : '归档项目'}</span></button>` : ''}`;
     visibleDialogTarget().append(menu);
     const bounds = trigger.getBoundingClientRect();
     menu.style.left = Math.max(8, Math.min(bounds.left, window.innerWidth - 228)) + 'px';
@@ -211,6 +228,11 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     menu.addEventListener('click', event => {
       // Standalone menus live inside root; their actions must not run again in its delegate.
       event.stopPropagation();
+      if (event.target.closest('[data-project-directory]')) {
+        closeProjectMenu();
+        const paths = project.directories?.map(row => row.path).filter(Boolean) || [];
+        showPlatformNotice(paths.join('\n') || project.root || '未登记项目目录', { label: '项目目录' });
+      }
       const archive = event.target.closest('[data-project-archive]');
       if (archive) { event.preventDefault(); void setProjectArchived(id, !project.archived, archive); }
     });
@@ -265,6 +287,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       writable: client.canWrite(), sort: projectSort, viewMode, developmentUrl, runtimeAvailable: root.dataset.unified === 'true' });
   }
   function renderHome() {
+    const previousPhases = new Map([...content.querySelectorAll('[data-project-card]')].map(card => [card.dataset.projectCard, card.dataset.projectPhase]));
     const active = currentFocus();
     const card = active?.closest?.('[data-project-card]');
     const selector = active?.id === 'studio-project-search' || active?.id === 'studio-project-sort' ? '#' + active.id
@@ -272,6 +295,16 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       : active?.dataset?.action ? `[data-action="${active.dataset.action}"]` : '';
     const range = active?.id === 'studio-project-search' ? [active.selectionStart, active.selectionEnd] : null;
     setHtml(content, home());
+    const announcements = [];
+    for (const card of content.querySelectorAll('[data-project-card]')) {
+      const before = previousPhases.get(card.dataset.projectCard);
+      if (before && before !== card.dataset.projectPhase && ['done', 'attention'].includes(card.dataset.projectPhase)) {
+        card.classList.add('ce-state-changed');
+        card.addEventListener('animationend', () => card.classList.remove('ce-state-changed'), {once:true});
+        announcements.push(card.querySelector('h2').textContent + '，' + card.querySelector('.ce-project-status').textContent);
+      }
+    }
+    if (announcements.length) $('studio-project-announcement').textContent = announcements.join('；');
     if (selector && !active?.isConnected) {
       const replacement = root.querySelector(selector) || content.querySelector('h1');
       replacement?.focus({ preventScroll: true });
@@ -279,21 +312,23 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     }
     if (projectMenu && !projectMenuTrigger?.isConnected) closeProjectMenu();
   }
-  function showNews(active) {
-    active = active && studioVisible;
-    if (newsHost) { newsHost.hidden = !active; newsHost.inert = !active; }
-    newsReader?.setVisible(active);
-    if (!active || newsHost) return;
-    newsHost = document.createElement('section'); newsHost.className = 'ce-news-surface';
-    newsHost.setAttribute('aria-label', '新闻阅读室'); content.parentElement.append(newsHost);
-    newsReader = window.NewsSurface.mount(newsHost, {themeHost:root});
-    newsReader.setVisible(active);
+  function showNews(current) {
+    const active = current.view === 'news' && studioVisible;
+    if (!newsHost) {
+      if (!active) return;
+      newsHost = document.createElement('section'); newsHost.className = 'ce-news-surface';
+      newsHost.setAttribute('aria-label', '新闻'); content.parentElement.append(newsHost);
+      newsWorkspace = window.NewsSurface.mountWorkspace(newsHost);
+    }
+    newsHost.hidden = !active;
+    newsHost.inert = !active;
+    newsWorkspace.setVisible(active);
   }
   function render() {
     if (disposed || window.CERemoteContext?.active === false) return;
     const current = route();
     mascot?.setRoute();
-    showNews(current.view === 'news'); content.hidden = current.view === 'news';
+    showNews(current); content.hidden = current.view === 'news';
     renderStatus(current);
     if (current.view !== 'mobile' && !(current.view === 'settings' && current.tab === 'account') && disposeMobile) { disposeMobile(); disposeMobile = null; }
     if (!(current.view === 'settings' && current.tab === 'appearance') && disposePets) { disposePets(); disposePets = null; }
@@ -318,8 +353,14 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       if (!disposePets) { renderedHtml.delete(content); disposePets = window.StudioPetSettings.mount(content); }
       return;
     }
-    if (current.view === 'settings' && current.tab === 'members' && window.StudioMembersAdmin && window.CERemoteContext?.context) {
-      if (!disposeMembers) { renderedHtml.delete(content); disposeMembers = window.StudioMembersAdmin.mount(content); }
+    if (current.view === 'settings' && current.tab === 'members') {
+      if (!window.CERemoteContext?.context || !window.StudioMembersAdmin) {
+        setHtml(content, window.StudioShell.renderStatePanel({title: '成员管理', message: '请通过远程工作台的管理员账号打开。'}));
+      } else if (!disposeMembers) {
+        memberProbe?.abort();
+        renderedHtml.delete(content);
+        disposeMembers = window.StudioMembersAdmin.mount(content, setMembersAdmin);
+      }
       return;
     }
     if (!state.workspace) {
@@ -448,7 +489,15 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       const next = await client.snapshot();
       if (disposed || current !== request) return;
       state = next; lastRead = Date.now(); refreshMessage = ''; loadFailure = '';
-      const summarizeProject = project => ({ id: project.id, name: project.name, directory: project.directories?.find(row => row.id === 'main')?.path || project.root });
+      const summarizeProject = project => {
+        const directories = project.directories || [];
+        const additional = directories.filter(row => row.id !== 'main').map(row => [row.id, row.path]);
+        return {
+          id: project.id, name: project.name,
+          directory: directories.find(row => row.id === 'main')?.path || project.root,
+          ...(additional.length ? { additionalDirectoriesKey: JSON.stringify(additional) } : {}),
+        };
+      };
       onProjects(projects().filter(project => !project.archived).map(summarizeProject), {
         archived: projects().filter(project => project.archived).map(summarizeProject) });
       render();
@@ -572,10 +621,11 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     if (!document.hidden) render();
     if (visibleBusiness() && initialized && Date.now() - lastRead >= refreshInterval) void refresh(false);
     scheduleRefresh();
+    void checkMembersAccess();
   };
   document.addEventListener('visibilitychange', visibilityChanged);
-  render(); void refresh();
-  if (window.CERemoteContext?.context && window.StudioMembersAdmin) void window.StudioMembersAdmin.probe().then(admin => { if (!disposed && admin !== membersAdmin) { membersAdmin = admin; render(); } });
+  window.addEventListener('focus', checkMembersAccess);
+  render(); void refresh(); void checkMembersAccess();
   let mascotHost = null;
   if (window.StudioMascot && window.NewsPetPrefs && window.NewsPetDirector) {
     const options = {route, navigate: hash => { location.hash = hash; }};
@@ -590,10 +640,45 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       shadow.append(style, surface); document.body.append(mascotHost);
     } else mascot = window.StudioMascot.mount(root, options);
   }
-  const dispose = () => { disposed = true; for (const controller of pendingArchives) controller.abort(); pendingArchives.clear(); mascot?.dispose(); mascotHost?.remove(); newsReader?.destroy(); newsTheme?.disconnect(); newsHost?.remove(); navigationGeneration++; unsubscribeAppearance?.(); unmountTheme?.(); standaloneTheme?.dispose(); closeProjectMenu(); closeNavigation(); restoreNavigation(); drawer.remove(); window.removeEventListener('resize', resizeNavigation); window.removeEventListener('scroll', closeProjectMenu, true); document.removeEventListener('pointerdown', dismissProjectMenu); request++; clearTimeout(refreshTimer); document.removeEventListener('visibilitychange', visibilityChanged); disposeMobile?.(); disposePets?.(); disposeMembers?.(); window.removeEventListener('hashchange', requestedNavigation); window.removeEventListener('platform-navigation-accepted', changed); window.removeEventListener('platform-add-project', requestProject); window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted); window.removeEventListener('platform-native-project-action', nativeProjectAction); nativeProjectWrites.clear(); projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close()); projectDialogHost?.remove(); };
+  const dispose = () => {
+    disposed = true;
+    memberProbe?.abort();
+    window.removeEventListener('focus', checkMembersAccess);
+    disposeMembers?.();
+    for (const controller of pendingArchives) controller.abort();
+    pendingArchives.clear();
+    mascot?.dispose();
+    mascotHost?.remove();
+    newsWorkspace?.destroy();
+    newsHost?.remove();
+    navigationGeneration++;
+    unsubscribeAppearance?.();
+    unmountTheme?.();
+    standaloneTheme?.dispose();
+    closeProjectMenu();
+    closeNavigation();
+    restoreNavigation();
+    drawer.remove();
+    window.removeEventListener('resize', resizeNavigation);
+    window.removeEventListener('scroll', closeProjectMenu, true);
+    document.removeEventListener('pointerdown', dismissProjectMenu);
+    request++;
+    clearTimeout(refreshTimer);
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    disposeMobile?.();
+    disposePets?.();
+    window.removeEventListener('hashchange', requestedNavigation);
+    window.removeEventListener('platform-navigation-accepted', changed);
+    window.removeEventListener('platform-add-project', requestProject);
+    window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted);
+    window.removeEventListener('platform-native-project-action', nativeProjectAction);
+    nativeProjectWrites.clear();
+    projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close());
+    projectDialogHost?.remove();
+  };
   const unsubscribeContext = window.CERemoteContext?.onInactive(dispose);
   const handle = () => { unsubscribeContext?.(); dispose(); };
-  handle.setVisible = value => { studioVisible=!!value; newsReader?.setVisible(studioVisible && route().view === 'news'); };
+  handle.setVisible = value => { studioVisible = !!value; showNews(route()); };
   return handle;
 }
 window.StudioPreview = { mount: mountStudio, projectEntryTab };

@@ -22,12 +22,17 @@ WEB_ASSETS = (
     "workspace/agents.js",
     "workspace/task-center.js", "workspace/project-space.js", "workspace/execution.js", "workspace/observation.js",
     "workspace/news.js", "workspace/quota.js",
-    "workspace/news-reader.html", "workspace/news-reader.css", "workspace/news-reader.js",
+    "workspace/news-reader.css", "workspace/news-reader.js",
+    "workspace/news-collection-progress.css",
+    "workspace/hot.html", "workspace/hot.css", "workspace/hot-cards.css", "workspace/hot-data.js", "workspace/hot.js",
+    "workspace/hot-story-data.js", "workspace/hot-story-data.json", "workspace/hot-story.js", "workspace/hot-story.css",
+    "workspace/hot-daily.js", "workspace/hot-source-settings.js", "workspace/hot-source-settings.css",
     "workspace/news-sections.css", "workspace/news-sections.js", "workspace/news-section-editor.js", "workspace/news-search.js",
     "workspace/news-settings.js", "workspace/news-surface.js",
     "workspace/news-spider.js", "workspace/news-browser.js", "workspace/news-public-embed.js",
     "workspace/news-pets.js", "workspace/news-pet-dial.js", "workspace/news-pet-wheel.js", "workspace/news-pet-prefs.js", "workspace/news-pet-director.js", "workspace/news-pet-status.js", "workspace/news-naidragon.js", "workspace/news-tabbycat.js",
     "workspace/mobile-device-entry.js", "workspace/studio-preview.html", "workspace/studio-preview.css", "workspace/studio-preview.js",
+    "workspace/task-candidate-preview.html",
     "workspace/studio-data.js",
     "workspace/monitor-art.js", "workspace/monitor-scene.js", "workspace/monitor-model.js",
     "workspace/project-monitor.js", "workspace/project-monitor.css",
@@ -78,8 +83,9 @@ class BuildPy(build_py):
         result = {}
         for relative in WEB_ASSETS:
             path = PurePosixPath(relative)
+            frontend_asset = path.suffix in {'.html', '.css', '.js'} or relative == 'workspace/hot-story-data.json'
             if (path.is_absolute() or '..' in path.parts or path.as_posix() != relative
-                    or '\\' in relative or ':' in relative or path.suffix not in {'.html', '.css', '.js'}):
+                    or '\\' in relative or ':' in relative or not frontend_asset):
                 raise ValueError("invalid_web_asset")
             source = root / "web" / relative
             cursor = source

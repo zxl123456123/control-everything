@@ -40,6 +40,16 @@ class DesktopAssemblyTests(unittest.TestCase):
             server.serve_forever.assert_called_once_with()
             server.shutdown.assert_called_once_with()
 
+    def test_headless_serves_without_browser_or_window(self):
+        server = Mock(server_port=14401, profile=SimpleNamespace(data_dir=Path('profile')))
+        desktop = Desktop(server, Mock(), window_host=Path('session-panel.exe'))
+        with patch('control_everything.http.desktop.subprocess.run') as run, \
+             patch('control_everything.http.desktop.webbrowser.open') as browser:
+            desktop.serve(headless=True)
+        browser.assert_not_called()
+        run.assert_not_called()
+        server.serve_forever.assert_called_once_with()
+
     def test_saved_endpoints_are_loaded_when_desktop_restarts(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -216,7 +226,7 @@ class DesktopAssemblyTests(unittest.TestCase):
         config = RuntimeConfig(root, root, root / 'data', root / 'git.exe', ())
         runtime = Mock(config=config, ready=True, websocket_origin='ws://127.0.0.1:24000')
         server = SimpleNamespace(local_origin='http://127.0.0.1:1234', server_address=('127.0.0.1', 1234),
-                                 workspace=Mock(), attach_workbench_runtime=Mock())
+                                 workspace=Mock(), attach_workbench_runtime=Mock(), automation_consumer_service=None)
         connector = Mock(remote_access=None, health_identity=None)
         return Desktop(server, runtime, connector), root
 
@@ -365,13 +375,15 @@ class DesktopAssemblyTests(unittest.TestCase):
         desktop.server.workspace.registered_projects.return_value = []
         desktop.refresh_workspace_roots()
         self.assertEqual(desktop.runtime.config.allowed_workspace_roots, ())
+        self.assertEqual(desktop.runtime.config.bound_repository_paths, ())
         project = root / 'project'; project.mkdir()
+        service = root / 'service'
         desktop.server.workspace.registered_projects.return_value = [
-            {'directories':[{'id':'main','path':str(project)}]},
-            {'archived':True,'directories':[{'id':'main','path':str(root)}]},
-            {'directories':[{'id':'other','path':str(root)}]}]
+            {'directories':[{'id':'main','path':str(project)}, {'id':'secondary','path':str(service)}]},
+            {'archived':True,'directories':[{'id':'main','path':str(root)}, {'id':'secondary','path':str(root)}]}]
         desktop.refresh_workspace_roots()
         self.assertEqual(desktop.runtime.config.allowed_workspace_roots, (project.resolve(),))
+        self.assertEqual(desktop.runtime.config.bound_repository_paths, (service,))
         desktop.runtime.close.assert_not_called()
         desktop.runtime.start.assert_not_called()
         desktop.server.workspace.registered_projects.return_value = [{'directories':[{'id':'main','path':'relative'}]}]

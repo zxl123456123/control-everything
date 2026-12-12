@@ -9,14 +9,19 @@
   };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[name]}</svg>`;
   const connectionTone = state => state === 'online' ? 'success' : ['pending','enrolling','connecting','authorizing','awaiting_local_confirmation'].includes(state) ? 'warning' : ['revoking','revoked'].includes(state) ? 'danger' : 'neutral';
+  const membershipLabel = status => status === 'disabled' ? '接入已停用' : status === 'active' ? '已激活' : '待激活';
+  const reloginKey = 'ce.remote.relogin-pending';
   function mount(container, {mode, returnHash, onPortal} = {}) {
     if (!['remote', 'local'].includes(mode)) throw new Error('account_mode_required');
     const remote = mode === 'remote';
+    const desktop = !remote && !!container.closest?.('.ce-desktop-page');
     const context = remote && scope.CERemoteContext?.context ? scope.CERemoteContext : null;
     let disposed = false, generation = 0, csrf = '', account = null, device = null, signedOut = false, recheckPending = false;
+    let sessionExpired = false, loginReadyPending = false;
     let admin = false, busy = false, reading = false, timer, configured = false, revokeTarget = null, composing = false;
     let localIdentity = '', localAccountConfigured = false, localAccountAuthorizing = false, localMayConfigure = false, configurationSaved = false;
     let membersOffset = 0, membersTotal = 0, membersEpoch = 0, membersReading = false, adminViewEpoch = 0;
+    let accountCreationAvailable = false, activationSubject = null;
     const membersLimit = 25;
     const pending = new Set();
     let controller = new AbortController();
@@ -30,19 +35,24 @@
         <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('account')}</span><h2>账号</h2><span class="ce-account-badge" data-node="membership">读取中</span></div><div class="ce-account-body">
           <p class="ce-account-identity" data-node="account"></p>
           <form data-node="service-config" hidden><p>填写或更正服务管理员提供的地址。保存后需重新打开软件；已有绑定不能更改。</p><label>账号服务地址<input data-node="service-issuer" name="issuer" type="url" required autocomplete="off" placeholder="https://example.test/realms/example"></label><label>设备服务地址<input data-node="service-hub" name="hub_origin" type="url" required autocomplete="off" placeholder="https://example.test"></label><button class="ce-account-primary" type="submit" data-action="configure">保存服务配置</button><p data-node="service-config-status" role="status" aria-live="polite"></p></form>
-          <p data-node="login" hidden><a class="ce-account-primary" href="/oauth2/start?rd=%2Fremote">登录 / 注册账号</a></p>
-          <div data-node="local-account" hidden><button class="ce-account-primary" type="button" data-action="account-authorize">登录 / 注册账号</button><div data-node="account-grant" hidden><p>登录授权码</p><output class="ce-account-code" data-node="account-code"></output><p><a data-node="account-verification" target="_blank" rel="noopener noreferrer">打开登录授权页面 ↗</a></p></div><p data-node="account-error" role="status"></p></div>
-          <form data-node="activation" hidden><label>小组邀请码<input name="invite" required autocomplete="off" placeholder="输入收到的邀请码"></label><button class="ce-account-primary" type="submit">激活小组接入</button></form>
+          <p data-node="login" hidden><a data-node="login-link" class="ce-account-primary" href="/oauth2/start?rd=%2Fremote" rel="noopener noreferrer">登录账号</a></p>
+          <div data-node="local-account" hidden><button class="ce-account-primary" type="button" data-action="account-authorize">登录账号</button><div data-node="account-grant" hidden><p>登录授权码</p><output class="ce-account-code" data-node="account-code"></output><p><a data-node="account-verification" target="_blank" rel="noopener noreferrer">打开登录授权页面 ↗</a></p></div><p data-node="account-error" role="status"></p></div>
+          <form data-node="activation" hidden><p>账号尚未开通，请联系管理员。自行部署的旧邀请制仍可填写邀请码。</p><label>小组邀请码<input name="invite" required autocomplete="off" placeholder="输入收到的邀请码"></label><button class="ce-account-primary" type="submit">激活小组接入</button></form>
           <button type="button" data-action="logout" hidden>退出账号</button>
         </div></section>
-        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('computer')}</span><h2 data-node="device-name">电脑接入</h2><span class="ce-account-badge" data-node="device-state">读取中</span></div><div class="ce-account-body"><p data-node="device-help"></p><p data-node="device-error" role="status"></p><div data-node="local-actions" hidden><p data-node="local-help"></p><button class="ce-account-primary" type="button" data-action="authorize">连接这台电脑</button><div data-node="grant" hidden><p>电脑授权码</p><output class="ce-account-code" data-node="code"></output><p><a data-node="verification" target="_blank" rel="noopener noreferrer">打开电脑授权页面 ↗</a></p></div><button class="ce-account-primary" type="button" data-action="confirm" hidden>确认绑定这台电脑</button></div><p><a class="ce-account-primary" data-node="open" href="/studio" hidden>进入工作台 →</a></p><div class="ce-account-danger-zone" data-node="revoke-area" hidden><button class="ce-account-danger" type="button" data-action="revoke">撤销电脑连接</button></div></div></section>
+        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('computer')}</span><h2 data-node="device-name">电脑接入</h2><span class="ce-account-badge" data-node="device-state">读取中</span></div><div class="ce-account-body"><p data-node="device-help"></p><p data-node="device-error" role="status"></p><div data-node="local-actions" hidden><p data-node="local-help"></p><button class="ce-account-primary" type="button" data-action="authorize">连接这台电脑</button><a class="ce-account-primary" data-node="binding" target="_blank" rel="noopener noreferrer" hidden>查看绑定</a><div data-node="grant" hidden><p>电脑授权码</p><output class="ce-account-code" data-node="code"></output><p><a data-node="verification" target="_blank" rel="noopener noreferrer">打开电脑授权页面 ↗</a></p></div><button class="ce-account-primary" type="button" data-action="confirm" hidden>确认绑定这台电脑</button></div><p><a class="${desktop ? 'ce-account-secondary' : 'ce-account-primary'}" data-node="open" href="/studio" hidden>进入工作台 →</a></p><div class="ce-account-danger-zone" data-node="revoke-area" hidden><button class="ce-account-danger" type="button" data-action="revoke">撤销电脑连接</button></div></div></section>
       </div>
-      <section class="ce-account-card ce-account-members" data-node="invitations" hidden>
+      <${desktop ? 'details' : 'section'} class="ce-account-card ce-account-members" data-node="invitations" hidden>${desktop ? '<summary>成员管理</summary>' : ''}
         <div class="ce-account-card-title"><span class="ce-account-media">${icon('members')}</span><h2 data-node="members-title">成员</h2><button type="button" data-action="invitation">邀请成员</button></div>
+        <form class="ce-account-member-create" data-node="member-create" hidden>
+          <h3>创建普通账号</h3><p>${desktop ? '账号和密码请私下交付本人。' : '创建后将账号和密码私下交给本人；不会授予管理员权限，也不会发送邮件。'}</p>
+          <fieldset data-node="member-create-fields"><div class="ce-account-member-fields"><label>用户名<input data-node="member-username" name="username" type="text" required minlength="3" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,63}" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>初始密码（至少 12 个字符）<input data-node="member-password" name="password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label></div><button class="ce-account-primary" type="submit" data-action="member-create">创建并开通账号</button></fieldset>
+          <p data-node="member-create-status" role="status" aria-live="polite"></p><button type="button" data-action="member-retry" hidden>重试开通账号</button>
+        </form>
         <p data-node="invitation-result" hidden><output class="ce-account-code" data-node="invitation-code"></output><br>24 小时内有效，仅可使用一次。</p><p data-node="members-status" role="status" aria-live="polite"></p>
         <div class="ce-account-members-wrap" data-node="members-table" hidden><table class="ce-account-members-table"><thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">成员状态</th><th scope="col">电脑</th><th scope="col">注册时间</th></tr></thead><tbody data-node="members-list"></tbody></table></div>
         <nav class="ce-account-pagination" data-node="members-pages" aria-label="成员分页" hidden><button type="button" data-action="members-previous" aria-label="上一页" title="上一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><span data-node="members-page"></span><button type="button" data-action="members-next" aria-label="下一页" title="下一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></nav>
-      </section>
+      </${desktop ? 'details' : 'section'}>
       </fieldset>
       <dialog class="ce-account-dialog" data-node="revoke-dialog" aria-label="撤销电脑连接"><h2>撤销电脑连接？</h2><p>这台电脑的远程连接将断开，不会删除本机项目。需要重新授权后才能恢复远程访问。</p><p data-node="revoke-error" class="ce-account-dialog-error" role="alert" tabindex="-1" hidden></p><div class="ce-account-dialog-actions"><button type="button" data-action="cancel-revoke" autofocus>取消</button><fieldset class="ce-account-refresh-controls" data-node="revoke-refresh-controls"><button class="ce-account-danger" type="button" data-action="confirm-revoke">确认撤销连接</button></fieldset></div></dialog>
     </section>`;
@@ -51,8 +61,14 @@
     const dialog = $('revoke-dialog');
     function on(node, event, handler) { node.addEventListener(event, handler); listeners.push(() => node.removeEventListener(event, handler)); }
     function clearInvitation() { $('invitation-code').textContent = ''; $('invitation-result').hidden = true; }
+    function clearCreation() {
+      accountCreationAvailable = false; activationSubject = null;
+      $('member-password').value = $('member-username').value = ''; $('member-create-status').textContent = '';
+      $('member-create').hidden = action('member-retry').hidden = true;
+    }
     function clearMembers() {
       membersEpoch++; membersOffset = membersTotal = 0; membersReading = false;
+      clearCreation();
       $('members-list').replaceChildren(); $('members-table').hidden = $('members-pages').hidden = true;
       $('members-title').textContent = '成员'; $('members-status').textContent = '';
     }
@@ -65,12 +81,15 @@
     function clearAccount() {
       csrf = ''; account = device = null; admin = false; busy = false; pending.clear();
       clearMembers(); onPortal?.('');
+      $('member-create-fields').disabled = action('member-create').disabled = action('member-retry').disabled = false;
+      $('activation').reset?.();
       clearInvitation(); $('account').textContent = ''; $('membership').textContent = '未登录';
       $('membership').dataset.tone = $('device-state').dataset.tone = 'neutral';
       $('device-name').textContent = '电脑接入'; $('device-state').textContent = '未连接';
       $('device-help').textContent = '';
       $('device-error').textContent = '';
-      for (const name of ['activation','invitations','revoke-area','open']) $(name).hidden = true;
+      for (const name of ['activation','invitations','revoke-area','open','binding']) $(name).hidden = true;
+      $('binding').removeAttribute?.('href');
       for (const name of ['invitation','logout','revoke']) action(name).disabled = false;
       action('logout').hidden = true;
       if (dialog.open) dialog.close();
@@ -82,6 +101,7 @@
       // Invalidation may synchronously dispose this component; navigation must still happen.
       scope.location.assign(destination);
     }
+    const deviceErrors = {expired_token:'电脑授权已过期，请重新连接这台电脑。',access_denied:'电脑授权已取消，可重新连接。',remote_membership_required:'账号尚未开通，请联系管理员后再连接这台电脑。',remote_disconnect_required:'这台电脑仍有原账号的连接，请先撤销旧连接；本地项目继续保留。',remote_network_unavailable:'暂时无法连接服务，请检查网络后重试。',device_already_bound:'账号已绑定电脑。',remote_authorization_required:'电脑授权已失效，请重新连接并核对账号。',remote_identity_changed:'账号登录状态已变化，请重新连接电脑并核对账号。',account_login_required:'请先登录账号，再连接这台电脑。'};
     function error(error) {
       if (!disposed && error.name !== 'AbortError') {
         $('status').textContent = error.message; $('status').dataset.tone = 'error';
@@ -97,7 +117,16 @@
       if (remote && response.status === 401) {
         signedOut = true; recheckPending = false; scope.clearTimeout(timer);
         if (context) endSession('/remote');
-        else { retire(); notify(); $('login').hidden = false; $('status').textContent = '请登录账号后继续。'; }
+        else {
+          if (csrf) { sessionExpired = true; notify(); }
+          retire();
+          const link = $('login-link');
+          link.textContent = sessionExpired ? '重新登录' : '登录账号';
+          link.target = sessionExpired ? '_blank' : '_self';
+          $('login').hidden = false;
+          $('status').textContent = sessionExpired ? '登录已过期。重新登录后回到此页即可继续。' : '请登录账号后继续。';
+          $('status').dataset.tone = sessionExpired ? 'warning' : '';
+        }
         return null;
       }
       if (!remote && path.startsWith('/api/desktop/account/') && response.status === 401) {
@@ -108,9 +137,13 @@
       try { value = await response.json(); } catch { throw new Error('账号服务暂不可用，请稍后重试。'); }
       if (disposed || mine !== generation) return null;
       if (!response.ok) {
+        const memberWrite = ['/remote/api/admin/members','/remote/api/admin/members/activate','/api/desktop/account/create-member','/api/desktop/account/activate-member'].includes(path);
+        const memberCode = value.reason || value.error;
+        const creationError = memberWrite && ({username_exists:'用户名已存在，请刷新成员核对；不会修改原账号或密码。',account_input_rejected:'用户名或密码不符合要求，请检查后重新填写。',account_creation_unknown:'账号创建结果未确认，请先刷新成员核对，勿重复创建；如已存在，可开通该账号。',account_creation_unavailable:'账号创建服务不可用，请联系服务管理员。',account_not_found:'未找到该账号，请刷新成员核对。',account_lookup_unavailable:'无法核对该账号，请刷新后重试开通。'})[memberCode];
         const memberError = (path.startsWith('/remote/api/admin/members?') || path.startsWith('/api/desktop/account/members?')) && ({member_directory_not_configured:'成员目录未配置。',member_directory_unavailable:'成员列表暂时不可用，请刷新重试。'})[value.error];
-        const failure = new Error(memberError || (remote ? '请求未成功，请刷新状态后重试。' : (value.reason || '本机连接不可用，请重试。')));
-        failure.status = response.status; throw failure;
+        const deviceError = path.startsWith('/api/desktop/remote/') && deviceErrors[value.reason || value.error];
+        const failure = new Error(creationError || memberError || deviceError || (memberWrite || remote ? '请求未成功，请刷新状态后重试。' : (value.reason || '本机连接不可用，请重试。')));
+        failure.status = response.status; failure.code = value.reason || value.error; throw failure;
       }
       return value;
     }
@@ -152,11 +185,19 @@
               content.className = 'ce-account-badge'; content.dataset.tone = 'neutral';
             }
             cell.append(content);
+            if (index === 2 && value.account_creation_available === true && member.account?.enabled === true && member.membership === 'inactive' && member.admin !== true) {
+              const activate = scope.document.createElement('button'), view = adminViewEpoch;
+              activate.type = 'button'; activate.className = 'ce-account-member-activate'; activate.textContent = '开通账号'; activate.setAttribute('aria-label', '开通账号：' + (member.account.name || '未命名成员'));
+              activate.addEventListener('click', () => { void writeMember(member.account.sub, view); }); cell.append(activate);
+            }
             cell.dataset.label = ['成员','角色','成员状态','电脑','注册时间'][index]; row.append(cell);
           }
           return row;
         });
         membersOffset = value.offset; membersTotal = value.total;
+        accountCreationAvailable = value.account_creation_available === true;
+        $('member-create').hidden = !accountCreationAvailable;
+        if (!accountCreationAvailable) clearCreation();
         $('members-list').replaceChildren(...rows); $('members-title').textContent = `成员 · ${membersTotal}`;
         $('members-status').textContent = rows.length ? (value.source === 'hub_members' ? '成员目录未配置，仅显示已激活或已停用的成员。' : '') : '暂无注册成员。';
         $('members-table').hidden = !rows.length; $('members-pages').hidden = membersTotal <= membersLimit;
@@ -164,7 +205,7 @@
       } catch (failure) {
         if (disposed || mine !== generation || epoch !== membersEpoch || !admin || requestCsrf !== csrf) return;
         if (failure.status === 403) { adminViewEpoch++; clearMembers(); clearInvitation(); $('invitations').hidden = true; error(failure); }
-        else { $('members-status').textContent = failure.message; $('members-status').dataset.tone = 'error'; }
+        else { clearCreation(); $('members-status').textContent = failure.message; $('members-status').dataset.tone = 'error'; }
       } finally {
         if (!disposed && epoch === membersEpoch) {
           membersReading = false;
@@ -173,32 +214,83 @@
         }
       }
     }
+    async function writeMember(sub = null, view = adminViewEpoch) {
+      if (disposed || !admin || !accountCreationAvailable || !csrf || reading || membersReading || scope.document.hidden || view !== adminViewEpoch || busy || pending.has('member-write')) return;
+      if (!sub) { activationSubject = null; action('member-retry').hidden = true; }
+      const username = $('member-username').value.trim(), password = $('member-password').value;
+      if (!sub && (!/^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/.test(username) || typeof password !== 'string' || password.length < 12 || password.length > 1024)) {
+        $('member-create-status').textContent = '请填写 3–64 位英文字母、数字或 ._- 用户名，以及至少 12 个字符的密码。'; $('member-create-status').dataset.tone = 'error'; return;
+      }
+      const mine = generation, requestCsrf = csrf;
+      pending.add('member-write'); busy = true;
+      $('member-create-fields').disabled = action('member-create').disabled = action('member-retry').disabled = true;
+      $('member-password').value = ''; $('member-create-status').textContent = sub ? '正在开通账号…' : '正在创建账号…';
+      try {
+        const path = remote ? '/remote/api/admin/members' + (sub ? '/activate' : '') : '/api/desktop/account/' + (sub ? 'activate-member' : 'create-member');
+        const value = await request(path, sub ? {sub} : {username, password});
+        if (!value || disposed || mine !== generation || requestCsrf !== csrf || view !== adminViewEpoch || !admin || scope.document.hidden) return;
+        if (typeof value.account?.sub !== 'string' || !value.account.sub || value.account.enabled !== true || (sub ? value.account.sub !== sub : value.created !== true) || !['active','activation_unconfirmed'].includes(value.membership)) throw new Error('账号操作结果未确认，请先刷新成员核对，勿重复创建。');
+        activationSubject = value.membership === 'activation_unconfirmed' ? value.account.sub : null;
+        action('member-retry').hidden = !activationSubject;
+        if (activationSubject) action('member-retry').textContent = '重试开通账号：' + (value.account.name || value.account.sub);
+        $('member-create-status').textContent = activationSubject ? '账号已创建，但开通未确认。请重试开通账号，无需再次提交密码。' : sub ? '账号已开通。' : '账号已创建并已开通，请私下交付给本人。';
+        $('member-create-status').dataset.tone = activationSubject ? 'warning' : 'success';
+        void loadMembers(0);
+      } catch (failure) {
+        if (disposed || mine !== generation || requestCsrf !== csrf || view !== adminViewEpoch || !admin || scope.document.hidden) return;
+        if ([401,403].includes(failure.status)) { adminViewEpoch++; clearMembers(); clearInvitation(); $('invitations').hidden = true; error(failure); }
+        else { $('member-create-status').textContent = failure.status ? failure.message : sub ? '开通结果未确认，请刷新成员核对后重试开通。' : '账号创建结果未确认，请先刷新成员核对，勿重复创建。'; $('member-create-status').dataset.tone = 'error'; }
+      } finally {
+        if (!disposed && mine === generation) {
+          pending.delete('member-write'); busy = pending.size > 0;
+          $('member-create-fields').disabled = action('member-create').disabled = action('member-retry').disabled = false;
+        }
+      }
+    }
     function renderRemote(value, readMembers) {
+      if (!context && !csrf && !sessionExpired) {
+        // Removing a pending login signals the original tab even if the Hub cookie did not rotate.
+        try { scope.localStorage.removeItem(reloginKey); } catch { /* Focus also rechecks the session. */ }
+      }
       if (value.session_changed === true || (account && account.sub !== value.account.sub)) {
         if (context) { endSession('/remote'); return; }
         retire(); notify();
       } else if (csrf && csrf !== value.csrf) { retire(); }
-      const roleChanged = admin !== (value.admin === true);
+      const active = value.membership === 'active';
+      const disabled = value.membership === 'disabled';
+      const nextAdmin = value.admin === true && active;
+      const roleChanged = admin !== nextAdmin;
       if (roleChanged) { adminViewEpoch++; clearMembers(); clearInvitation(); }
-      csrf = value.csrf; account = value.account; device = value.device; admin = value.admin === true;
+      csrf = value.csrf; account = value.account; device = value.device; admin = nextAdmin;
       if (signedOut) { signedOut = false; poll(); }
       if (onPortal && scope.location.origin) onPortal(scope.location.origin + '/remote');
       if (readMembers) clearInvitation(); $('login').hidden = true; action('logout').hidden = false;
       $('account').textContent = account.name || account.sub;
-      $('membership').textContent = value.membership === 'active' ? '已激活' : '待激活';
-      $('membership').dataset.tone = value.membership === 'active' ? 'success' : 'warning';
-      $('status').textContent = '';
-      $('activation').hidden = value.membership === 'active'; $('invitations').hidden = !admin || scope.document.hidden;
+      $('membership').textContent = membershipLabel(value.membership);
+      $('membership').dataset.tone = disabled ? 'danger' : active ? 'success' : 'warning';
+      $('status').textContent = sessionExpired ? '已重新登录。' : '';
+      sessionExpired = false;
+      $('activation').hidden = active || disabled; $('invitations').hidden = !admin || scope.document.hidden;
       if (!admin) clearMembers();
       $('device-name').textContent = device?.name || '电脑接入';
       $('device-state').textContent = device ? (remoteStates[device.state] || '状态未知') : '尚未绑定';
       $('device-state').dataset.tone = connectionTone(device?.state);
-      $('device-help').textContent = !device ? (value.membership === 'active' ? '请在电脑端登录账号并确认绑定。' : '激活小组接入后，在电脑端登录账号并确认绑定。') : device.state === 'offline' ? '请确认电脑已联网、未休眠，并保持软件运行。连接恢复后，此页会自动更新。' : '';
-      $('open').hidden = device?.state !== 'online'; $('revoke-area').hidden = !device || device.state === 'revoked';
+      $('device-help').textContent = disabled ? '请联系管理员恢复接入。' : !device ? (active ? '请在电脑端登录账号并确认绑定。' : '请联系管理员开通账号，然后在电脑端登录并确认绑定。') : device.state === 'offline' ? '请确认电脑已联网、未休眠，并保持软件运行。连接恢复后，此页会自动更新。' : '';
+      $('open').hidden = !active || device?.state !== 'online'; $('revoke-area').hidden = !device || device.state === 'revoked';
       if (admin && (readMembers || roleChanged)) void loadMembers();
     }
     function renderLocal(value) {
       configured = value.configured !== false; device = value;
+      let bindingPortal = '';
+      if (desktop && configured && value.code === 'device_already_bound') {
+        try {
+          const url = new URL(value.portal_url), host = url.hostname.toLowerCase();
+          if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !url.search && !url.hash && url.pathname === '/remote'
+            && host !== 'localhost' && !host.endsWith('.localhost') && host !== '[::1]' && !/^127(?:\.\d{1,3}){3}$/.test(host)) bindingPortal = url.href;
+        } catch { /* Keep reconnect available when no configured public portal is supplied. */ }
+      }
+      $('binding').hidden = !bindingPortal;
+      if (bindingPortal) $('binding').href = bindingPortal; else $('binding').removeAttribute?.('href');
       onPortal?.(configured && typeof value.portal_url === 'string' ? value.portal_url : '');
       $('local-actions').hidden = !configured || configurationSaved;
       $('status').textContent = configurationSaved ? '服务配置已保存，请先结束正在运行的工作，再重新打开软件。' : value.runtime_restart_required ? '绑定配置已保存，重新打开软件后启用远程连接；正在运行的工作请先正常结束。' : '';
@@ -206,17 +298,17 @@
       $('device-state').textContent = remoteStates[value.state] || ({unbound:'尚未绑定',authorizing:'授权中',awaiting_local_confirmation:'等待确认'}[value.state] || '未连接');
       $('device-state').dataset.tone = connectionTone(value.state);
       $('device-help').textContent = configured ? '' : configurationSaved ? '服务配置已保存，重新打开软件后连接电脑。' : '请先填写账号和设备服务地址，再连接这台电脑。';
-      $('device-error').textContent = ({expired_token:'电脑授权已过期，请重新连接这台电脑。',access_denied:'电脑授权已取消，可重新连接。',remote_membership_required:'请先登录账号，填写邀请码激活小组接入，再连接这台电脑。',remote_network_unavailable:'暂时无法连接服务，请检查网络后重试。',device_already_bound:'此账号已绑定另一台电脑，请先在浏览器账号页撤销原连接。',remote_authorization_required:'电脑授权已失效，请重新连接并核对账号。',remote_identity_changed:'账号登录状态已变化，请重新连接电脑并核对账号。',account_login_required:'请先登录账号，再连接这台电脑。'})[value.code] || '';
+      $('device-error').textContent = deviceErrors[value.code] || '';
       action('authorize').disabled = !configured || value.state === 'authorizing';
-      action('authorize').hidden = !configured || value.state === 'awaiting_local_confirmation';
-      action('authorize').textContent = value.state === 'authorizing' ? '授权中' : ['online','offline'].includes(value.state) ? '重新连接' : '登录 / 注册账号';
+      action('authorize').hidden = !configured || value.state === 'awaiting_local_confirmation' || !!bindingPortal;
+      action('authorize').textContent = value.state === 'authorizing' ? '授权中' : ['online','offline'].includes(value.state) ? '重新连接' : '连接这台电脑';
       action('confirm').hidden = value.state !== 'awaiting_local_confirmation';
       action('confirm').disabled = !configured;
       action('confirm').textContent = value.operation === 'recover' ? '确认恢复这台电脑的连接' : '确认绑定这台电脑';
       $('grant').hidden = !value.verification_uri; $('code').textContent = value.user_code || '';
       if (value.verification_uri) $('verification').href = value.verification_uri_complete || value.verification_uri;
       $('revoke-area').hidden = !configured || ['unbound','revoked'].includes(value.state);
-      $('open').hidden = typeof returnHash === 'string'; $('open').textContent = '返回工作台 →';
+      $('open').hidden = typeof returnHash === 'string' || !!bindingPortal; $('open').textContent = '返回工作台 →';
       if (typeof returnHash === 'string' && /^#[a-zA-Z0-9/_-]*$/.test(returnHash)) $('open').href = '/studio' + returnHash;
     }
     function renderLocalAccount(value, readMembers) {
@@ -227,15 +319,20 @@
       localMayConfigure = !remote && (!localAccountConfigured || (value.service_configurable === true && value.state === 'signed_out' && device?.state === 'unbound'));
       $('service-config').hidden = !localMayConfigure || configurationSaved;
       localAccountAuthorizing = value.state === 'authorizing';
-      account = value.account || null; admin = value.admin === true && Boolean(account);
+      const disabled = value.membership === 'disabled';
+      account = value.account || null; admin = value.admin === true && Boolean(account) && !disabled;
       $('account').textContent = account?.name || account?.sub || '';
-      $('membership').textContent = !localAccountConfigured ? '账号服务未配置' : account ? (value.membership === 'active' ? '已激活' : '待激活') : value.state === 'authorizing' ? '等待登录授权' : '未登录';
-      $('membership').dataset.tone = account && value.membership === 'active' ? 'success' : 'neutral';
+      $('membership').textContent = !localAccountConfigured ? '账号服务未配置' : account ? membershipLabel(value.membership) : value.state === 'authorizing' ? '等待登录授权' : '未登录';
+      $('membership').dataset.tone = disabled ? 'danger' : account && value.membership === 'active' ? 'success' : 'neutral';
       $('local-account').hidden = !localAccountConfigured || configurationSaved;
       action('account-authorize').hidden = Boolean(account);
       action('account-authorize').disabled = !localAccountConfigured || value.state === 'authorizing';
       action('logout').hidden = !account;
-      $('activation').hidden = !account || value.membership === 'active';
+      $('activation').hidden = !account || disabled || value.membership === 'active';
+      if (disabled) {
+        $('local-actions').hidden = true;
+        $('device-help').textContent = '请联系管理员恢复接入。';
+      }
       $('invitations').hidden = !admin || scope.document.hidden;
       $('account-grant').hidden = !value.verification_uri;
       $('account-code').textContent = value.user_code || '';
@@ -245,12 +342,14 @@
       action('authorize').textContent = device?.state === 'authorizing' ? '授权中' : ['online','offline'].includes(device?.state) ? '重新连接电脑' : '连接这台电脑';
       if (admin && (changed || readMembers)) void loadMembers();
     }
-    async function refresh(readMembers = true) {
+    async function refresh(readMembers = true, showFeedback = true) {
       if (disposed || (!remote && busy) || reading) return;
       reading = true; const mine = generation;
-      $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = true;
-      action('refresh').disabled = true;
-      $('refreshing').hidden = false;
+      if (showFeedback) {
+        $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = true;
+        action('refresh').disabled = true;
+        $('refreshing').hidden = false;
+      }
       try {
         if (!remote && !csrf) { const bootstrap = await request('/api/bootstrap'); if (!bootstrap || disposed || mine !== generation) return; csrf = bootstrap.csrf_token; }
         const value = await request(remote ? '/remote/api/session' : '/api/desktop/remote/status');
@@ -264,8 +363,10 @@
       } catch (failure) { if (mine === generation) error(failure); }
       finally {
         reading = false;
-        if (!disposed) { $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = false; action('refresh').disabled = false; $('refreshing').hidden = true; }
-        if (recheckPending && !disposed) { recheckPending = false; if (!scope.document.hidden) void refresh(); }
+        if (!disposed && showFeedback) { $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = false; action('refresh').disabled = false; $('refreshing').hidden = true; }
+        const recheck = recheckPending || (loginReadyPending && sessionExpired);
+        recheckPending = loginReadyPending = false;
+        if (recheck && !disposed && !scope.document.hidden) void refresh();
       }
     }
     async function mutate(kind, body = {}) {
@@ -291,15 +392,34 @@
           $('invitation-code').textContent = value.invitation; $('invitation-result').hidden = false;
         } else { busy = false; await refresh(); }
         return true;
-      } catch (failure) { if (mine === generation) error(failure); }
+      } catch (failure) {
+        if (mine === generation && !disposed) {
+          if (!remote && ['authorize','confirm'].includes(kind) && failure.code === 'device_already_bound') renderLocal({...device, state:'unbound', code:failure.code});
+          else error(failure);
+        }
+      }
       finally { if (!disposed && mine === generation) { pending.delete(kind); busy = pending.size > 0; if (button) { button.disabled = !remote && (!configured || (kind === 'authorize' && device?.state === 'authorizing') || (kind === 'account-authorize' && localAccountAuthorizing)); button.setAttribute?.('aria-busy', 'false'); } if (kind === 'revoke') { action('cancel-revoke').disabled = false; action('confirm-revoke').disabled = false; } } }
       return false;
     }
     on(action('refresh'), 'click', () => { void refresh(); });
+    if (remote && !context) {
+      on($('login-link'), 'click', () => {
+        if (sessionExpired) try { scope.localStorage.setItem(reloginKey, '1'); } catch { /* Storage is optional. */ }
+      });
+      on(scope, 'storage', event => {
+        if (!sessionExpired || scope.document.hidden) return;
+        const ready = event.key === reloginKey && event.oldValue === '1' && event.newValue === null;
+        if (!ready && !(event.key === 'ce.remote.session-change' && event.newValue)) return;
+        if (event.storageArea !== scope.localStorage) return;
+        if (reading) loginReadyPending = true; else void refresh();
+      });
+    }
     on(scope.document, 'visibilitychange', recheckAdminView);
     on(scope, 'focus', recheckAdminView);
     on(action('members-previous'), 'click', () => { if (!membersReading && membersOffset > 0) void loadMembers(membersOffset - membersLimit); });
     on(action('members-next'), 'click', () => { if (!membersReading && membersOffset + membersLimit < membersTotal) void loadMembers(membersOffset + membersLimit); });
+    on($('member-create'), 'submit', event => { event.preventDefault(); void writeMember(); });
+    on(action('member-retry'), 'click', () => { if (activationSubject) void writeMember(activationSubject); });
     on($('activation'), 'submit', event => { event.preventDefault(); void mutate('activate', {invite: new FormData(event.currentTarget).get('invite')}); });
     on($('service-config'), 'submit', async event => {
       event.preventDefault();
@@ -344,12 +464,13 @@
       if (disposed || (remote && (signedOut || scope.document.hidden))) return;
       timer = scope.setTimeout(() => {
         if (disposed) return;
-        if (!scope.document.hidden && !(remote && busy)) void refresh(false);
+        if (!scope.document.hidden && !(remote && busy)) void refresh(false, false);
         poll();
       }, remote ? 5000 : 2000);
     }
     function dispose() {
       if (disposed) return; disposed = true; ++generation; ++membersEpoch; csrf = ''; account = device = null;
+      clearCreation();
       controller.abort(); scope.clearTimeout(timer); unsubscribe();
       for (const remove of listeners) remove();
       if (dialog.open) dialog.close(); container.replaceChildren();

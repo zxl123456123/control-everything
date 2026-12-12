@@ -1,4 +1,5 @@
 import type { ChildProcessHandle } from '@orca/process-host/process-spec'
+import { MARKDOWN_DOCUMENT_GLOB } from './markdown-map-discovery'
 import type { MarkdownDocument } from './filesystem-entry-types'
 import { RipgrepFilenameDecoder } from './ripgrep-filename-decoder'
 import { isRipgrepMissingCwdExit, ripgrepMissingCwdError } from './ripgrep-process-availability'
@@ -13,7 +14,7 @@ import {
 } from './markdown-document-listing-limits'
 
 const MARKDOWN_LISTING_TIMEOUT_MS = 15_000
-export const MARKDOWN_DOCUMENT_GLOB = '*.{[mM][dD],[mM][dD][xX],[mM][aA][rR][kK][dD][oO][wW][nN]}'
+export { MARKDOWN_DOCUMENT_GLOB } from './markdown-map-discovery'
 export const MARKDOWN_DOCUMENT_LISTING_ARGS = [
   '--files',
   '--hidden',

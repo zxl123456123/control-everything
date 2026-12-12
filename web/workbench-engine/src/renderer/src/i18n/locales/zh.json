@@ -3595,6 +3595,8 @@
             "8e9d603a09": "取消固定标签"
           },
           "QuickLaunchButton": {
+            "hostUnverified": "无法确认此工作区的主机状态",
+            "inventoryUnavailable": "无法读取此工作区的智能体列表",
             "348a04c1ad": "智能体设置...",
             "ec2adf093e": "在新终端中启动 {{value0}}",
             "465e432ef1": "无法为 {{value0}} 构建启动命令。",

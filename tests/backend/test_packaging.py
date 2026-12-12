@@ -1,6 +1,7 @@
 """Build command contracts against a temporary asset-only source tree."""
 
 import ast
+from contextlib import nullcontext
 import hashlib
 import json
 import importlib.util
@@ -16,6 +17,7 @@ from unittest import TestCase
 from unittest.mock import Mock, patch
 from urllib.parse import urlsplit
 
+from packaging.version import Version
 from setuptools import Distribution
 from setuptools.command.editable_wheel import editable_wheel
 
@@ -67,7 +69,7 @@ class PackagingTests(TestCase):
         self.assertIn('(WEB / "workspace/desktop.html").read_bytes()',
                       (ROOT / 'src/control_everything/http/gateway.py').read_text(encoding='utf-8'))
         self.assertEqual(set(assets.WEB_ASSETS), {value[0] for value in http.values()} | studio_paths | reader_paths
-                         | worker_paths | central_paths | {'workspace/desktop.html'})
+                         | worker_paths | central_paths | {'workspace/desktop.html', 'workspace/task-candidate-preview.html'})
         self.assertEqual(len(assets.WEB_ASSETS), len(set(assets.WEB_ASSETS)))
         manifest = (ROOT / "MANIFEST.in").read_text(encoding="utf-8").splitlines()
         included = {name for line in manifest if line.startswith("include web/") for name in line.split()[1:]}
@@ -123,6 +125,50 @@ class PackagingTests(TestCase):
                 handler.send_error.assert_called_once_with(404)
                 self.assertEqual(handler.wfile.getvalue(), b'')
 
+    def test_hot_page_and_its_resources_match_in_preview_and_product(self):
+        from control_everything.http.news_reader import handle_get
+        from tools.scripts.preview_studio import RESOURCES
+        routes = {
+            '/news': ('hot.html', 'text/html'),
+            '/hot-story-data.json': ('hot-story-data.json', 'application/json'),
+            '/hot-story-data.js': ('hot-story-data.js', 'text/javascript'),
+            '/hot-story.js': ('hot-story.js', 'text/javascript'),
+            '/hot-story.css': ('hot-story.css', 'text/css'),
+            '/hot.css': ('hot.css', 'text/css'),
+            '/hot-cards.css': ('hot-cards.css', 'text/css'),
+            '/hot-data.js': ('hot-data.js', 'text/javascript'),
+            '/hot-daily.js': ('hot-daily.js', 'text/javascript'),
+            '/news-collection-progress.css': ('news-collection-progress.css', 'text/css'),
+            '/hot-source-settings.js': ('hot-source-settings.js', 'text/javascript'),
+            '/hot-source-settings.css': ('hot-source-settings.css', 'text/css'),
+            '/news-settings.js': ('news-settings.js', 'text/javascript'),
+            '/hot.js': ('hot.js', 'text/javascript'),
+        }
+        for url, (name, mime) in routes.items():
+            with self.subTest(url=url):
+                content_type = mime + '; charset=utf-8'
+                self.assertEqual(RESOURCES[url], (name, content_type))
+                handler = SimpleNamespace(reply=Mock(), reject=Mock())
+                self.assertTrue(handle_get(handler, urlsplit(url)))
+                expected = (ROOT / 'web/workspace' / name).read_bytes()
+                if url == '/news':
+                    self.assertNotIn(b'data-daily-hot', expected)
+                    expected = expected.replace(b'<html ', b'<html data-daily-hot ', 1)
+                self.assertEqual(handler.reply.call_args.args, (200, expected, content_type))
+
+    def test_hot_story_only_serves_a_published_id_with_optional_query(self):
+        from control_everything.http.news_reader import handle_get
+        path = '/hot/story/840b7bfa-805e-41d3-b87e-0ba20fb08d69'
+        handler = SimpleNamespace(reply=Mock(), reject=Mock())
+        events = json.loads((ROOT / 'web/workspace/hot-story-data.json').read_bytes())['events']
+        for story_id in events:
+            with self.subTest(story_id=story_id):
+                self.assertTrue(handle_get(handler, urlsplit('/hot/story/' + story_id + '?tab=timeline')))
+                self.assertEqual(handler.reply.call_args.args[0], 200)
+        for unknown in ('/hot/story/', '/hot/story/00000000-0000-0000-0000-000000000000',
+                        path + '/extra', '/hot/story/%2e%2e'):
+            self.assertFalse(handle_get(handler, urlsplit(unknown)))
+
     def test_workbench_export_uses_pinned_outputs_and_excludes_build_metadata(self):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -146,14 +192,43 @@ class PackagingTests(TestCase):
                 assets.export_workbench_assets(unit, run)
 
     def test_metadata_has_one_runtime_dependency_and_version_source(self):
-        metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assert_metadata(ROOT)
+
+    def assert_metadata(self, root):
+        metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
         self.assertEqual(metadata["project"]["name"], "control-everything")
-        self.assertEqual(metadata["project"]["version"], "0.1.0a18")
+        version = metadata["project"]["version"]
+        self.assertEqual(str(Version(version)), version)
+        self.assertEqual(metadata["project"]["dynamic"], ["dependencies"])
         setuptools = metadata["tool"]["setuptools"]
+        self.assertEqual(set(setuptools["dynamic"]), {"dependencies"})
         self.assertEqual(setuptools["dynamic"]["dependencies"], {"file": ["requirements.txt"]})
         self.assertEqual(setuptools["package-dir"], {"": "src"})
         self.assertEqual(setuptools["packages"]["find"], {"where": ["src"], "include": ["control_everything*"]})
         self.assertNotIn("cmdclass", setuptools)
+        distribution = Distribution()
+        distribution.parse_config_files([str(root / "pyproject.toml")])
+        self.assertEqual(distribution.get_version(), version)
+
+    def test_metadata_accepts_version_bumps_and_rejects_invalid_or_duplicate_sources(self):
+        source = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        current = tomllib.loads(source)["project"]["version"]
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "src/control_everything").mkdir(parents=True)
+            (root / "src/control_everything/__init__.py").touch()
+            for name in ("README.md", "LICENSE", "requirements.txt"):
+                (root / name).write_bytes((ROOT / name).read_bytes())
+            for version, dynamic, error in (("0.1.0a19", '["dependencies"]', None),
+                                            ("0.1.0a20", '["dependencies"]', None),
+                                            ("invalid", '["dependencies"]', ValueError),
+                                            ("0.1.0a20", '["dependencies", "version"]', AssertionError)):
+                text = source.replace(f'version = "{current}"', f'version = "{version}"', 1)
+                text = text.replace('dynamic = ["dependencies"]', 'dynamic = ' + dynamic, 1)
+                (root / "pyproject.toml").write_text(text, encoding="utf-8")
+                with self.subTest(version=version, dynamic=dynamic), \
+                        (self.assertRaises(error) if error else nullcontext()):
+                    self.assert_metadata(root)
 
     def test_setup_registers_only_the_fixed_build_helper(self):
         with patch("setuptools.setup") as setup:
@@ -260,7 +335,8 @@ class PackagingTests(TestCase):
                 with patch.object(Path, "is_symlink", lambda path: path == linked or original(path)), \
                         self.assertRaisesRegex(ValueError, "linked_web_asset"):
                     command.get_output_mapping()
-                for relative in ("../private.json", "/outside.html", "workspace/../../outside.js", "workspace/source.ts"):
+                for relative in ("../private.json", "/outside.html", "workspace/../../outside.js", "workspace/source.ts",
+                                 "workspace/private.json"):
                     with patch.object(assets, "WEB_ASSETS", (relative,)), \
                             self.assertRaisesRegex(ValueError, "invalid_web_asset"):
                         command.get_output_mapping()

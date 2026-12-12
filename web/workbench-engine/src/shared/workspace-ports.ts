@@ -59,10 +59,12 @@ export type WorkspacePortPageProbeRequest = {
   host: string
   port: number
   protocol: 'http' | 'https'
+  /** Origin of the window that would embed the page. Never used as a network destination. */
+  embeddingOrigin?: string
 }
 
 export type WorkspacePortPageProbeResult =
-  | { kind: 'page'; title: string | null; faviconDataUrl: string | null }
+  | { kind: 'page'; title: string | null; faviconDataUrl: string | null; embeddingRestricted?: true }
   | { kind: 'not-page' }
 
 export type WorkspacePortKillRequest = {

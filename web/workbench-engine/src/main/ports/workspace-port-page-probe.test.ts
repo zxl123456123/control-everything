@@ -74,6 +74,49 @@ describe('probeWorkspacePortPage', () => {
     }
   })
 
+  it('evaluates the final response policies against the actual embedding origin', async () => {
+    const studio = 'http://localhost:2050'
+    let headers: http.OutgoingHttpHeaders = {}
+    const port = await serve((request, response) => {
+      if (request.url === '/') {
+        response.writeHead(302, { location: '/page', 'x-frame-options': 'deny' }).end()
+      } else {
+        response
+          .writeHead(200, { 'content-type': 'text/html', ...headers })
+          .end('<title>Page</title>')
+      }
+    })
+    const request = { host: 'localhost', port, protocol: 'http' } as const
+    async function check(
+      policy: http.OutgoingHttpHeaders,
+      origin: string | undefined,
+      restricted: boolean
+    ) {
+      headers = policy
+      const result = await probeWorkspacePortPage({ ...request, embeddingOrigin: origin })
+      expect(result.kind).toBe('page')
+      expect('embeddingRestricted' in result).toBe(restricted)
+    }
+    const explicit = { 'content-security-policy': "frame-ancestors 'self' " + studio }
+    await check(explicit, studio, false)
+    await check(explicit, 'http://localhost:2051', true)
+    await check(explicit, undefined, true)
+    await check({ ...explicit, 'x-frame-options': 'deny' }, studio, false)
+    await check(
+      { 'content-security-policy': ['frame-ancestors http:', "frame-ancestors 'self'"] },
+      studio,
+      true
+    )
+    await check(
+      { 'content-security-policy': "frame-ancestors localhost:*; frame-ancestors 'none'" },
+      studio,
+      false
+    )
+    await check({ 'content-security-policy-report-only': "frame-ancestors 'none'" }, studio, false)
+    await check({ 'x-frame-options': 'SAMEORIGIN' }, studio, true)
+    await check({ 'x-frame-options': 'SAMEORIGIN' }, `http://localhost:${port}`, false)
+  })
+
   it('never reaches past loopback', async () => {
     let requested = false
     const port = await serve((_request, response) => {

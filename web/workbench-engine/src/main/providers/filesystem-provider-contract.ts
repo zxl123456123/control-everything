@@ -104,7 +104,7 @@ export type IFilesystemProvider = {
   ): Promise<string[]>
   listMarkdownDocuments?(
     rootPath: string,
-    options?: { signal?: AbortSignal }
+    options?: { signal?: AbortSignal; markdownMap?: boolean }
   ): Promise<MarkdownDocument[]>
   supportsQuickOpenSearch?(options?: {
     signal?: AbortSignal

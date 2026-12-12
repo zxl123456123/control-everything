@@ -19,10 +19,11 @@ MEDIA = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp",
          ".mp4", ".mov", ".webm", ".avi", ".mp3", ".wav", ".ogg", ".woff", ".woff2"}
 PRIVATE_NAMES = {"progress-registry.json", "progress-manual.json", "progress-todos.json"}
 LEGACY_PUBLIC_DOCS = {"docs/architecture.md", "docs/usage.md", "docs/integrations.md", "docs/windows.md",
-                      "docs/workbench-contract.md", "docs/EMBEDDING.md", "docs/PETS_INTEGRATION.md"}
+                      "docs/workbench-contract.md", "docs/architecture/workbench-contract.md",
+                      "docs/EMBEDDING.md", "docs/PETS_INTEGRATION.md"}
 PUBLIC_DOCS = {"docs/README.md", "docs/architecture/architecture.md", "docs/guides/usage.md", "docs/guides/integrations.md", "docs/guides/windows.md",
                "docs/guides/development-files.md",
-               "docs/architecture/workbench-contract.md", "docs/guides/EMBEDDING.md", "docs/guides/PETS_INTEGRATION.md",
+               "docs/guides/EMBEDDING.md", "docs/guides/PETS_INTEGRATION.md",
                "docs/examples/pets/naidragon-embed.html", "docs/examples/pets/naidragon-embed.css", "docs/examples/pets/naidragon-embed.js",
                "docs/examples/integrations/codex.toml.example",
                "docs/examples/integrations/integration-settings.example.json",
@@ -405,13 +406,15 @@ def added_findings(root, parent, current, report, historical_docs=()):
     return findings
 
 
-def check_changes(root, base, head, report, executable):
-    base, head = commit(root, base), commit(root, head)
+def check_changes(root, base, head, report, executable, *, from_root=False):
+    head = commit(root, head)
+    base = None if from_root else commit(root, base)
     if base == head:
         raise CheckError("empty-commit-range")
     report.update(base=base, head=head)
-    report["merge_base"] = git(root, "merge-base", base, head).decode("ascii").strip()
-    interval = base + ".." + head
+    report["merge_base"] = None if from_root else git(root, "merge-base", base, head).decode("ascii").strip()
+    report['scope'] = 'all-reachable-commits' if from_root else 'commit-range'
+    interval = head if from_root else base + ".." + head
     commits = git(root, "rev-list", "--reverse", "--topo-order", interval).decode("ascii").splitlines()
     if not commits:
         raise CheckError("empty-commit-range")
@@ -455,6 +458,7 @@ def main(argv=None):
     parser.add_argument("--manifest", type=Path)
     parser.add_argument("--base")
     parser.add_argument("--head")
+    parser.add_argument("--from-root", action="store_true", help="Scan all commits reachable from head for an initial import.")
     args = parser.parse_args(argv)
     root = args.root.resolve()
     report = {"mode": args.mode, "status": "blocked", "included": [], "excluded": [], "blocked": [], "findings": [], "errors": []}
@@ -473,14 +477,16 @@ def main(argv=None):
             cursor = cursor.parent
         report_allowed = True
         executable = args.gitleaks if args.gitleaks.is_absolute() else root / args.gitleaks
+        if args.from_root and (args.mode != 'changes' or args.base is not None):
+            raise CheckError('from-root-requires-changes-without-base')
         if args.mode == "release":
             if args.manifest is None:
                 raise CheckError("manifest-required")
             check_release(root, args.manifest, report, executable)
         else:
-            if not args.base or not args.head:
+            if not args.head or (not args.base and not args.from_root):
                 raise CheckError("base-and-head-required")
-            check_changes(root, args.base, args.head, report, executable)
+            check_changes(root, args.base, args.head, report, executable, from_root=args.from_root)
         leaks = report.get("gitleaks", {})
         scan_finished = leaks.get("exit_code") == 0 or (
             leaks.get("exit_code") == 1 and bool(leaks.get("findings"))
