@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
+import { Info } from 'lucide-react'
 import { useAppStore } from '../store'
 import { selectWorktreesByRepo } from '../store/workspace-record-selectors'
 import { activateAndRevealWorktree } from '../lib/worktree-activation'
+import { worktreeOwnerHostIds } from '../lib/worktree-runtime-owner-index'
 import { getRepoExecutionHostId, toRuntimeExecutionHostId } from '../../../shared/execution-host'
 import type { PlatformProjectBootstrap, PlatformRuntimeBootstrap } from './platform-project-bootstrap'
 import { getActiveSidebarWorkspaceId, parseWorkspaceKey } from '../../../shared/workspace-scope'
@@ -122,7 +125,7 @@ export default function PlatformNavigation({
   pending?: boolean
   canCreateWorkspace?: boolean
   surface?: 'workspace' | 'activity'
-  onSelection: (id: string | null) => void
+  onSelection: (id: string | null, secondaryOwner?: string) => void
   onReady?: (data: PlatformProjectBootstrap | null) => void
   onConnectionState?: (data: PlatformProjectBootstrap, state: PlatformConnectionState) => void
   settingsScope?: SettingsPresentationScope
@@ -134,6 +137,14 @@ export default function PlatformNavigation({
   const repos = useAppStore((state) => state.repos)
   const worktrees = useAppStore(selectWorktreesByRepo)
   const activeWorktreeId = useAppStore((state) => state.activeWorktreeId)
+  const activeHost = useAppStore((state) => state.activeWorkspaceExecutionHostId)
+  const projectHost = toRuntimeExecutionHostId(data.runtime.environmentId)
+  const selected = useMemo(() => {
+    if (!activeWorktreeId || (activeHost && activeHost !== projectHost)) return null
+    return Object.values(worktrees).flat().find((row) =>
+      row.id === activeWorktreeId && worktreeOwnerHostIds(row).includes(projectHost)
+    ) ?? null
+  }, [worktrees, activeWorktreeId, activeHost, projectHost])
   const activeView = useAppStore((state) => state.activeView)
   const settingsTarget = useAppStore((state) => state.settingsNavigationTarget)
   const hostSetups = useAppStore(getProjectHostSetupProjectionFromState)
@@ -455,10 +466,6 @@ export default function PlatformNavigation({
 
   useEffect(() => {
     if (!active || activated.current !== data) return
-    const state = useAppStore.getState()
-    const selected = Object.values(worktrees)
-      .flat()
-      .find((row) => row.id === state.activeWorktreeId)
     const repo = repos.find(
       (row) =>
         row.id === selected?.repoId &&
@@ -473,11 +480,15 @@ export default function PlatformNavigation({
       onSelection(data.project.id)
       return
     }
+    if (data.target.repositories?.some((member) => member.bindingId !== 'main' && member.repoId === repo.id)) {
+      onSelection(null, data.project.id)
+      return
+    }
     const matches = projects.filter(
       (project) => project.directory && normalize(project.directory) === normalize(repo.path)
     )
     onSelection(matches.length === 1 ? matches[0].id : null)
-  }, [active, selectionOnly, data, projects, activeWorktreeId, repos, worktrees, onSelection])
+  }, [active, selectionOnly, data, projects, project, selected, repos, onSelection])
 
   const connectionNotice = connectionState === 'reconnecting'
     ? '连接暂时中断，正在自动重连；已打开的工作区暂时暂停操作。'
@@ -489,8 +500,21 @@ export default function PlatformNavigation({
           : '工作区连接授权已失效，请重新加载以验证访问权限。'
       : null
   const recovering = connectionState === 'reconnecting' || connectionState === 'blocked'
-  const selected = Object.values(worktrees).flat().find((row) => row.id === activeWorktreeId) ?? null
   const workspace = hydrated && catalogReady ? describePlatformWorkspace(repos, selected, data) : null
+  const infoHost = document.getElementById('platform-workspace-info')
+  const workspaceInfo = active && workspace && !pending ? (
+    <details className="platform-workspace-context">
+      <summary aria-label="工作区信息" title="工作区信息">
+        <Info size={16} aria-hidden="true" /><span>工作区信息</span>
+      </summary>
+      <div>
+        <p>工作区：{workspace.name} · {workspace.mode}</p>
+        <p>目录：{workspace.path || '尚未读取'}</p>
+        {workspace.branch && <p>分支：{workspace.branch}</p>}
+        <p>同一目录内的 Agent 共用文件，项目设置也可能包含共享路径；工作区不是运行安全沙箱。</p>
+      </div>
+    </details>
+  ) : null
   return (
     <div className="platform-runtime-status" data-pending={pending} data-recovering={recovering} hidden={!active} aria-live="polite">
       <span role="status">
@@ -509,16 +533,7 @@ export default function PlatformNavigation({
           <a href="#home">返回项目</a>
         </div>
       )}
-      {workspace && !pending && (
-        <details className="platform-workspace-context">
-          <summary>工作区：{workspace.name} · {workspace.mode}</summary>
-          <div>
-            <p>目录：{workspace.path || '尚未读取'}</p>
-            {workspace.branch && <p>分支：{workspace.branch}</p>}
-            <p>同一目录内的 Agent 共用文件，项目设置也可能包含共享路径；工作区不是运行安全沙箱。</p>
-          </div>
-        </details>
-      )}
+      {infoHost && workspaceInfo ? createPortal(workspaceInfo, infoHost) : workspaceInfo}
     </div>
   )
 }

@@ -1,5 +1,7 @@
 import { defineMethod } from '../core'
 import {
+  MarkdownMapTarget,
+  MarkdownMapCommit,
   FileCommitUpload,
   FileCopy,
   FileDelete,
@@ -35,6 +37,19 @@ function sshMutationArguments(
 }
 
 export const FILE_MUTATION_METHODS = [
+  defineMethod({
+    name: 'files.markdownMapWriteCapability',
+    permission: 'workspace',
+    params: MarkdownMapTarget,
+    handler: async (p, { runtime }) => runtime.markdownMapWriteCapability(p.worktree, p.mapOwner)
+  }),
+  defineMethod({
+    name: 'files.commitMarkdownMap',
+    permission: 'workspace',
+    params: MarkdownMapCommit,
+    handler: async (p, { runtime }) =>
+      runtime.commitMarkdownMap(p.worktree, p.mapOwner, p.baseline, p.map)
+  }),
   defineMethod({
     name: 'files.write',
     permission: 'workspace',

@@ -2,6 +2,8 @@ import {
   QUICK_OPEN_SEARCH_VERSION,
   isQuickOpenQueryTooLarge
 } from '../../../../shared/quick-open-path-search'
+import { assertMarkdownMapReadOwner } from '../markdown-map-read-owner'
+import type { MarkdownMapReadOwner } from '../../../../shared/rpc-contract/markdown-map-bound-read'
 import type { RuntimeFileListResult } from '../../../../shared/runtime-types'
 import type { SearchOptions, SearchResult } from '../../../../shared/code-search-types'
 import {
@@ -174,7 +176,7 @@ export class RuntimeFileSearch {
   async searchRuntimeFiles(
     worktreeSelector: string,
     options: Omit<SearchOptions, 'rootPath'>,
-    requestOptions: { signal?: AbortSignal } = {}
+    requestOptions: { signal?: AbortSignal; mapOwner?: MarkdownMapReadOwner } = {}
   ): Promise<SearchResult> {
     throwIfSignalAborted(requestOptions.signal)
     const target = await waitForPromiseWithSignal(
@@ -182,10 +184,14 @@ export class RuntimeFileSearch {
       requestOptions.signal
     )
     throwIfSignalAborted(requestOptions.signal)
+    assertMarkdownMapReadOwner(target, requestOptions.mapOwner)
     const provider = requireRuntimeFileProvider(target, {
       requireStore: () => this.host.requireStore()
     })
-    return provider.search({ ...options, rootPath: target.worktree.path }, requestOptions)
+    return provider.search(
+      { ...options, ...(requestOptions.mapOwner ? { markdownMap: true } : {}), rootPath: target.worktree.path },
+      requestOptions
+    )
   }
 
   async listRuntimeFiles(

@@ -27,6 +27,7 @@ export type SearchOptions = {
   caseSensitive?: boolean
   wholeWord?: boolean
   useRegex?: boolean
+  markdownMap?: boolean
   includePattern?: string
   excludePattern?: string
   maxResults?: number

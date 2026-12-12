@@ -2,6 +2,7 @@
   "schema": 1,
   "unit": "web/workbench-engine",
   "scope": "source-and-build-only",
+  "scope_description": "本清单核验源码来源、资源许可与构建输入，不表示产品尚未接通；各发行版的构建、安装和功能验收以对应版本说明为准。",
   "upstream": {
     "repository": "https://github.com/stablyai/orca",
     "commit": "32370a5e05a22935adb79f6cbf83a3228fe879ac"
@@ -14417,29 +14418,11 @@
       "reason": "preserved_internal_source_layout"
     },
     {
-      "path": "mobile/issue-5049-unresponsive-session-findings.md",
-      "source_path": "mobile/issue-5049-unresponsive-session-findings.md",
-      "git_blob": "6440e1c990c42a3a751338e674e76b12c285a37c",
-      "sha256": "b4d6d438edcbd5530cc47f580f2616a3e921912912be57f15ff362e7b5f54a1e",
-      "bytes": 5078,
-      "kind": "source",
-      "reason": "preserved_internal_source_layout"
-    },
-    {
       "path": "mobile/metro.config.js",
       "source_path": "mobile/metro.config.js",
       "git_blob": "d3b7695e3ba71dce59eacf81e562e00da90e47ed",
       "sha256": "eb0a1d26a7741108bae7d9370ed9372686c66e152658ee53ae331090c2209ba7",
       "bytes": 512,
-      "kind": "source",
-      "reason": "preserved_internal_source_layout"
-    },
-    {
-      "path": "mobile/mobile-terminal-direct-input-default.md",
-      "source_path": "mobile/mobile-terminal-direct-input-default.md",
-      "git_blob": "009d4653063d7d6089b6ae12a0ed323d34b2d999",
-      "sha256": "ee532e84d47c1fda096bf208838501e566b23d69a6365e36f70b6e3fde2fb16b",
-      "bytes": 3932,
       "kind": "source",
       "reason": "preserved_internal_source_layout"
     },
@@ -326999,6 +326982,7 @@
     }
   ],
   "local_files": [
+    "config/tsconfig.platform-web.json",
     "src/renderer/src/components/activity/OfficeActivityView.test.tsx",
     "src/renderer/src/components/activity/OfficeActivityView.tsx",
     "src/renderer/src/components/activity/office-activity-model.ts",
@@ -327197,8 +327181,19 @@
     "src/shared/workspace-layout/workspace-layout-git-graph-tab.ts",
     "src/renderer/src/components/sidebar/use-workspace-kanban-search.test.tsx",
     "src/renderer/src/components/stats/ShareUsageCard.branding.test.tsx",
+    "src/renderer/src/web/PlatformRepositoryOverview.tsx",
+    "src/renderer/src/web/PlatformRepositoryOverview.test.tsx",
+    "src/renderer/src/web/platform-repository-overview-read.ts",
+    "src/renderer/src/web/platform-repository-overview-read.test.ts",
+    "src/renderer/src/web/platform-repository-overview.css",
+    "src/renderer/src/web/PlatformTaskWorkflow.tsx",
+    "src/renderer/src/web/DeliveryEvidence.tsx",
+    "src/renderer/src/web/PlatformTaskWorkflow.test.tsx",
+    "src/renderer/src/web/ProjectAutomationControls.tsx",
     "src/renderer/src/web/PlatformWorkspaceHeader.tsx",
     "src/renderer/src/web/platform-workbench.css",
+    "src/renderer/src/lib/platform-review-target.ts",
+    "src/renderer/src/lib/platform-review-target.test.ts",
     "src/main/credentials/credential-root.ts",
     "src/main/credentials/credential-root.test.ts",
     "src/renderer/src/web/PlatformWorkspaceToolbar.tsx",
@@ -327314,9 +327309,190 @@
     "src/renderer/src/components/settings/PlatformSurfaceTransparencyControl.tsx",
     "src/shared/workbench-appearance.ts",
     "src/renderer/src/components/terminal-pane/TerminalTouchControls.tsx",
-    "src/renderer/src/components/terminal-pane/TerminalTouchControls.test.tsx"
+    "src/renderer/src/components/terminal-pane/TerminalTouchControls.test.tsx",
+    "src/main/daemon/daemon-pty-exact-stop.test.ts",
+    "src/main/runtime/files/markdown-map-read-owner.test.ts",
+    "src/main/runtime/files/markdown-map-read-owner.ts",
+    "src/main/runtime/files/markdown-map-transaction.test.ts",
+    "src/main/runtime/files/markdown-map-transaction.ts",
+    "src/renderer/src/components/editor/MarkdownPreviewSurface.source-hit.test.tsx",
+    "src/renderer/src/components/editor/markdown-preview-source-hit.test.tsx",
+    "src/renderer/src/components/editor/markdown-preview-source-hit.ts",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.css",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/FeatureDocumentMap.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapCanvas.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapPreview.race.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapPreview.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapSearch.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapSearch.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapTopics.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MapTopics.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MarkdownMapScope.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/MarkdownMapScope.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.css",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.test.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterials.tsx",
+    "src/renderer/src/components/workspace-markdown-map/TaskMaterialsApi.ts",
+    "src/renderer/src/components/workspace-markdown-map/WorkspaceMarkdownMap.tsx",
+    "src/renderer/src/components/workspace-markdown-map/feature-document-stages.ts",
+    "src/renderer/src/components/workspace-markdown-map/map-graph.test.ts",
+    "src/renderer/src/components/workspace-markdown-map/map-graph.ts",
+    "src/renderer/src/components/workspace-markdown-map/use-map-topics.ts",
+    "src/renderer/src/components/workspace-markdown-map/workspace-markdown-map.css",
+    "src/renderer/src/runtime/markdown-map-client.test.ts",
+    "src/renderer/src/runtime/markdown-map-client.ts",
+    "src/shared/markdown-map-discovery.test.ts",
+    "src/shared/markdown-map-discovery.ts",
+    "src/shared/rpc-contract/markdown-map-bound-read.ts",
+    "src/shared/workspace-markdown-map.test.ts",
+    "src/shared/workspace-markdown-map.ts",
+    "src/renderer/src/web/TaskCandidateComparison.tsx",
+    "src/renderer/src/web/TaskCandidateComparison.test.tsx",
+    "src/renderer/src/web/workflow-request.ts",
+    "src/main/orcad/platform-candidate-chat-methods.ts",
+    "src/main/orcad/platform-candidate-chat-methods.test.ts",
+    "src/shared/platform-candidate-chat-contract.ts"
   ],
   "adapted_files": [
+    {
+      "path": "src/main/native-chat/agent-session-wire/structured-agent-session-host.ts",
+      "upstream_sha256": "b73df27e61a64332a2083afbfc4ee72d9264ce57b1464999144bcc7116100e74",
+      "current_sha256": "d13ac7d3151be90e52fbfd61d3f472a203dc1aebadd43c1dedf673fddfacdbfd",
+      "reason": "项目事项按指定结构化会话与消息操作标识单独回读收件证据。"
+    },
+    {
+      "path": "src/main/ports/workspace-port-page-probe.ts",
+      "upstream_sha256": "1ab5b8a1dcd519553011d56aa59d47638a2666b53b9ac0905e788c89ada672a5",
+      "current_sha256": "88a79826ff430cf5668fdb82d93efd9f7c23c2c4a6e00b6dbec382c6800d981e",
+      "reason": "读取本机网页的嵌入限制，供候选方案预览显示可操作状态。"
+    },
+    {
+      "path": "src/shared/workspace-ports.ts",
+      "upstream_sha256": "82faef98dc4cb5bd1f2bb1c1dc3fa9fde9c882376866442cb59968704823849f",
+      "current_sha256": "842418e359d2bb9d35a83b43130873bbc0d953ad1b6dfd92508b54e0672fd0c0",
+      "reason": "为页面探测结果可选记录跨源嵌入限制。"
+    },
+    {
+      "path": "config/scripts/orcad-prebuild-node-gyp.mjs",
+      "upstream_sha256": "fb3faf75a1347fafa3f02146ee3407c37819fac533d71692f1bb65c266a85694",
+      "current_sha256": "466fb3037471a2be148e002782f6aa8471941089e6af105a624946ffd533d8a0",
+      "reason": "仅在Windows的node-pty暂存源码规范断言文件名，保留版权、原行号与断言；覆盖重试幂等和非目标插件不变。"
+    },
+    {
+      "path": "config/scripts/orcad-prebuild-node-gyp.test.mjs",
+      "upstream_sha256": "a9016ff688177b12a2742bd262b3b12ebcd2912cbfb243941f9694754505a30c",
+      "current_sha256": "65c2ae002c0a92ca93fcead996dc5e004bb4f62fc22872c3972e77c74d29eae4",
+      "reason": "仅在Windows的node-pty暂存源码规范断言文件名，保留版权、原行号与断言；覆盖重试幂等和非目标插件不变。"
+    },
+    {
+      "path": "src/renderer/src/components/right-sidebar/AiVaultPanel.tsx",
+      "upstream_sha256": "047e13790d1a8fe8190e302629869fbb63be7d1f6819dbc49b02a7b006b339b9",
+      "current_sha256": "a9f9a93b9afc35c1852cb40f41a21c6edb86f779f85eda410673a87072225edb",
+      "reason": "平台会话历史复用侧栏玻璃底材。"
+    },
+    {
+      "path": "src/renderer/src/components/right-sidebar/search-match-open.ts",
+      "upstream_sha256": "bd03ce4e3068670e1dc122c8e2d0a2af4ed4c5b8a0f4f5571160c4e6e2c2c149",
+      "current_sha256": "bfd5f9328d91935e693733e2a451c6328463f5551ddd18daf81b53459b9fd1d2",
+      "reason": "平台右栏从当前工作树的文件和 Git 入口复用审阅分组，并保留原有打开和工作树归属规则。"
+    },
+    {
+      "path": "src/renderer/src/components/right-sidebar/source-control/listing/use-row-opening.ts",
+      "upstream_sha256": "e8e23431f432f11ddd7fb6e27644f71690cd6b03848aecae52e352a76dcad5f9",
+      "current_sha256": "19f9d217d3e63896b060389b0f2b97f612747ce5123c27e6a972fdf56fdccb82",
+      "reason": "平台右栏从当前工作树的文件和 Git 入口复用审阅分组，并保留原有打开和工作树归属规则。"
+    },
+    {
+      "path": "src/renderer/src/components/right-sidebar/source-control/sync/use-git-history-commit-actions.ts",
+      "upstream_sha256": "970865456e6abe924deaf1bca4659522131148d1468fdeff2cfb76c06fcc3ca8",
+      "current_sha256": "a9f27e7fded0f467a7b9b89dacdf0e1f9ef529c2a79f06602825f93a898562c1",
+      "reason": "平台右栏从当前工作树的文件和 Git 入口复用审阅分组，并保留原有打开和工作树归属规则。"
+    },
+    {
+      "path": "src/renderer/src/components/right-sidebar/useFileExplorerHandlers.ts",
+      "upstream_sha256": "c413f38f796d8d31898d8460fcc7c91bd53afc216fd3871f11a2b16286340150",
+      "current_sha256": "8903476055297f26dcc516b4a8ed76384446db7f07673e839b810a30393b9f13",
+      "reason": "平台右栏从当前工作树的文件和 Git 入口复用审阅分组，并保留原有打开和工作树归属规则。"
+    },
+    {
+      "path": "src/main/runtime/agent-terminal-startup-prompt.test.ts",
+      "upstream_sha256": "1c24a53760c5dbcafa3aaa137d7d1b9b66a123ebf2a31442c6932ae975fe0ebe",
+      "current_sha256": "1d86c47b7521e3f4d9a7b48a89f593c87ad73641ade465ef98a48b2df8aac88e",
+      "reason": "验证规划只读启动仅接受完整权限预置、拒绝身份参数和命令覆盖，并保留显式模型。"
+    },
+    {
+      "path": "src/main/runtime/orca-runtime-create-agent-session.ts",
+      "upstream_sha256": "d63f1d508e1c3deb693b9f02621aa4936ddd041e952da5cba07bf0235701489d",
+      "current_sha256": "79c9b369a3e6248e36f82b80168e7b8cd1f5cc5c3731d2d1619c9055762811bb",
+      "reason": "透传受限规划标记并在两层操作指纹中绑定只读身份，缺失或false保持旧指纹。"
+    },
+    {
+      "path": "src/main/runtime/runtime-agent-terminal-startup.ts",
+      "upstream_sha256": "5ea4bf612effc513da186caa001efbf6ecc17ec2fc0c6e9b772e33095c2f2ab9",
+      "current_sha256": "3d3ab4551aa6913b3c1f4516ae602d7f43537c74e520d0d5683fe1072b6b44fa",
+      "reason": "实际启动使用同一settings快照核受限参数和命令覆盖，再构造固定只读权限。"
+    },
+    {
+      "path": "src/main/runtime/runtime-terminal-contracts.ts",
+      "upstream_sha256": "0e159a7716ca787e5248e61139d36a9d7c2c5cdccad15db1aefb3f3b1a3789bd",
+      "current_sha256": "562506d916892b65ecb0aa17e63a2434cf321de584384a74d43a17a691165267",
+      "reason": "声明到实际启动的只读约束标记，不开放任意权限参数。"
+    },
+    {
+      "path": "src/shared/agent-session-host-authority.ts",
+      "upstream_sha256": "de102363a26bbf438442d8bfb72ea1a5375e51efb6d18a604d3eed10aea7448f",
+      "current_sha256": "b87bb00d2f684e094d775e4948d326de7cc54f281e57c31cb3246e159c8612a1",
+      "reason": "创建请求携带可选只读标记，既有调用默认行为保持。"
+    },
+    {
+      "path": "src/shared/rpc-contract/agent-session-params.ts",
+      "upstream_sha256": "a44c5f984024c7b694b50f0fd2c11b76a5ca19ce915216fa001168e2223cf9a3",
+      "current_sha256": "5128722c8bb7e67393b61403f21859227c0d69bedc8ffdbe94e1d841dcdfdb43",
+      "reason": "只读创建仅允许Codex及严格布尔值，拒绝同时指定任意agentArgs。"
+    },
+    {
+      "path": "src/main/daemon/daemon-request-router.ts",
+      "upstream_sha256": "c745b220bc1474c93bcae948ae90e1ab6f5fb2c8ba30844076883577f871cccb",
+      "current_sha256": "515fab10ff5195c634e1f01aa60a6d47f513960df6369a09a9ac8dd7e18ebeea",
+      "reason": "独立killExact请求校验进程身份，不取消其他待启动任务；旧宿主未知请求明确拒绝。"
+    },
+    {
+      "path": "src/main/daemon/daemon-server-kill-attribution.test.ts",
+      "upstream_sha256": "e31b48a29b7ab8154f01333e8a735b9dbfc7681e206611ad470001647b690a4d",
+      "current_sha256": "492d13a4d1b2abcc96955d8ee2d503d9453c45159dd4534c93a93e1bbf0281d7",
+      "reason": "验证精确停止的协议校验、失败无输入清理及不取消替代任务。"
+    },
+    {
+      "path": "src/main/daemon/terminal-host.test.ts",
+      "upstream_sha256": "5022364e940af26f74faa352527169efb57cc3f54ac90e04f219348171d579c6",
+      "current_sha256": "298eb6595d1f0427f5abf892cc14d03cbacc22c2c6ffe664bda2cb5bf0e41cd0",
+      "reason": "验证单实例停止、同ID换代拒绝及不加入既有停止操作。"
+    },
+    {
+      "path": "src/main/daemon/terminal-host.ts",
+      "upstream_sha256": "9e8cc7e8a361560dc3a5a7b2468a5ac7d66f1cd8e156649476375a1e245a235d",
+      "current_sha256": "7a7ec76f9686f0078896c6dada31738568bc6da4efcc6a2335d5e559939f5bdd",
+      "reason": "在宿主同步核实例身份后停止被捕获Session，拒绝按ID合并已有停止。"
+    },
+    {
+      "path": "src/main/daemon/types.ts",
+      "upstream_sha256": "321219ac29a5a8f9a20f99c59ed475edecbce6e524d17e030c3a797ed38fbf20",
+      "current_sha256": "5607f689469aaeaf8b5191770415555a5dbbbc40d0e2bfe1124d06d13b9da7b2",
+      "reason": "声明必须携带预期实例身份的killExact请求，与旧kill区分。"
+    },
+    {
+      "path": "src/main/runtime/orchestration/terminal-pane-mail-routing.ts",
+      "upstream_sha256": "88ec33d119231bbbc3f415ea6893d81773b3017900d01ef8c85653b97d2cd753",
+      "current_sha256": "d8be77f9c9c2688dfe8c34ddd66f698474d39e6c0aab6c8bcf5bae1e53cb9651",
+      "reason": "平台首轮续办输入核对具体前台 Agent，避免其他受支持程序替代已绑定的 Codex 会话。"
+    },
+    {
+      "path": "src/renderer/src/lib/folder-workspace-runtime-owner.ts",
+      "upstream_sha256": "07e1621218007cbebae2de1c63789a89c5dfec57cfae160ecdd4f8c5963e9fb2",
+      "current_sha256": "ee8892d3db17323846a48dbc77612c170b27caee5cd36cbfbf0d52258eb43b41",
+      "reason": "Preserve the input folder record type when returning its runtime owner; keep runtime behavior unchanged."
+    },
     {
       "path": "src/renderer/src/components/terminal-pane/TerminalPaneSurface.tsx",
       "upstream_sha256": "cf17658a917463c5bf4e68919f79925c7bec1a12af41faab84ca151e90f26a84",
@@ -327728,7 +327904,7 @@
     {
       "path": "src/main/orcad/orcad-entry.ts",
       "upstream_sha256": "972748b4e46cd0cc3f08c61b82f6a7dc7a1553d2706f93323537865aac496193",
-      "current_sha256": "0bfe81a5c4a71ff5ae31baecc3d85877710ac383b887feb00ea8da01918fd7d8",
+      "current_sha256": "72409e41c690d35089beff58db08c7b6001777ac3decea7809d2df1639a9390b",
       "reason": "Support explicit profile-contained credential storage while preserving existing keys and host tool configuration.；运行宿主数据根配置统一ZKYQ_USER_DATA，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；迁移配置数据文件族并接入启动、离线恢复和远程快照，保全回退数据；将默认业务与凭据入口接入zkyq迁移：维护锁随根移动、活跃读者保持单一视图、仅认证空闲daemon自退役；保持既有密钥身份与显式自定义路径，记录旧版离线回退入口"
     },
     {
@@ -327758,8 +327934,8 @@
     {
       "path": "src/main/runtime/orca-runtime.ts",
       "upstream_sha256": "9f1d537dbad7e8d6f522913be5cbb5c72cd4d521823fa84a0680db5cad21a1dd",
-      "current_sha256": "0673b401e2866fb062328df725fc7510ba39281b36c22e1d761310ec42cd262d",
-      "reason": "project-progress: bounded native operation, trustworthy observation, and durable receipt integration"
+      "current_sha256": "c25f40408ef5d1f8e333b2fdf212818aa603d815ba246961999ed6d0b93f0cf0",
+      "reason": "project-progress: bounded native operation, trustworthy observation, and durable receipt integration；本机owner按冻结任务绑定请求精确取消，保留实际退出核验结果与原调用权限边界"
     },
     {
       "path": "src/main/runtime/orchestration/db/mutation-receipts/mutation-receipt-store.ts",
@@ -327824,8 +328000,8 @@
     {
       "path": "src/renderer/src/app-shell/TitlebarLeftControls.tsx",
       "upstream_sha256": "274b5e3bd1414e927003fb42de2a292fe261df9776fa6d6c9b0feb155fb5d201",
-      "current_sha256": "268775afc68027a824932c08a7829da169b88310e47b71115141d16557802a6d",
-      "reason": "M1a-W: product app-name and accessibility label in paired Web; M1a navigation: preserve a single project workspace while integrating platform business views；平台工作台统一视觉与品牌展示。"
+      "current_sha256": "38aa8719763180e43668266d1b17d396e473d312b34eb2a5236a09ed2b405777",
+      "reason": "M1a-W: product app-name and accessibility label in paired Web; M1a navigation: preserve a single project workspace while integrating platform business views；平台工作台统一视觉与品牌展示。；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
     },
     {
       "path": "src/renderer/src/components/Landing.tsx",
@@ -328442,7 +328618,7 @@
     {
       "path": "src/renderer/src/web/preload-api/web-preferences-store.ts",
       "upstream_sha256": "4713b98be31fe678e656a1d48355ce11bb309ca816d5912e522ab55c25b62f4d",
-      "current_sha256": "7bfc266520f68ff60bafdbfdb7cf4b0f154d28abdbee8f020baf66897efcd965",
+      "current_sha256": "884fea2ea767ac020062737be3541102e5ad084187bc179cc9627461c8bc860f",
       "reason": "Keep sidebar visibility browser-local and use narrow-screen defaults without overriding explicit preferences P4: immutable remote context and explicit scoped storage; local behavior retained."
     },
     {
@@ -328478,7 +328654,7 @@
     {
       "path": "src/renderer/src/web/web-preload-api-ui.test.ts",
       "upstream_sha256": "4b2f70fb94a280e40827decc34d7d09a13abee5e8bdaa136a0dcefd4c3e83eab",
-      "current_sha256": "13336baf1a139e3be68bd8de3a29bbaf9f571473a4394b6de99f3aa9bdb988ca",
+      "current_sha256": "9b99c27fc5934adc225a7bc495bbb3d314e5b93e86cfa42c0370390a9580250c",
       "reason": "Keep sidebar visibility browser-local and use narrow-screen defaults without overriding explicit preferences"
     },
     {
@@ -328802,7 +328978,7 @@
     {
       "path": "src/renderer/src/components/settings/AppearanceInterfaceSection.tsx",
       "upstream_sha256": "c260ccb6d5dc7223f94d315b0819b5611ebfdc3c1894b8bf11977904e1fd271c",
-      "current_sha256": "2d7683ca428b8d2f902ebbbb5306c73ee2406e2739e2e79e3cb3731a11c7310d",
+      "current_sha256": "84c437fec67ca04b09f7b52a09798c67beb005d1d2aafa4b6e5dffd1f213a2de",
       "reason": "UI r1 S1: fixed management theme, typography and scoped primitives; AppearanceInterfaceSection.tsx.；暖色玻璃工作台及可持久透明度设置"
     },
     {
@@ -328886,8 +329062,8 @@
     {
       "path": "src/renderer/src/components/settings/appearance-search.ts",
       "upstream_sha256": "4dd156ae13bc2bfdd1fdbc7f5b4148e65011c315b42cedbb534636f58db8152e",
-      "current_sha256": "2dd434e789df92fae83d2b9d9fa50351fb4ae284b1b41cb1818f3a47efc39c3b",
-      "reason": "UI r1 S1: fixed management theme, typography and scoped primitives; appearance-search.ts.；暖色玻璃工作台及可持久透明度设置"
+      "current_sha256": "57ff6873540c1baf079499c5265b7c5ed5bb3ad4981b6d446af709221a595562",
+      "reason": "UI r1 S1: fixed management theme, typography and scoped primitives; appearance-search.ts.；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
     },
     {
       "path": "src/renderer/src/components/settings/chat-settings-unsaved-guard.test.tsx",
@@ -329042,8 +329218,8 @@
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "upstream_sha256": "a7ceebd563b9c0405b9b72489d6d3386dae6fe24a7abe68d1d2185df3b1231e7",
-      "current_sha256": "17d1cec0851bc71585149b20344ad33f41145c26a09e2885443298acbea14f66",
-      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置"
+      "current_sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
     },
     {
       "path": "src/renderer/src/lib/app-font-family.ts",
@@ -329084,8 +329260,8 @@
     {
       "path": "src/renderer/src/web/preload-api/web-runtime-calls.ts",
       "upstream_sha256": "8d5ae359c9c95e649250cdc5fb10dd45c2d306f7ee80eb997b7a79e140cda272",
-      "current_sha256": "16021f070100f478f4f832da29672d8bfe7279a11a2fb310782efbdc72181c4f",
-      "reason": "N1: restore native project controls and upstream presentation while preserving platform identity, project registration, draft protection and the single global account surface."
+      "current_sha256": "c416978a97f3206ad62713b19cd360828132a6b2dc7fbe9153163833477cf174",
+      "reason": "N1: restore native project controls and upstream presentation while preserving platform identity, project registration, draft protection and the single global account surface.；按requestToken取消网页扫描等待并向RPC队列及传输透传AbortSignal，释放排队与在途名额；回归验证替代请求竞态和正常慢扫描"
     },
     {
       "path": "src/renderer/src/store/repos/repo-update.ts",
@@ -329156,7 +329332,7 @@
     {
       "path": "src/renderer/src/components/right-sidebar/source-control/panel/panel-content.tsx",
       "upstream_sha256": "765ed0aa6636eb4807b6e9a2fe5bafdd3b99f5c1dd103118f7c5a79ae3dc9d37",
-      "current_sha256": "7b9071cee40452f259e894609c2722fb528fb631fa2471f6702df636d5db7aea",
+      "current_sha256": "072703eaaf9bfe45239a25704fc799bb9dfc7bc98bdbe94686d9cb9408efbc0c",
       "reason": "DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained."
     },
     {
@@ -329306,8 +329482,8 @@
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "upstream_sha256": "80d9d9800a00b8441914d0f223af22c4bbc66318ab27141506c9b33edfe35209",
-      "current_sha256": "b9aab67d489865dd54ea077f7023349f73c5d0388e64374532a68112fc10d087",
-      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置"
+      "current_sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
     },
     {
       "path": "src/renderer/src/lib/tab-number-shortcuts.ts",
@@ -329486,8 +329662,8 @@
     {
       "path": "src/renderer/src/app-shell/AppWorkspaceShell.tsx",
       "upstream_sha256": "bb676aa34fee5de4985aab6a363b0dd84a320e5f0d66da0a823a161c57e179a9",
-      "current_sha256": "45ed808b6625286c972ed70c0491b67fd5ef4b3496c498a170f5734548357c5e",
-      "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。"
+      "current_sha256": "d79f0a99f88f83d725a49bbdb6bd67953c6e1144490f2dd5f53e02ac9908e3ab",
+      "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。；精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。；工作区 Markdown 文档导图接入与验证"
     },
     {
       "path": "src/renderer/src/components/feature-tips/CmdJPaletteTipDialog.tsx",
@@ -329630,7 +329806,7 @@
     {
       "path": "src/renderer/src/components/right-sidebar/activity-bar-buttons.tsx",
       "upstream_sha256": "f74a579b519cec4ac22435530c150ea03f13c1f65c87d1ef299d2cc16b574551",
-      "current_sha256": "540bc7277d5d57b582fb3538bf8cb695b159399de380f5a5ad27fdc45a910c35",
+      "current_sha256": "e5efadc30347f9bf4001abe057d70c2eb89111b25abef54eca5897f115f9662d",
       "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。"
     },
     {
@@ -329642,13 +329818,13 @@
     {
       "path": "src/renderer/src/components/right-sidebar/activity-bar-overflow.ts",
       "upstream_sha256": "d307463a1a941b38937db801a5a79da0c7614a3fcb684ea5e2d7355dcd5c597b",
-      "current_sha256": "fd1bc4a955f487c63b849951838cad2e0576084ca035b0d46c89a9a5692467d7",
+      "current_sha256": "7d71a568c4233544b55a3d98f17dac66ebf8eb9781d1e33a11f45f7b54b09655",
       "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。；暖色玻璃工作台及可持久透明度设置"
     },
     {
       "path": "src/renderer/src/components/right-sidebar/index.tsx",
       "upstream_sha256": "7523f5a241c9ad935bbb33d660b71fa901b53443b6aada1fd0827a3a935894e6",
-      "current_sha256": "dc82fec890c64d693ab4566218d37eab2fcb1f14edd388a7adadd5dc08cc6e31",
+      "current_sha256": "5dacdb9839c6364e2fcb8ab1701a70bef6c9ae3ddcf5435321e3cbad1594d2f0",
       "reason": "平台工作台统一视觉与品牌展示；保留原生功能与独立模式。"
     },
     {
@@ -329708,7 +329884,7 @@
     {
       "path": "src/renderer/src/components/settings/AppearancePane.tsx",
       "upstream_sha256": "a61f03ba66de0175b261211e13ef94852bdaae8234b159805b1d7bee08ac8a7a",
-      "current_sha256": "043e53a6afc0efd7757feabe719555e07a5e4131dd1d0ec01cb035ca28897256",
+      "current_sha256": "011314ff04e6455247f4ad39cc0924467ac5667374ace5ddb92d9793f2c9e6ac",
       "reason": "平台命令入口和帮助统一品牌，精简账号说明与工作台展示，保留兼容协议及原生功能。；暖色玻璃工作台及可持久透明度设置"
     },
     {
@@ -329762,14 +329938,14 @@
     {
       "path": "native/windows-cli-launcher/Cargo.lock",
       "upstream_sha256": "7eb238ec2f72a9643e5acc01ba64bce922d12d62975596edf163d94599e55a25",
-      "current_sha256": "877e957617ae92447b131e1db2448b803917cb4e4c4d72f5e3b0a9d70c45dd3f",
-      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands."
+      "current_sha256": "d007d8f3d46b8fbfff0ba711fd56a9fe3a578a0040ee2ca273ab42b5334975ff",
+      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands.; Normalize checkout line endings to LF."
     },
     {
       "path": "native/windows-cli-launcher/Cargo.toml",
       "upstream_sha256": "eb632f2cd39c45188bd593e97f700935bb078091168a812c6afad1a18deb1e77",
-      "current_sha256": "a5a664ba6b986b1ff5438edb0f8d917aecb7028a3656a19cffda5a590ae85b09",
-      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands."
+      "current_sha256": "bb759fa4f063ea2ddbe0dfb95848c14b8d189b2619ae9f195adaf24fc62cddb2",
+      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands.; Normalize checkout line endings to LF."
     },
     {
       "path": "native/windows-cli-launcher/app.manifest",
@@ -329780,14 +329956,14 @@
     {
       "path": "native/windows-cli-launcher/build.rs",
       "upstream_sha256": "47c3064c071a6b9bed66ce4f8f5d1a1d5147291effc1fbdb4255c76cda6aef3f",
-      "current_sha256": "9d80bd9570845e26795242f403b3a6438527d32a268d715f1668d59e8be466bb",
-      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands."
+      "current_sha256": "b2f1105fde2ef3a8245129bc3b38b5dab18c45641589e5e630ff06b8089d8850",
+      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands.; Normalize checkout line endings to LF."
     },
     {
       "path": "native/windows-cli-launcher/src/administrator_restart.rs",
       "upstream_sha256": "45f80de34a7c98571b744b8fa2bb1ee171e5f4046221cd5c7cd52e89e0a8c5a9",
-      "current_sha256": "898827e8d23887039c321e9e9c61955527cca91712ab67287225df2e9b0ef410",
-      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands."
+      "current_sha256": "2125723ae93a30724455dfbe209ae6ea12a86aa7c05434fb4fcd22c360b37ebd",
+      "reason": "Rename native command launchers and packaged consumers to zkyq; refresh cached builds by source fingerprint and migrate platform-generated commands.; Normalize checkout line endings to LF."
     },
     {
       "path": "native/windows-cli-launcher/src/main.rs",
@@ -330374,8 +330550,8 @@
     {
       "path": "config/docker/cli-launch-contract/run-cli-case.sh",
       "upstream_sha256": "cbdd8ce27aeb3c708f4d55d00de1a356a1224fa54cd3227c4553678323346167",
-      "current_sha256": "3ab225c387aabb7c001c3ed353d00c83ee1bd75b2a443ec56962ec6999041133",
-      "reason": "原生Linux当前CLI统一zkyq，迁移受管理旧入口并同步实际启动、打包与验证消费者"
+      "current_sha256": "b4d920b0008a8a83d13e5a4ce3eae1cec785427ff61039771a37d1b931b468f6",
+      "reason": "原生Linux当前CLI统一zkyq，迁移受管理旧入口并同步实际启动、打包与验证消费者; Normalize checkout line endings to LF."
     },
     {
       "path": "config/docker/headless-serve-shutdown/run-signal-case.sh",
@@ -330506,8 +330682,8 @@
     {
       "path": "src/main/runtime/orca-runtime-agent-session-operation.test.ts",
       "upstream_sha256": "bd4c5440366a8c184c0894ed6ddf23c674dd2388585cb57bf5361a62ab2202a5",
-      "current_sha256": "52f4c9464fc4ac3fbd3e41007289b3c8cb06e3b6d192eba4f695bfbda2ce698f",
-      "reason": "原生Linux当前CLI统一zkyq，迁移受管理旧入口并同步实际启动、打包与验证消费者；macOS打包CLI物理改名zkyq，同步安装/回收/卸载与本地派发，保留用户命令及文件竞态保护"
+      "current_sha256": "27d656e055739fee3b4f5b7b743653aaf416c92691ab462a5ff26a1134bd2e44",
+      "reason": "原生Linux当前CLI统一zkyq，迁移受管理旧入口并同步实际启动、打包与验证消费者；macOS打包CLI物理改名zkyq，同步安装/回收/卸载与本地派发，保留用户命令及文件竞态保护；验证只读标记的请求与执行指纹、重放及严格创建合同。"
     },
     {
       "path": "src/main/startup/serve-cli-registration.ts",
@@ -330620,8 +330796,8 @@
     {
       "path": "config/scripts/ci-shard-timings.json",
       "upstream_sha256": "419a0689488658c3226130db58d1ebf7252688913a6da38d9dd792ded390dd8f",
-      "current_sha256": "861584993b5a201e3b2c88b93eea90f34f5fc8091259139a171f66ff3f8ec29f",
-      "reason": "开发命令统一zkyq-dev与终端zkyq，同步安装回收、PATH、WSL和Agent调用，保留用户文件与数据根"
+      "current_sha256": "4df2721285360bbed148dc0607b610038a0ea9009c05c66b6d466186e09e5266",
+      "reason": "开发命令统一zkyq-dev与终端zkyq，同步安装回收、PATH、WSL和Agent调用，保留用户文件与数据根; Normalize checkout line endings to LF."
     },
     {
       "path": "config/scripts/dev-cli-terminal-wrapper.mjs",
@@ -330692,8 +330868,8 @@
     {
       "path": "package.json",
       "upstream_sha256": "2b1b5babba41edbbf3bd9a8a686825564a13cacb0ccd54dd7b76e8af84dc2c52",
-      "current_sha256": "3a0f8fa1c2dcd5a848638cbc178a31eede0a5fcde1a96d6cec2507f572b51210",
-      "reason": "开发命令统一zkyq-dev与终端zkyq，同步安装回收、PATH、WSL和Agent调用，保留用户文件与数据根"
+      "current_sha256": "726224211270d06852230a0db4d91b849142a41ade4dd40c8515ea7260a97fb8",
+      "reason": "开发命令统一zkyq-dev与终端zkyq，同步安装回收、PATH、WSL和Agent调用，保留用户文件与数据根; Normalize checkout line endings to LF."
     },
     {
       "path": "resources/skills/current-manifest.json",
@@ -331346,8 +331522,8 @@
     {
       "path": "config/scripts/orca-dev",
       "upstream_sha256": "ef9e9f9b18b164501e8b3755dd6eace62cff26a71c5e7a553b4bf62761c86ade",
-      "current_sha256": "97f31489badcbf06d7d75deeb5e859d359e2706e63fb161220afc6d87ba8d4bc",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；应用启动配置对统一ZKYQ身份，调用方和生成脚本同步，旧值拒绝默认回退并保持旧脚本归属识别"
+      "current_sha256": "a882f5716c28186cf4c1f9751b08f1a8065cdc3a8eea105a4282c4df2b5224d1",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；应用启动配置对统一ZKYQ身份，调用方和生成脚本同步，旧值拒绝默认回退并保持旧脚本归属识别; Normalize checkout line endings to LF."
     },
     {
       "path": "config/scripts/remote-agent-session-authority-repro.mjs",
@@ -331364,8 +331540,8 @@
     {
       "path": "config/scripts/verify-packaged-daemon-entry.cjs",
       "upstream_sha256": "7d8859e14d2660636a8c865cefaa72a0695d4fee0cd394df82b3523e34d5b711",
-      "current_sha256": "2873333e9db980d072dad1872ce7f60e17e8d4b7f9f564ef5135673edb3f38ba",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退"
+      "current_sha256": "62094a542ab5c86e4a4319c61647a32f115a462046368eb245aea4d9e7cfe591",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退; Normalize checkout line endings to LF."
     },
     {
       "path": "config/scripts/vitest-real-agent-home-write-guard.test.ts",
@@ -331400,8 +331576,8 @@
     {
       "path": "mobile/scripts/start-emulator-pairing-runtime.mjs",
       "upstream_sha256": "6b3440adc44efbe5703018838d2b8a7dc775ed18050dca377f218b24803ebe1d",
-      "current_sha256": "d271a0cb97a06ab7e0a2ce0aa889c2b0806ee91f289f8c9eba819f5e7c06b77d",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退"
+      "current_sha256": "ff8056317f7cb428e103509435e3b49071ae2daf4c39db753fff4aa89201efc7",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退; Normalize checkout line endings to LF."
     },
     {
       "path": "src/cli/agent-launch-process.test.ts",
@@ -331952,8 +332128,8 @@
     {
       "path": "src/main/pty/codex-shell-no-daemon.test.ts",
       "upstream_sha256": "98bc5b65aee40fe81a1f5dfceb7441a747e93a393d1aa62fad107b499bba90ac",
-      "current_sha256": "7fda5f1a842b6c4c31d73fe8aecf1e49ab2541156014d7e567a16a6ebccdd49d",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退"
+      "current_sha256": "9e09a374f6ad3cc2991a262a97b47722bcfa61f7ff8781abfd0a8add72b2a530",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；验证Windows Codex默认KEY过滤下平台已知Git非交互配置的单次恢复"
     },
     {
       "path": "src/main/pty/wsl-orca-env.ts",
@@ -332054,8 +332230,8 @@
     {
       "path": "src/shared/codex-shell-function.ts",
       "upstream_sha256": "7f380cfe78f978b702c72f5814dee5e3a7eacb2c6b22990e245365b0f0ea1e57",
-      "current_sha256": "2c4045c1a4025ca2d9929be35f7b380050240775121480204f09a444d6a3159d",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；通用Hook环境与共享目录迁至ZKYQ/.zkyq，端点v2；在已知旧输入边界迁移并保留既有会话、用户设置与权限语义"
+      "current_sha256": "1b1b1ee104e7396998961551088fc96c5c7eafc3984fccd0fd9b61b4cd2764e5",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退；通用Hook环境与共享目录迁至ZKYQ/.zkyq，端点v2；在已知旧输入边界迁移并保留既有会话、用户设置与权限语义；仅为Windows Codex单次恢复平台已知的两个Git非交互配置名称，保留用户环境过滤"
     },
     {
       "path": "src/shared/wsl-login-shell-command.test.ts",
@@ -332132,14 +332308,14 @@
     {
       "path": "tests/tools/daemon-relocation-spike/daemon-launch.mjs",
       "upstream_sha256": "17b8141cac28d44d33681daa47e4cc3a06d9b962a3f67337c6114c0d8f8c57b2",
-      "current_sha256": "fb0e922e871fdcbc3437c4eddc56379b86b41a732f625d1974ff22910bc463c1",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退"
+      "current_sha256": "7ea4b4a145522480a35493d6439a1ec5eacc91b6cd66de3184ba0686b4f863ea",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退; Normalize checkout line endings to LF."
     },
     {
       "path": "tests/tools/win-update-e2e/serve-switch.mjs",
       "upstream_sha256": "294902f0ce688c70dbe2b14966198a61300dea63426f3dc0c850d6355e938c57",
-      "current_sha256": "d642b858912f144e8de132f7a690e1de529d1c8a36abd20f74f92ee3adb7e6a0",
-      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退"
+      "current_sha256": "053d13d46c05236b49fd3677fed521f230d4b97616a0daabec582abd5088c3a4",
+      "reason": "运行宿主数据根配置统一ZKYQ_USER_DATA_PATH，启动方和凭据边界同步，保留实际目录并拒绝旧变量静默回退; Normalize checkout line endings to LF."
     },
     {
       "path": "src/cli/handlers/serve-service-format.ts",
@@ -332780,8 +332956,8 @@
     {
       "path": "src/shared/rpc-contract/rpc-params-catalog.generated.ts",
       "upstream_sha256": "165420b63f49dc20d9d1387e1a341f92a51dcbfc5cfa3cdd3a6126eed0632c28",
-      "current_sha256": "a1632c6c90f92d79a14e1bb018003588081a582a8012bce175f04612ba2b773b",
-      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用"
+      "current_sha256": "ea603142f58cd7dfc784f0383240ed924b167849a1fed6501d433d796cc8a5fe",
+      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用；工作区 Markdown 文档导图接入与验证"
     },
     {
       "path": "src/shared/rpc-contract/skills-params.ts",
@@ -338852,8 +339028,8 @@
     {
       "path": "src/renderer/src/web/web-runtime-client.ts",
       "upstream_sha256": "e6ba9184ee7782edf28cfe01718ac190665bea63fa467e13daa75ebb1e752430",
-      "current_sha256": "b6b1003bd27d97292551a62a233a495a45869d281a448fac50e7f8fa27acae0f",
-      "reason": "远程连接标签和诊断统一Control Everything；保留错误码/协议及历史错误输入识别，同步无code重试、网络提示和真实回归，原命令字节预算不变"
+      "current_sha256": "933a6f44df805dbce447e2e0c1836f650487bda5443e71226406403da7e43617",
+      "reason": "远程连接标签和诊断统一Control Everything；保留错误码/协议及历史错误输入识别，同步无code重试、网络提示和真实回归，原命令字节预算不变；按requestToken取消网页扫描等待并向RPC队列及传输透传AbortSignal，释放排队与在途名额；回归验证替代请求竞态和正常慢扫描"
     },
     {
       "path": "src/renderer/src/web/web-runtime-connection-waiters.ts",
@@ -338864,8 +339040,8 @@
     {
       "path": "src/renderer/src/web/web-runtime-request-registry.ts",
       "upstream_sha256": "195f005efef1a3a4005db05809c9ba948afd0eff427f6d857ce605cff9de209e",
-      "current_sha256": "57c1bc9f85d163881052f9fa2a3480c19c6e84f775d8a360ae725f66b5a5682d",
-      "reason": "远程连接标签和诊断统一Control Everything；保留错误码/协议及历史错误输入识别，同步无code重试、网络提示和真实回归，原命令字节预算不变"
+      "current_sha256": "a59c933f63cb72e18732b25a2cc03c004ab3f433a2fa22233c641e8c6a6ec49e",
+      "reason": "远程连接标签和诊断统一Control Everything；保留错误码/协议及历史错误输入识别，同步无code重试、网络提示和真实回归，原命令字节预算不变；会话历史扫描沿用服务端无响应截止合同，避免网页默认30秒误报超时"
     },
     {
       "path": "src/shared/remote-runtime-client-error-classification.test.ts",
@@ -339026,7 +339202,7 @@
     {
       "path": "src/renderer/src/components/settings/appearance-search.test.ts",
       "upstream_sha256": "d2f86bd1e0b86c8f77b75c953057270ec90ecb7bf3960ba5138a98c847ffd65f",
-      "current_sha256": "57ce521108c38ba2ddb10fffb4eea50cd0e75ef2523a791507ef963178e3ea62",
+      "current_sha256": "3048267e693ddd3bcf99829e7a9de8f74b082ad7a40023fc4ad2f534fead94ea",
       "reason": "暖色玻璃工作台及可持久透明度设置"
     },
     {
@@ -339064,6 +339240,312 @@
       "upstream_sha256": "a2180cd3930a9bac5442d4d57ea448a1dd4325d38778e7888727a82b4e032ad3",
       "current_sha256": "1a97bf6ee54a38ebe0a5e6783456c9906d432b65ae68351a882c97af039e3c41",
       "reason": "暖色玻璃工作台及可持久透明度设置"
+    },
+    {
+      "path": "src/renderer/src/components/terminal-pane/terminal-appearance.test.ts",
+      "upstream_sha256": "6d7d5bec13ce18d1d4ed74c0f99cb1b2f2ba415c4c07d656a383668dd6bb0a57",
+      "current_sha256": "a21725c877f353b79bfd3c53c762e5c6d991ef0a9e760542e4e5e49eeb3a9b5d",
+      "reason": "验证平台终端使用固定的半透明主题背景，并保留普通终端的主题设置"
+    },
+    {
+      "path": "src/renderer/src/components/terminal-pane/terminal-appearance.ts",
+      "upstream_sha256": "37053d4596a6bf2f48d650fd7c8121805ab002b196b0aecefd12a1d9d2d6c22c",
+      "current_sha256": "a20b7afb7fc2ba338683f4f27c9ea6294873f068992c1bfdcc87272b7980ddb1",
+      "reason": "平台终端使用固定的半透明主题背景，保留非零 alpha 以支持 WebGL 重绘，并沿用原有 ANSI 颜色及主题上报"
+    },
+    {
+      "path": "config/patches/xterm-src/@xterm__addon-webgl@0.20.0-beta.300.src.patch",
+      "upstream_sha256": "313853551578ac1938c761e9ae8f4d9fb3acfcb65f497b8f82a612f6ac65aa86",
+      "current_sha256": "a90ad058d15de9c6254eb289cb461274975d792327e139becea1ba4418e33647",
+      "reason": "精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件"
+    },
+    {
+      "path": "config/patches/@xterm__addon-webgl@0.20.0-beta.300.patch",
+      "upstream_sha256": "5349718f2c19d9319a81552580bf9618ded9b00f3707a5c6cdbbae1910849cd9",
+      "current_sha256": "575f2af69d150573cad0af2d73626bfc95e615109c43ecdaf844e890deaabd6e",
+      "reason": "精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件"
+    },
+    {
+      "path": "pnpm-lock.yaml",
+      "upstream_sha256": "572f4b269aaf9d282b9073bebcfe235eb3b1c14a144f0bb133cc8ae0b90bd8d5",
+      "current_sha256": "f5c57979bbeb178cf117f6eba25a7b600ee36d7665e6ba94268f402d21bd5df9",
+      "reason": "精简顶部骨架并统一终端和编辑器玻璃底层，修复透明默认背景下WebGL矩形alpha并同步既有生成补丁和锁文件"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/SortableTab.tsx",
+      "upstream_sha256": "a4fc71b0afda32c2a1809713ef06fa3a4ec56183a33fba4468fd8dd325586645",
+      "current_sha256": "1c4d74e95156cdbd2339b52520aee735aa5109f20b1a26562d98876055b5c475",
+      "reason": "仅缩短未命名普通终端的Windows shell可执行路径标签，保留原始标题及命名优先级"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/tab-title-tooltip.test.tsx",
+      "upstream_sha256": "ae73103e038e8954b5369ecb6052cad52b58bb410bbcd4a50cb76d7c1ce488b5",
+      "current_sha256": "bf912f3f3cd7f414c579a7b0160b28186d104f31da9c255edbb523a7696b481a",
+      "reason": "仅缩短未命名普通终端的Windows shell可执行路径标签，保留原始标题及命名优先级"
+    },
+    {
+      "path": "src/renderer/src/components/worktree-jump-palette-primitives.tsx",
+      "upstream_sha256": "97dd0db909f5daf87b660711b0ac7322e48410078f364266d6df5bb1df6a30dc",
+      "current_sha256": "6ddc07056de2a494a4c611bf8953bf326861b7037e388bef0d8392c37e1acee0",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/components/worktree-jump-palette-workspace-tab-row.tsx",
+      "upstream_sha256": "b6e9e282f0fd230f4926a6da0c228e3deb312c8fedf0cc23d58ea29a11e5aef4",
+      "current_sha256": "38c94abf9b033e9b7071c7682df3f4f7959548b18b77c525d78ebd0b640e939a",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/components/worktree-jump-palette-worktree-row.tsx",
+      "upstream_sha256": "2925341b6c785593c48e80721a2850d9cb433a672a834511fc4567f2e41b29e2",
+      "current_sha256": "af96a6d06b4e9b6ea2a7e702b4923ea8571e627dbf5662329c00fbfc8f1d6d7d",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/components/WorktreeJumpPalette.test.tsx",
+      "upstream_sha256": "87a3c78150ac75b8841c7c25efca81ffb76060d7154e38ed41cf49c894656951",
+      "current_sha256": "43f350ea554ed24513a242e84ff750557c1971a343a98b3eef9f74affa976a72",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/components/worktree-jump-palette-interleaved-sections.test.tsx",
+      "upstream_sha256": "e78d1c86734ae041888b857702a5ebe3719738707911460c3db8f2ad12c4589a",
+      "current_sha256": "a4de5548c186d5da4ba3e3b5a3e577496499c60b9513f31eaa0622a358b039c8",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/components/sidebar/ScrollToCurrentWorkspaceToolbarButton.tsx",
+      "upstream_sha256": "890d449a2bac710ba25b4a1cbcdc2a2a15fe0b2e9607c1973b9fb6f95f819f59",
+      "current_sha256": "afe776c68c4a55eb4bab8705aed120d4f2a953889a1c7ca8e2234c9bb99e9e89",
+      "reason": "桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+    },
+    {
+      "path": "src/renderer/src/web/preload-api/web-ai-vault-api.ts",
+      "upstream_sha256": "f0734b32fb549358af3b5b5bdda3b1b18d9d456b263847f7553c3ef0e62c4460",
+      "current_sha256": "c0549d36a4f85f46829cbf346fe4de1b399bff073cb199ec6e5386f5d77120f8",
+      "reason": "同步说明网页历史扫描随完成或连接断开收尾，不再引用默认超时；按requestToken取消网页扫描等待并向RPC队列及传输透传AbortSignal，释放排队与在途名额；回归验证替代请求竞态和正常慢扫描"
+    },
+    {
+      "path": "src/renderer/src/web/web-runtime-client-timeout-budget.test.ts",
+      "upstream_sha256": "5fbeed2b022c565aed4f12487b09000f61c26a40cfb857af4df7db21c8511045",
+      "current_sha256": "70cdedda7b18fded62badf9bb6847c237a5e79b26617ba8be5b534e13d86b6fe",
+      "reason": "回归验证历史扫描超过30秒后仍能完成，同时保留普通请求截止、显式预算、断连与取消"
+    },
+    {
+      "path": "src/renderer/src/web/web-preload-api-agent-providers.test.ts",
+      "upstream_sha256": "167d7d55f03b1871688a152ad20737ccaf7268db49f5aa12776fbef6afda79de",
+      "current_sha256": "ecb7c21b592e31fd1d47f974211c78592730bf6bdb4110e33db85fbf314cf512",
+      "reason": "按requestToken取消网页扫描等待并向RPC队列及传输透传AbortSignal，释放排队与在途名额；回归验证替代请求竞态和正常慢扫描"
+    },
+    {
+      "path": "src/main/providers/pty-provider-contract.ts",
+      "upstream_sha256": "ee8fb3ccdd1f3a736ea1e31024b027571dd3c47b886e8ff6d9ea9b440a2bd037",
+      "current_sha256": "e90bca17aebc5679373ccff6ccd7b944f0ea61cb14eec7f0371f5c6a537d2800",
+      "reason": "为任务取消提供独立的实例约束停止能力，复用宿主killExact并保留历史，不进入休眠或泛化kill路径"
+    },
+    {
+      "path": "src/main/daemon/daemon-pty-session-control.ts",
+      "upstream_sha256": "57115fbe43afa36b3f1c12450ad5f354864201d931f49aa165ce4c38234e3537",
+      "current_sha256": "b57326ec7159949a3d17a8f4113f09162a3ce51a17082f6616f6bbc9d67a14ec",
+      "reason": "为任务取消提供独立的实例约束停止能力，复用宿主killExact并保留历史，不进入休眠或泛化kill路径"
+    },
+    {
+      "path": "src/main/daemon/daemon-pty-router.ts",
+      "upstream_sha256": "44277df45b25bdbb7f2debe50b72e58fa77756a8d35e9a6911217780cbcb81f0",
+      "current_sha256": "cabf94e22d3533d6e99552521cf534fe475d417395b71d0a650774a350f3a9c6",
+      "reason": "精确取消沿已有执行器归属转发，缺少能力或宿主拒绝时不降级为普通关闭"
+    },
+    {
+      "path": "src/main/daemon/daemon-pty-router.test.ts",
+      "upstream_sha256": "fd5dc4b104978bfc8fc6d8c9e856faf0f6b8d790c8d67e02aa0acf8ab6fc203d",
+      "current_sha256": "8f81882b5a6cfbf585a8d21c5f5b767f8c0f845202ee3991c745ae72063ff0b9",
+      "reason": "精确取消沿已有执行器归属转发，缺少能力或宿主拒绝时不降级为普通关闭"
+    },
+    {
+      "path": "src/main/daemon/degraded-daemon-pty-provider.ts",
+      "upstream_sha256": "9bd411ff31538d6cf399f90e3c308dd84f36eaaea917bae2dd0ec9ae2fc8086e",
+      "current_sha256": "936281400d0d6d6109f03c6e0bbedf5287a8857e090ffc594e8a7bcad994d2aa",
+      "reason": "精确取消沿已有执行器归属转发，缺少能力或宿主拒绝时不降级为普通关闭"
+    },
+    {
+      "path": "src/main/daemon/degraded-daemon-pty-provider.test.ts",
+      "upstream_sha256": "c84f75b5dff7b726460d278b4ca454ba2d63c26bd7d0a5f1bc0fd08e72ef412a",
+      "current_sha256": "d722247cfa9df0ea8be31d0bbe43c717b0913105c74ce06176d09d5dd94bf64e",
+      "reason": "精确取消沿已有执行器归属转发，缺少能力或宿主拒绝时不降级为普通关闭"
+    },
+    {
+      "path": "src/main/ipc/pty/runtime/kill.ts",
+      "upstream_sha256": "1ec23d640e14ab30a43befaf7ce576c9b28c15e26a407364c40d29cb4f35aeb5",
+      "current_sha256": "e12b2c4afeca7eb6ed425b3451976f37c74681ae0909393896059e47c681e70d",
+      "reason": "本机任务取消等待执行器启动后复核原实例，并以新鲜存活查询核验停止结果"
+    },
+    {
+      "path": "src/main/ipc/pty/runtime/controller.ts",
+      "upstream_sha256": "7d4fa84fcbcbcf3583bcd8dd36c60941a9829e71e906a75965bb84aba53ba5bf",
+      "current_sha256": "46e180761c451250530b0ec08eb9c8cf0661505f92b795029cdf16e9486b4272",
+      "reason": "本机任务取消等待执行器启动后复核原实例，并以新鲜存活查询核验停止结果"
+    },
+    {
+      "path": "src/main/ipc/pty/runtime/kill-same-id-respawn.test.ts",
+      "upstream_sha256": "121f2c5f0fb8667adc9be76af9830f7db8d15035511b2fc4647fb22cb8b2bd1a",
+      "current_sha256": "b2d47008683564a28483636a70673aeaabb2ca2faa24d5c977ecbc0d3569edd3",
+      "reason": "本机任务取消等待执行器启动后复核原实例，并以新鲜存活查询核验停止结果"
+    },
+    {
+      "path": "src/main/runtime/runtime-pty-controller-contract.ts",
+      "upstream_sha256": "fc1b40d6c4484d971eb3a6e71399dccb96c0004d2c8736e138dafe1ec3d3b9a9",
+      "current_sha256": "e83219666f4427aca0f48b1b84b4956aa77bc3d40b631587d4fd89c56498e27a",
+      "reason": "本机任务取消等待执行器启动后复核原实例，并以新鲜存活查询核验停止结果"
+    },
+    {
+      "path": "src/main/ipc/markdown-documents.ts",
+      "upstream_sha256": "58c2ff16c124b0850d4b32869ad62654ebed2c4a26c0f01a10cb32bc71d05d11",
+      "current_sha256": "13806c16c8d1ae65cc0cd14ebe7f77e38191d18f9a5bfe0d38760cb7287200c6",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/providers/filesystem-provider-contract.ts",
+      "upstream_sha256": "4b0e3be2c85cca40caf9626f7b4fb1cd0e035aafce4cfd97ea0f9b03db77533b",
+      "current_sha256": "716c3f02e16bab98b923340d37c639676d4235172766c0e446fc07e664e3b226",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/providers/local-filesystem-provider.ts",
+      "upstream_sha256": "ab67b913ab924cae491cf320fe43be508401ab3f0406b217bd4d3953524bb100",
+      "current_sha256": "5e1018bdeb67362d86614a107eaac943fd2b110424d361f24cb7da5f0e46459e",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-access.ts",
+      "upstream_sha256": "313e1a064e0e1903d88d1464921a4404ddb5217a76507aa75dbbf68c29885604",
+      "current_sha256": "dbeae646f38a1a92bbbd43b57ad0af88be99acc2d1d7d3c997b0ff9887aa97b4",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-mutations.ts",
+      "upstream_sha256": "37995e198b2f4f9dda0af4de83f553d607db69ea4e6adfe549df5bb301b71a3d",
+      "current_sha256": "3e5647865421697252f88dfa8f3ea1ee0a51f1f3cd61ac49614af8dfc1ef5ff0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/file-reads.ts",
+      "upstream_sha256": "ec8dec9a7af40a88a49014db8e1320b85cfd060b0e767f078bd2f0480c58fa50",
+      "current_sha256": "f032b6b21fd71e5cb0bb7671c37697e1ef8794e704b1319c845aa3e020f86019",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/files/search/file-search.ts",
+      "upstream_sha256": "7caa2259f8f3985566296470fed88f29549db954a4284a04649611b97931ef6c",
+      "current_sha256": "ff74b7b856c4d903d9d8f7f5e16a07b5081b350122facafdb48d77fd130a6718",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/orca-runtime-files.ts",
+      "upstream_sha256": "423a8812a0c205c5da30e1155d33903c65e80ce43a3aabfa681d9a7ab1347f43",
+      "current_sha256": "5d01e9b189eb8f33f058b0ad10162a3edc14a92dff54e5a27e7b22f703d1775d",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/files-mutation-methods.ts",
+      "upstream_sha256": "5d53bc70d00fcd4655bd2625a9c51b6e457de889dd6e48ddeb1a334cf2418d45",
+      "current_sha256": "342bd59a0f95986a35d70290273f75c2467469f6d5e12555733369839f49468a",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/files.ts",
+      "upstream_sha256": "634af5892a99ed818fdeeb2f75690698bc00327922b15458ae29e9eb37e9788b",
+      "current_sha256": "a10de7243226eb80eeaf870828f9a3bd3c235128e52e96473c2bba0e3367a72b",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/main/runtime/runtime-file-command-surface.ts",
+      "upstream_sha256": "5b85932562bfaef8ef32d090f27028cfee6c0e73fa51ea314dbbf6e2960fc326",
+      "current_sha256": "47af20c9a1dfd351f703f15d53c213827538f2237fb1ac7b3991cb08075df62f",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreview.tsx",
+      "upstream_sha256": "f27d5d83a6ced31bbcc45fdcc2727d80c2763b361c312801d39c7db8ae2ac06c",
+      "current_sha256": "02f40ad815e465419843c7e4aa8a72b06b1918e9cb82dd52f50925279216d06c",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreviewBody.tsx",
+      "upstream_sha256": "908f2595b7dcbdf0ef932396b0b118b83f14d0abc4244bdfe6b9eef42e762936",
+      "current_sha256": "95c689334df0ef458217c681753cec4a6e984c5f36f21170af747e1452015376",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/MarkdownPreviewSurface.tsx",
+      "upstream_sha256": "b96f8e11a9791d134de8993eceee17fcc95e260cd7a1c3264b85328674917f6c",
+      "current_sha256": "519ce23b3fe50f28b483b43ae5da5b856c087d4825e8887df9475779ac0c38eb",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/VirtualMarkdownPreviewBody.tsx",
+      "upstream_sha256": "2d449afcb2f859a2626d37c961aec493b59d3bee393d39e098a6dfddca474f65",
+      "current_sha256": "e88e57d0cd4f2dc9ae4f459ae891a1539192802a64fea1acf4d7eb28f4f096b9",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document-engine.ts",
+      "upstream_sha256": "361de7a43bc353e31c45b5c52fc3b90f5e7d2191bb00046750effdfbdb98ba3e",
+      "current_sha256": "0b7acedb20c6780adcadd31c9f8ad6a06bd7abdb223e1f1f75506f3743fab4a1",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document-types.ts",
+      "upstream_sha256": "5d17411497424354e775e79112d5007e489f2a9611c8e71c35ebfa2235711dcf",
+      "current_sha256": "74477ce23e3c8ad3e51cff82c016d3b4ff33f958089f10638f9f9eceffbe582f",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-document.worker.ts",
+      "upstream_sha256": "2e2e32a1f1f70f55d46de0cdec9273587db0e1d6466b54806f96879d1a217f59",
+      "current_sha256": "1a756fb41b0d8d6a12f0e3edfe4d46dc40673abd8d31f598f03e53393de9fb2d",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/editor/markdown-preview-types.ts",
+      "upstream_sha256": "97323cd187b523ea782bedd1784a55ed58fdf90cc350c959ad82666758534413",
+      "current_sha256": "521c9e80ed32f07a99437847ba9ecc43a327ad3ddd4eb525f6deb93f56c5b708",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/code-search-types.ts",
+      "upstream_sha256": "909698fa904fb744b0f345a65676002a7d3a31971c01b6bc44ee57a2998482e3",
+      "current_sha256": "37c42b9a134249590e96454568ec1d69975b44047455992039c139d9a40dd72c",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/files-runtime-capabilities.ts",
+      "upstream_sha256": "aff1459231f09eaec623868e40c294281e004518e19724599acc4024e612ec23",
+      "current_sha256": "67030a6c916de2336d3e2f54b4ca561b5d9a6718b993fab556a5da493beb517b",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/node-markdown-document-listing.ts",
+      "upstream_sha256": "26b947259b99693d9d424bd67ae0201a7acdb1c9709e200b87250b5d455a3e5e",
+      "current_sha256": "4ec69126a2966f281b073c70beb9aa6a470f91cabaea76214d91e7cef663567e",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/rpc-contract/files-mutation-params.ts",
+      "upstream_sha256": "c2c9ad503f210be36c4a1e08f0876417b3ecd5d40192556d97618013c6beb3e4",
+      "current_sha256": "bdd4adb19df44c84512ca3cea3507d56c737e22d1c5591ff16f407b9fb9597c0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/rpc-contract/files-params.ts",
+      "upstream_sha256": "6195af6ce60d6d7230b3206b45672215399de6877b2406057c5f1cf176d4aaee",
+      "current_sha256": "b727fa27fa504c26e531633d726f6372c3b9da7660817429dae036ec2a418fa0",
+      "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/shared/text-search.ts",
+      "upstream_sha256": "7c5f6dfa03bbb4e2baee6ddb0e390bd863051ae066697577ed4d58d5fa8f4454",
+      "current_sha256": "7a6286ee0c0675dee9e13abeed282017e75bae82ea5e1d29c45110db92e9bd43",
+      "reason": "工作区 Markdown 文档导图接入与验证"
     }
   ],
   "reviewed_findings": [
@@ -339071,15 +339553,15 @@
       "path": "config/patches/@xterm__addon-webgl@0.20.0-beta.300.patch",
       "rule": "gitleaks:generic-api-key",
       "line": 6,
-      "sha256": "5349718f2c19d9319a81552580bf9618ded9b00f3707a5c6cdbbae1910849cd9",
-      "reason": "已按Gitleaks精确column复核：命中FourKeyMap导出类赋值（压缩JavaScript代码），不是凭据；保留必需patch字节，限定本文件hash/rule/line。"
+      "sha256": "575f2af69d150573cad0af2d73626bfc95e615109c43ecdaf844e890deaabd6e",
+      "reason": "已重新复核Gitleaks两处旧命中：redacted Match及唯一FourKeyMap/TwoKeyMap导出初始化声明与原补丁逐字节相同；不依赖第二条偏移的column。不是凭据，仍限定本文件hash/rule/line，不新增豁免。"
     },
     {
       "path": "config/patches/@xterm__addon-webgl@0.20.0-beta.300.patch",
       "rule": "gitleaks:generic-api-key",
       "line": 7,
-      "sha256": "5349718f2c19d9319a81552580bf9618ded9b00f3707a5c6cdbbae1910849cd9",
-      "reason": "已按Gitleaks精确column复核：命中FourKeyMap导出类赋值（压缩JavaScript代码），不是凭据；保留必需patch字节，限定本文件hash/rule/line。"
+      "sha256": "575f2af69d150573cad0af2d73626bfc95e615109c43ecdaf844e890deaabd6e",
+      "reason": "已重新复核Gitleaks两处旧命中：redacted Match及唯一FourKeyMap/TwoKeyMap导出初始化声明与原补丁逐字节相同；不依赖第二条偏移的column。不是凭据，仍限定本文件hash/rule/line，不新增豁免。"
     },
     {
       "path": "config/patches/@xterm__xterm@6.1.0-beta.304.patch",
@@ -340464,28 +340946,28 @@
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
       "line": 12227,
-      "sha256": "b9aab67d489865dd54ea077f7023349f73c5d0388e64374532a68112fc10d087",
+      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
       "line": 12227,
-      "sha256": "b9aab67d489865dd54ea077f7023349f73c5d0388e64374532a68112fc10d087",
+      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
       "line": 12213,
-      "sha256": "b9aab67d489865dd54ea077f7023349f73c5d0388e64374532a68112fc10d087",
+      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
       "line": 12213,
-      "sha256": "b9aab67d489865dd54ea077f7023349f73c5d0388e64374532a68112fc10d087",
+      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
@@ -340632,28 +341114,28 @@
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
       "line": 11935,
-      "sha256": "17d1cec0851bc71585149b20344ad33f41145c26a09e2885443298acbea14f66",
+      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
       "line": 11935,
-      "sha256": "17d1cec0851bc71585149b20344ad33f41145c26a09e2885443298acbea14f66",
+      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
       "line": 11921,
-      "sha256": "17d1cec0851bc71585149b20344ad33f41145c26a09e2885443298acbea14f66",
+      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
       "line": 11921,
-      "sha256": "17d1cec0851bc71585149b20344ad33f41145c26a09e2885443298acbea14f66",
+      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
@@ -341029,6 +341511,23 @@
     }
   ],
   "feature_adoptions": [
+    {
+      "feature": "project-repository-overview",
+      "repository": "https://github.com/stablyai/orca",
+      "pull_request": 58069,
+      "commit": "b79050f0c0f944753ce491127937d607900b5fd1",
+      "status_at_review": "merged",
+      "license_paths": [
+        "LICENSE"
+      ],
+      "source_paths": [
+        "src/main/project-groups/nested-multi-repo-project-import.ts",
+        "src/main/runtime/workspaces/source-control/multi-repo-status-aggregator.ts",
+        "src/renderer/src/components/right-sidebar/source-control/panel/TaskFolderUnifiedSourceControl.tsx",
+        "src/renderer/src/components/right-sidebar/source-control/panel/TaskFolderPrStatusBadge.tsx"
+      ],
+      "adaptation": "Adapt the per-repository grouping and review navigation from v1.4.292, compared with PR head 8d0f0bac0ff52a38469c7ef6599754062092c9c2. Use the platform project's directory bindings, host-owned worktrees and existing Git and code-hosting reads. Resolve check links for each review and display unavailable results independently."
+    },
     {
       "feature": "repository-git-graph",
       "repository": "https://github.com/stablyai/orca",

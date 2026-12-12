@@ -1,3 +1,12 @@
+import { realpath } from 'node:fs/promises'
+import { assertMarkdownMapReadOwner } from './markdown-map-read-owner'
+import { commitMarkdownMap, probeMarkdownMapVolume } from './markdown-map-transaction'
+import {
+  MARKDOWN_MAP_COMMIT,
+  type MarkdownMapFile,
+  type MapCommitResult
+} from '../../../shared/workspace-markdown-map'
+import type { MarkdownMapReadOwner } from '../../../shared/rpc-contract/markdown-map-bound-read'
 import { assertRuntimeFileMutationExpectation } from './file-mutation-expectation'
 import {
   requireLocalRuntimeFileRoute,
@@ -21,6 +30,37 @@ type RuntimeFileMutationHost = Pick<
 
 export class RuntimeFileMutations {
   constructor(private readonly host: RuntimeFileMutationHost) {}
+
+  private async mapRoot(selector: string, owner: MarkdownMapReadOwner): Promise<string> {
+    const target = await this.host.resolveRuntimeFileTarget(selector)
+    assertMarkdownMapReadOwner(target, owner)
+    requireLocalRuntimeFileRoute(target)
+    const authorized = await resolveRuntimeAuthorizedPath(
+      target.worktree.path,
+      this.host.requireStore()
+    )
+    return realpath(authorized)
+  }
+
+  async markdownMapWriteCapability(selector: string, owner: MarkdownMapReadOwner) {
+    const root = await this.mapRoot(selector, owner)
+    const writable = await probeMarkdownMapVolume(root)
+    return {
+      capability:
+        writable && (await this.mapRoot(selector, owner)) === root ? MARKDOWN_MAP_COMMIT : null
+    }
+  }
+
+  async commitMarkdownMap(
+    selector: string,
+    owner: MarkdownMapReadOwner,
+    baseline: string,
+    map: MarkdownMapFile
+  ): Promise<MapCommitResult> {
+    const root = await this.mapRoot(selector, owner)
+    if (!(await probeMarkdownMapVolume(root))) return { status: 'unsupported' }
+    return commitMarkdownMap(root, baseline, map, () => this.mapRoot(selector, owner))
+  }
 
   async writeFileExplorerFile(
     worktreeSelector: string,

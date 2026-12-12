@@ -1,5 +1,6 @@
 """Strict, profile-local subscription settings without network side effects."""
 import copy
+import hashlib
 import json
 import os
 import re
@@ -13,7 +14,16 @@ from .news_schedule import validate_schedule
 from .news_worker import FEEDS, HN
 
 MAX_BYTES = 65536
+_PROFILE_FEEDS = (
+    ('openai', 'OpenAI News', 'https://openai.com/news/rss.xml'),
+    ('deepmind', 'Google DeepMind', 'https://deepmind.google/blog/rss.xml'),
+    ('huggingface', 'Hugging Face Blog', 'https://huggingface.co/blog/feed.xml'),
+)
 BUILTINS = {row[0]: row for row in (*FEEDS, HN)}
+_SEED_IDS = {alias: 'feed_' + hashlib.sha256(f'{alias}:{url}'.encode()).hexdigest()[:32]
+             for alias, _, url in _PROFILE_FEEDS}
+_LEGACY_SOURCES = {(_SEED_IDS[alias], url): alias for alias, _, url in _PROFILE_FEEDS}
+MAX_SOURCES = 24
 
 
 def normalize_url(value):
@@ -30,9 +40,10 @@ def normalize_url(value):
 
 
 def default_settings():
+    feeds = (*BUILTINS.values(), *((_SEED_IDS[alias], name, url) for alias, name, url in _PROFILE_FEEDS))
     return {'schema': 1, 'revision': 0, 'sources': [
         {'id': key, 'kind': 'hn' if key == 'hn' else 'rss', 'url': url, 'name': name,
-         'enabled': True, 'group': '', 'include': [], 'exclude': []} for key, name, url in BUILTINS.values()],
+         'enabled': True, 'group': '', 'include': [], 'exclude': []} for key, name, url in feeds],
         'view': {'source_id': None, 'group': None},
         'schedule': {'enabled': False, 'mode': 'interval', 'interval_minutes': None, 'times': [],
                      'timezone': 'Asia/Shanghai', 'browser': {'enabled': False, 'topic': None, 'query': ''}}}
@@ -51,13 +62,40 @@ def strict_json(data):
     return json.loads(data, object_pairs_hook=pairs, parse_constant=lambda _: (_ for _ in ()).throw(ValueError('invalid_number')))
 
 
+def legacy_source_id(source_id, url):
+    """Recognize the preview identity only for its fixed source and URL."""
+    return _LEGACY_SOURCES.get((source_id, url))
+
+
+def _encode(value):
+    data = (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    if len(data) > MAX_BYTES:
+        raise ValueError('settings_too_large')
+    return data
+
+
+def _check_save_budget(value):
+    # The next settings editor request uses JSON.stringify and no trailing newline.
+    body = {'expected_revision': value['revision'], **{key: value[key] for key in ('sources', 'view', 'schedule')}}
+    if len(json.dumps(body, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) > MAX_BYTES:
+        raise ValueError('settings_too_large')
+    # Older readers write the same indented representation on their next edit.
+    _encode({**value, 'revision': value['revision'] + 1})
+
+
 def validate_settings(body, current):
+    value = _validate(body, current)
+    _check_save_budget(value)
+    return value
+
+
+def _validate(body, current):
     if not isinstance(body, dict) or set(body) != {'expected_revision', 'sources', 'view', 'schedule'}:
         raise ValueError('settings.fields')
     if type(body['expected_revision']) is not int or body['expected_revision'] < 0:
         raise ValueError('expected_revision')
     sources, seen, urls = body['sources'], set(), set()
-    if not isinstance(sources, list) or not 4 <= len(sources) <= 24:
+    if not isinstance(sources, list) or not 4 <= len(sources) <= MAX_SOURCES:
         raise ValueError('sources.count')
     known = {s['id']: s for s in current['sources']}
     normalized = []
@@ -105,11 +143,8 @@ def validate_settings(body, current):
     schedule = validate_schedule(body['schedule'])
     if schedule['enabled'] and schedule['browser']['enabled'] and sys.platform != 'win32':
         raise ValueError('schedule.browser_platform_unsupported')
-    result = {'schema': 1, 'revision': current['revision'] + 1, 'sources': normalized,
-              'view': copy.deepcopy(view), 'schedule': schedule}
-    if len(json.dumps(result, ensure_ascii=False).encode('utf-8')) > MAX_BYTES:
-        raise ValueError('settings_too_large')
-    return result
+    return {'schema': 1, 'revision': current['revision'] + 1, 'sources': normalized,
+            'view': copy.deepcopy(view), 'schedule': schedule}
 
 
 def load(root):
@@ -122,13 +157,41 @@ def load(root):
         raise ValueError('settings_invalid')
     baseline = default_settings()
     # Validate persisted custom identities without allocating replacements.
-    baseline['sources'] = value['sources']
     if not isinstance(value['sources'], list) or any(not isinstance(s, dict) or not isinstance(s.get('id'), str) for s in value['sources']):
         raise ValueError('settings_invalid')
-    candidate = validate_settings({'expected_revision': value['revision'], **{k: value[k] for k in ('sources', 'view', 'schedule')}}, baseline)
+    aliases = {}
+    for source in value['sources']:
+        alias = source['id']
+        if alias in _SEED_IDS:
+            canonical = _SEED_IDS[alias]
+            if legacy_source_id(canonical, normalize_url(source.get('url'))) != alias:
+                raise ValueError('sources.id')
+            source['id'] = canonical
+            aliases[alias] = canonical
+    if isinstance(value['view'], dict) and isinstance(value['view'].get('source_id'), str):
+        selected = value['view']['source_id']
+        value['view']['source_id'] = aliases.get(selected, selected)
+    baseline['sources'] = value['sources']
+    candidate = _validate({'expected_revision': value['revision'], **{k: value[k] for k in ('sources', 'view', 'schedule')}}, baseline)
     candidate['revision'] = value['revision']
-    if not set(BUILTINS) <= {s['id'] for s in candidate['sources']}:
+    sources = candidate['sources']
+    ids = {s['id'] for s in sources}
+    if not BUILTINS.keys() <= ids:
         raise ValueError('settings_invalid')
+    # Existing subscriptions keep their identity, filters and explicit opt-outs.
+    urls = {normalize_url(s['url']) for s in sources}
+    enabled = any(s['enabled'] for s in sources)
+    for source in default_settings()['sources']:
+        if len(sources) >= MAX_SOURCES:
+            break
+        if source['id'] not in ids and source['url'] not in urls:
+            addition = {**source, 'enabled': enabled}
+            try:
+                _check_save_budget({**candidate, 'revision': candidate['revision'] + 1,
+                                    'sources': [*sources, addition]})
+            except ValueError:
+                continue
+            sources.append(addition)
     return candidate
 
 
@@ -147,4 +210,4 @@ def atomic_bytes(path, data):
 
 
 def save(root, value):
-    atomic_bytes(Path(root) / 'settings.json', (json.dumps(value, ensure_ascii=False, indent=2) + '\n').encode('utf-8'))
+    atomic_bytes(Path(root) / 'settings.json', _encode(value))

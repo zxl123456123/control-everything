@@ -1,6 +1,7 @@
 import type { MarkdownDocument } from '../../../../shared/filesystem-entry-types'
 
 export type MarkdownPreviewProps = {
+  sourceHit?: import('./markdown-preview-source-hit').MarkdownSourceHit
   content: string
   filePath: string
   sourceFileId?: string | null

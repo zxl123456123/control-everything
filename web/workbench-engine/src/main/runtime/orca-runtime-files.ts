@@ -25,6 +25,8 @@ export class RuntimeFileCommands {
   readonly readFileExplorerPreview: RuntimeFileReads['readFileExplorerPreview']
   readonly readDocPreviewFile: RuntimeFileReads['readDocPreviewFile']
   readonly readFileExplorerChunk: RuntimeFileReads['readFileExplorerChunk']
+  readonly markdownMapWriteCapability: RuntimeFileMutations['markdownMapWriteCapability']
+  readonly commitMarkdownMap: RuntimeFileMutations['commitMarkdownMap']
   readonly writeFileExplorerFile: RuntimeFileMutations['writeFileExplorerFile']
   readonly writeFileExplorerFileBase64: RuntimeFileMutations['writeFileExplorerFileBase64']
   readonly writeFileExplorerFileBase64Chunk: RuntimeFileMutations['writeFileExplorerFileBase64Chunk']
@@ -59,6 +61,8 @@ export class RuntimeFileCommands {
     this.readFileExplorerPreview = this.reads.readFileExplorerPreview.bind(this.reads)
     this.readDocPreviewFile = this.reads.readDocPreviewFile.bind(this.reads)
     this.readFileExplorerChunk = this.reads.readFileExplorerChunk.bind(this.reads)
+    this.markdownMapWriteCapability = this.mutations.markdownMapWriteCapability.bind(this.mutations)
+    this.commitMarkdownMap = this.mutations.commitMarkdownMap.bind(this.mutations)
     this.writeFileExplorerFile = this.mutations.writeFileExplorerFile.bind(this.mutations)
     this.writeFileExplorerFileBase64 = this.mutations.writeFileExplorerFileBase64.bind(
       this.mutations

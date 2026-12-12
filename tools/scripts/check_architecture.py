@@ -47,6 +47,8 @@ def ownership_error(value):
             'web/workspace/identity-theme/control-everything/login/theme.properties',
             'web/workspace/identity-theme/control-everything/login/resources/css/studio.css',
             'web/workspace/identity-theme/control-everything/login/messages/messages_zh_Hans.properties'} else 'unknown_frontend_owner'
+    if value == 'web/workspace/hot-story-data.json':
+        return None
     if top == 'web':
         if section == 'workbench-engine':
             try:
@@ -59,6 +61,12 @@ def ownership_error(value):
         return None if value == 'tests/__init__.py' or section in {
             'backend', 'frontend', 'e2e', 'fixtures'} else 'unknown_test_type'
     if top == 'tools':
+        if value.startswith('tools/packaging/openclaw-feishu/'):
+            return None if value in {
+                'tools/packaging/openclaw-feishu/source.json',
+                'tools/packaging/openclaw-feishu/automation-ingress.patch',
+                'tools/packaging/openclaw-feishu/LICENSE',
+            } else 'unregistered_openclaw_feishu_source'
         if value.startswith('tools/packaging/wheel-notices/'):
             return None if value in {
                 'tools/packaging/wheel-notices/sentencepiece-LICENSE.txt',
@@ -131,7 +139,7 @@ def ownership_error(value):
                 'docs/examples/pets/naidragon-embed.js',
             } else 'unknown_example_owner'
         return None if value in {'docs/README.md', 'docs/architecture/architecture.md',
-                                'docs/architecture/workbench-contract.md', 'docs/guides/usage.md',
+                                'docs/guides/usage.md',
                                 'docs/guides/integrations.md', 'docs/guides/windows.md',
                                 'docs/guides/development-files.md',
                                 'docs/guides/EMBEDDING.md', 'docs/guides/PETS_INTEGRATION.md'} else 'unknown_public_guide'

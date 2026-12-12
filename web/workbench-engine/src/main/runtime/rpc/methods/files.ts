@@ -6,11 +6,11 @@ import {
   remoteFileContentBudget
 } from './files-remote-content-budget'
 import { limitQuickOpenSearchReplyBySerializedBytes } from '../../../../shared/quick-open-transport-budget'
+import { FileWatch, WorktreeSelector } from '../../../../shared/rpc-contract/files-target-params'
 import {
-  FileOpen,
-  FileWatch,
-  WorktreeSelector
-} from '../../../../shared/rpc-contract/files-target-params'
+  MarkdownMapDocumentList,
+  MarkdownMapFileOpen
+} from '../../../../shared/rpc-contract/markdown-map-bound-read'
 import { FILE_TERMINAL_ARTIFACT_METHODS } from './files-terminal-artifact-methods'
 import {
   FilePathsExist,
@@ -92,9 +92,11 @@ export const FILE_METHODS = [
   defineMethod({
     name: 'files.read',
     permission: 'workspace',
-    params: FileOpen,
+    params: MarkdownMapFileOpen,
     handler: async (params, { runtime }) =>
-      runtime.readMobileFile(params.worktree, params.relativePath)
+      params.mapOwner
+        ? runtime.readMobileFile(params.worktree, params.relativePath, params.mapOwner)
+        : runtime.readMobileFile(params.worktree, params.relativePath)
   }),
   defineMethod({
     name: 'files.readDocPreview',
@@ -129,9 +131,16 @@ export const FILE_METHODS = [
   defineMethod({
     name: 'files.readPreview',
     permission: 'workspace',
-    params: FileOpen,
+    params: MarkdownMapFileOpen,
     handler: async (params, { runtime, clientKind, requestId }) => {
       const budget = remoteFileContentBudget(clientKind, requestId)
+      if (params.mapOwner)
+        return runtime.readFileExplorerPreview(
+          params.worktree,
+          params.relativePath,
+          budget,
+          params.mapOwner
+        )
       return budget === undefined
         ? runtime.readFileExplorerPreview(params.worktree, params.relativePath)
         : runtime.readFileExplorerPreview(params.worktree, params.relativePath, budget)
@@ -146,7 +155,8 @@ export const FILE_METHODS = [
         params.worktree,
         params.relativePath,
         params.offset,
-        params.length
+        params.length,
+        ...(params.mapOwner ? [params.mapOwner] : [])
       )
   }),
   defineMethod({
@@ -186,7 +196,7 @@ export const FILE_METHODS = [
           excludePattern: params.excludePattern,
           maxResults: params.maxResults
         },
-        { signal }
+        { signal, ...(params.mapOwner ? { mapOwner: params.mapOwner } : {}) }
       )
   }),
   defineMethod({
@@ -209,8 +219,11 @@ export const FILE_METHODS = [
   defineMethod({
     name: 'files.listMarkdownDocuments',
     permission: 'workspace',
-    params: WorktreeSelector,
-    handler: async (params, { runtime }) => runtime.listRuntimeMarkdownDocuments(params.worktree)
+    params: MarkdownMapDocumentList,
+    handler: async (params, { runtime }) =>
+      params.mapOwner
+        ? runtime.listRuntimeMarkdownDocuments(params.worktree, params.mapOwner)
+        : runtime.listRuntimeMarkdownDocuments(params.worktree)
   }),
   defineMethod({
     name: 'files.pathsExist',

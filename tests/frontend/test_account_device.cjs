@@ -6,14 +6,14 @@ const source = fs.readFileSync('web/workspace/account-device.js', 'utf8');
 const settle = async () => { for(let i=0;i<30;i++) await Promise.resolve(); };
 const response = (value,status=200) => ({status,ok:status>=200&&status<300,json:async()=>value});
 const session = extra => ({csrf:'synthetic-csrf',account:{sub:'member',name:'测试成员'},membership:'active',admin:false,device:null,...extra});
-function fixture(fetcher, {mode='remote',embedded=false,members=async()=>response({items:[],total:0,limit:25,offset:0}),accountSession=null}={}) {
+function fixture(fetcher, {mode='remote',embedded=false,desktop=false,members=async()=>response({items:[],total:0,limit:25,offset:0}),accountSession=null}={}) {
   const nodes=new Map(),calls=[],navigations=[],notices=[],portals=[],timers=new Map(),inactive=new Set();
   let sequence=0,focused=null,unmounted=false,localConfigured=true;
   function node(name,hidden=false) {
     const events=new Map();let ownText='';
     return {hidden,dataset:{},disabled:false,open:false,children:[],
       get textContent(){return ownText+this.children.map(child=>child.textContent||'').join('');},set textContent(value){ownText=String(value);this.children=[];},
-      append(...children){this.children.push(...children);},replaceChildren(...children){ownText='';this.children=children;},setAttribute(name,value){this[name]=value;},
+      append(...children){this.children.push(...children);},replaceChildren(...children){ownText='';this.children=children;},setAttribute(name,value){this[name]=value;},removeAttribute(name){delete this[name];},
       addEventListener(name,fn){if(!events.has(name))events.set(name,new Set());events.get(name).add(fn);},
       removeEventListener(name,fn){events.get(name)?.delete(fn);},
       emit(name,event={}){for(const fn of [...(events.get(name)||[])])fn({currentTarget:this,preventDefault(){},...event});},
@@ -24,8 +24,9 @@ function fixture(fetcher, {mode='remote',embedded=false,members=async()=>respons
   const context=embedded?{context:'synthetic',active:true,onInactive(fn){inactive.add(fn);return()=>inactive.delete(fn);},invalidate(){this.active=false;for(const fn of [...inactive])fn();inactive.clear();}}:null;
   const document=node('document'),windowEvents=node('window');document.createElement=tag=>node(tag);
   const window={document,CERemoteContext:context,addEventListener:(...args)=>windowEvents.addEventListener(...args),removeEventListener:(...args)=>windowEvents.removeEventListener(...args),localStorage:{setItem:(...args)=>notices.push(args)},location:{assign:url=>navigations.push(url)},setTimeout(fn){timers.set(++sequence,fn);return sequence;},clearTimeout(id){timers.delete(id);},fetch:async(path,options)=>{calls.push({path,options});if(path.startsWith('/remote/api/admin/members?')||path.startsWith('/api/desktop/account/members?'))return members(path,options);if(path==='/api/desktop/account/status')return response(accountSession?accountSession():{configured:localConfigured,state:'signed_out'});const result=await fetcher(path,options);if(path==='/api/desktop/remote/status')localConfigured=(await result.json()).configured!==false;return result;}};
-  vm.runInNewContext(source,{window,AbortController,FormData});
-  const dispose=window.StudioAccountDevice.mount(container,{mode,returnHash:'#projects',onPortal:value=>portals.push(value)});
+  container.closest=()=>desktop ? {} : null;
+  vm.runInNewContext(source,{window,AbortController,FormData,URL});
+  const dispose=window.StudioAccountDevice.mount(container,{mode,returnHash:desktop?undefined:'#projects',onPortal:value=>portals.push(value)});
   return {calls,navigations,notices,portals,timers,context,dispose,window,windowEvents,visibility(hidden){document.hidden=hidden;document.emit('visibilitychange');},focusWindow(){windowEvents.emit('focus');},get:name=>nodes.get('node:'+name),button:name=>nodes.get('action:'+name),click(name){nodes.get('action:'+name).emit('click');},get focused(){return focused;},get unmounted(){return unmounted;},async tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn();await settle();}};
 }
 test('raw independent 401 never parses JSON and exposes only login',async()=>{
@@ -128,6 +129,26 @@ test('refresh disables guarded controls until both local reads finish and restor
   accountRelease({configured:true,state:'signed_in',account:{sub:'member'},membership:'active'}); await settle();
   assert.equal(f.get('refresh-controls').disabled,false); assert.equal(f.button('refresh').disabled,false); assert.equal(f.get('refreshing').hidden,true); assert.equal(f.button('authorize').disabled,false);
   delayed=false; f.click('authorize'); await settle(); assert.equal(f.calls.filter(c=>c.path==='/api/desktop/remote/authorize').length,1); f.dispose();
+});
+
+test('background polling retains controls and refresh feedback while applying new device state',async()=>{
+  for(const mode of ['local','remote']) {
+    let release, delayed=false;
+    const f=fixture(path=>path==='/api/bootstrap'?response({csrf_token:'local'}):delayed?new Promise(resolve=>release=resolve):response(mode==='local'?{state:'online',configured:true}:session({device:{device_id:'test-device',state:'online'}})),{mode});
+    await settle();
+    delayed=true; await f.tick(); await settle();
+    assert.equal(f.get('refresh-controls').disabled,false);
+    assert.equal(f.get('revoke-refresh-controls').disabled,false);
+    assert.equal(f.button('refresh').disabled,false);
+    assert.equal(f.get('refreshing').hidden,true);
+    const reads=f.calls.length; await f.tick(); assert.equal(f.calls.length,reads);
+    delayed=false;
+    release(response(mode==='local'?{state:'offline',configured:true}:session({device:{device_id:'test-device',state:'offline'}})));
+    await settle();
+    assert.equal(f.get('device-state').textContent,'离线');
+    assert.equal(f.get('refreshing').hidden,true);
+    f.dispose();
+  }
 });
 
 test('failed refresh releases controls while retaining explicit error',async()=>{
@@ -345,8 +366,139 @@ test('local authorization links prefer complete URLs and keep confirmation codes
 });
 
 test('computer authorization failures offer recovery without confirming or rebinding',async()=>{
-  for(const [code,message] of [['expired_token',/过期/],['remote_membership_required',/邀请码/],['device_already_bound',/另一台电脑/],['remote_authorization_required',/重新连接/],['remote_identity_changed',/核对账号/],['account_login_required',/先登录/]]) {
+  for(const [code,message] of [['expired_token',/过期/],['remote_membership_required',/管理员/],['remote_disconnect_required',/先撤销.*本地项目.*保留/],['device_already_bound',/^账号已绑定电脑。$/],['remote_authorization_required',/重新连接/],['remote_identity_changed',/核对账号/],['account_login_required',/先登录/]]) {
     const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:{configured:true,state:'unbound',code}),{mode:'local'});await settle();
     assert.match(f.get('device-error').textContent,message);assert.equal(f.calls.some(call=>call.options.method==='POST'),false);f.dispose();
   }
+});
+
+test('confirmation conflict immediately offers the configured binding page without revocation',async()=>{
+  const f=fixture(path=>path==='/api/bootstrap'?response({csrf_token:'local'}):path.endsWith('/status')?response({configured:true,state:'awaiting_local_confirmation',account:{sub:'member'},portal_url:'https://account.example.test/remote'}):response({reason:'device_already_bound'},409),{mode:'local',desktop:true});
+  await settle();f.click('confirm');await settle();
+  assert.equal(f.get('device-error').textContent,'账号已绑定电脑。');assert.equal(f.get('status').textContent,'');
+  assert.equal(f.get('binding').hidden,false);assert.equal(f.get('binding').href,'https://account.example.test/remote');
+  assert.equal(f.button('authorize').hidden,true);assert.equal(f.button('confirm').hidden,true);assert.equal(f.get('open').hidden,true);
+  assert.equal(f.calls.filter(call=>call.path==='/api/desktop/remote/status').length,1);
+  assert.deepEqual(f.calls.filter(call=>call.options.method==='POST').map(call=>call.path),['/api/desktop/remote/confirm']);
+  f.dispose();
+});
+
+test('only a standalone desktop conflict replaces reconnect with a valid public binding link',async()=>{
+  const portal='https://account.example.test/remote';
+  for(const [desktop,code,url,linked] of [[true,'device_already_bound',portal,true],[false,'device_already_bound',portal,false],[true,'',portal,false],...['',undefined,'javascript:alert(1)','https://user:pass@example.test/remote','https://example.test/other','https://example.test/remote?next=bad','https://example.test/remote#bad','http://localhost/remote','http://127.0.0.1/remote','http://[::1]/remote','/remote'].map(url=>[true,'device_already_bound',url,false])]) {
+    const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:{configured:true,state:'unbound',code,portal_url:url}),{mode:'local',desktop});await settle();
+    assert.equal(f.get('binding').hidden,!linked);assert.equal(f.button('authorize').hidden,linked);
+    assert.equal(f.get('open').hidden,!desktop||linked);
+    if(linked)assert.equal(f.get('binding').href,portal);else assert.equal(f.get('binding').href,undefined);
+    assert.equal(f.calls.some(call=>call.options.method==='POST'),false);f.dispose();
+  }
+});
+
+test('refresh retires the binding conflict link and restores navigation and login without stale errors',async()=>{
+  let current={configured:true,state:'unbound',code:'device_already_bound',portal_url:'https://account.example.test/remote'};
+  const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:current),{mode:'local',desktop:true});await settle();
+  for(const state of ['unbound','authorizing','awaiting_local_confirmation','online','offline','revoked']) {
+    current={configured:true,state};f.click('refresh');await settle();
+    assert.equal(f.get('binding').hidden,true);assert.equal(f.get('binding').href,undefined);assert.equal(f.get('device-error').textContent,'');
+    assert.equal(f.get('open').hidden,false);assert.equal(f.button('account-authorize').hidden,false);
+    assert.equal(f.button('authorize').hidden,state==='awaiting_local_confirmation');
+  }
+  const html=fs.readFileSync('web/workspace/desktop.html','utf8');assert.match(html,/<a href="\/studio" aria-label="返回工作台" title="返回工作台">/);
+  assert.match(source,/data-node="binding" target="_blank" rel="noopener noreferrer"/);
+  f.dispose();
+});
+
+const creationPage = items => ({...directoryPage(items || []),account_creation_available:true});
+const createdMember = membership => ({account:{sub:'created-sub',name:'new.member',enabled:true},created:true,membership});
+test('only an administrator with explicit creation capability can submit an account',async()=>{
+  for(const [admin,capability] of [[false,true],[true,false],[true,undefined],[true,true]]){
+    const f=fixture(()=>response(session({admin})),{members:()=>response({...directoryPage([]),account_creation_available:capability})});await settle();
+    assert.ok(f.get('member-create'));assert.equal(f.get('member-create').hidden,!(admin&&capability===true));
+    if(!admin||capability!==true){f.get('member-username').value='new.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();assert.equal(f.calls.some(c=>c.options.method==='POST'),false);}f.dispose();
+  }
+});
+
+test('remote and local creation send one protected POST without trimming the password',async()=>{
+  for(const mode of ['remote','local']){
+    let finish,memberReads=0;
+    const f=fixture(path=>path==='/api/bootstrap'?response({csrf_token:'local'}):path.endsWith('/session')?response(session({admin:true})):path.endsWith('/status')?response({configured:true,state:'unbound'}):new Promise(resolve=>finish=resolve),{mode,accountSession:()=>({configured:true,state:'signed_in',account:{sub:'owner'},membership:'active',admin:true}),members:()=>{memberReads++;return response(creationPage());}});await settle();
+    f.get('member-username').value='new.member';f.get('member-password').value='  Synthetic password  ';f.get('member-create').emit('submit');f.get('member-create').emit('submit');
+    const writes=f.calls.filter(c=>c.options.method==='POST');assert.equal(writes.length,1);assert.equal(writes[0].path,mode==='remote'?'/remote/api/admin/members':'/api/desktop/account/create-member');
+    assert.deepEqual(JSON.parse(writes[0].options.body),{username:'new.member',password:'  Synthetic password  '});assert.equal(writes[0].options.headers[mode==='remote'?'X-CE-CSRF':'X-Session-CSRF'],mode==='remote'?'synthetic-csrf':'local');
+    assert.equal(f.button('member-create').disabled,true);finish(response(createdMember('active'),201));await settle();assert.equal(f.get('member-password').value,'');assert.match(f.get('member-create-status').textContent,/已创建.*已开通/);assert.equal(memberReads,2);assert.equal(f.notices.length,0);f.dispose();
+  }
+});
+
+test('partial creation retries activation by subject alone and directory recovery excludes disabled and admin users',async()=>{
+  let writes=0;const inactive={...directoryMember(0),admin:false,membership:'inactive',account:{sub:'inactive-sub',name:'Inactive',enabled:true}};
+  const f=fixture((path)=>path.endsWith('/session')?response(session({admin:true})):response(++writes===1?createdMember('activation_unconfirmed'):{account:createdMember('active').account,membership:'active'},202),{members:()=>response(creationPage([inactive,{...inactive,admin:true},{...inactive,membership:'disabled'},{...inactive,account:{...inactive.account,enabled:false}}]))});await settle();
+  f.get('member-username').value='new.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();assert.match(f.get('member-create-status').textContent,/账号已创建.*开通未确认/);assert.equal(f.button('member-retry').hidden,false);
+  f.click('member-retry');await settle();let calls=f.calls.filter(c=>c.options.method==='POST');assert.equal(calls[1].path,'/remote/api/admin/members/activate');assert.deepEqual(JSON.parse(calls[1].options.body),{sub:'created-sub'});assert.equal(f.button('member-retry').hidden,true);
+  const rows=f.get('members-list').children;assert.equal(rows[0].children[2].children.length,2);for(const row of rows.slice(1))assert.equal(row.children[2].children.length,1);
+  f.window.fetch=async(path,options)=>{f.calls.push({path,options});return response({account:{...inactive.account},membership:'active'});};rows[0].children[2].children[1].emit('click');await settle();calls=f.calls.filter(c=>c.options.method==='POST');assert.deepEqual(JSON.parse(calls.at(-1).options.body),{sub:'inactive-sub'});f.dispose();
+});
+
+test('creation rejects short passwords and unknown results require checking members instead of automatic retry',async()=>{
+  for(const code of ['username_exists','account_input_rejected','account_creation_unknown','account_creation_unavailable','account_not_found','account_lookup_unavailable']){
+    const f=fixture(path=>path.endsWith('/session')?response(session({admin:true})):response({error:code},503),{members:()=>response(creationPage())});await settle();
+    f.get('member-username').value='new.member';f.get('member-password').value='short';f.get('member-create').emit('submit');await settle();assert.equal(f.calls.some(c=>c.options.method==='POST'),false);
+    f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);assert.equal(f.get('member-password').value,'');assert.equal(f.get('member-create-status').dataset.tone,'error');if(code==='account_creation_unknown')assert.match(f.get('member-create-status').textContent,/先刷新成员.*勿重复/);f.dispose();
+  }
+});
+
+test('creation secrets and late replies retire on identity, CSRF, role, visibility, forbidden response or disposal',async()=>{
+  for(const change of ['identity','csrf','role','hidden','403','dispose']){
+    let current=session({admin:true}),finish;const f=fixture(path=>path.endsWith('/session')?response(current):new Promise(resolve=>finish=resolve),{members:()=>response(creationPage())});await settle();
+    f.get('member-username').value='new.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');
+    if(change==='dispose')f.dispose();else if(change==='hidden')f.visibility(true);else if(change!=='403'){current=session(change==='identity'?{admin:true,account:{sub:'other'}}:change==='csrf'?{admin:true,csrf:'other'}:{admin:false});f.click('refresh');await settle();}
+    finish(change==='403'?response({error:'admin_required'},403):response(createdMember('activation_unconfirmed'),202));await settle();assert.equal(f.get('member-password').value,'');assert.equal(f.button('member-retry').hidden,true);assert.doesNotMatch(f.get('member-create-status').textContent,/账号已创建/);f.dispose();
+  }
+});
+
+test('the real creation form has accessible password controls and a valid browser username pattern',async t=>{
+  const path=require('node:path'),{pathToFileURL}=require('node:url');
+  const {Window}=await import(pathToFileURL(path.resolve('web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  for(const width of [390,1280]){
+  const w=new Window({url:'https://example.test/remote'});w.happyDOM.setViewport({width,height:844});t.after(()=>{w.happyDOM.abort();w.close();});w.document.write('<main></main>');
+  const style=w.document.createElement('style');style.textContent=fs.readFileSync('web/workspace/remote-account.css','utf8');w.document.head.append(style);
+  w.fetch=async path=>response(path.startsWith('/remote/api/admin/members?')?creationPage():session({admin:true}));w.eval(source);
+  const root=w.document.querySelector('main'),dispose=w.StudioAccountDevice.mount(root,{mode:'remote'});t.after(dispose);
+  for(let i=0;i<8;i++)await new Promise(resolve=>setImmediate(resolve));
+  const password=root.querySelector('[data-node="member-password"]'),username=root.querySelector('[data-node="member-username"]');
+  assert.equal(password.type,'password');assert.equal(password.autocomplete,'new-password');assert.equal(password.minLength,12);assert.match(password.closest('label').textContent,/密码/);
+  assert.equal(new RegExp(username.getAttribute('pattern'),'v').test('new.member-1'),true);assert.equal(root.querySelector('[data-node="member-create-status"]').getAttribute('aria-live'),'polite');
+  const columns=w.getComputedStyle(root.querySelector('.ce-account-member-fields')).gridTemplateColumns;assert.equal(columns,width===390?'minmax(0,1fr)':'repeat(2,minmax(0,1fr))');assert.equal(w.getComputedStyle(password).minHeight,width===390?'44px':'36px');
+  }
+});
+
+test('local partial activation sends only the subject and stale directory controls cannot write after role replacement',async()=>{
+  let current={configured:true,state:'signed_in',account:{sub:'owner'},membership:'active',admin:true},writes=0;
+  const inactive={...directoryMember(0),admin:false,membership:'inactive',account:{sub:'inactive-sub',name:'Inactive',enabled:true}};
+  const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:path.endsWith('/status')?{configured:true,state:'unbound'}:++writes===1?createdMember('activation_unconfirmed'):{account:createdMember('active').account,membership:'active'}),{mode:'local',accountSession:()=>current,members:()=>response(creationPage([inactive]))});await settle();
+  f.get('member-username').value='new.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();f.click('member-retry');await settle();
+  const calls=f.calls.filter(c=>c.options.method==='POST');assert.equal(calls[1].path,'/api/desktop/account/activate-member');assert.deepEqual(JSON.parse(calls[1].options.body),{sub:'created-sub'});assert.equal(calls[1].options.headers['X-Session-Client'],'panel');
+  const stale=f.get('members-list').children[0].children[2].children[1];current={...current,admin:false};f.click('refresh');await settle();current={...current,admin:true,account:{sub:'other-owner'}};f.click('refresh');await settle();stale.emit('click');await settle();assert.equal(f.calls.filter(c=>c.options.method==='POST').length,2);f.dispose();
+});
+
+test('a dropped create response never retries and a directory capability loss clears the password',async()=>{
+  let available=true;const f=fixture(path=>{if(path.endsWith('/session'))return response(session({admin:true}));throw new TypeError('synthetic network failure');},{members:()=>response({...directoryPage([]),account_creation_available:available})});await settle();
+  f.get('member-username').value='new.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();assert.match(f.get('member-create-status').textContent,/先刷新成员.*勿重复/);assert.equal(f.calls.filter(c=>c.options.method==='POST').length,1);
+  f.get('member-password').value='Replacement-password';available=false;f.click('refresh');await settle();assert.equal(f.get('member-create').hidden,true);assert.equal(f.get('member-password').value,'');f.dispose();
+});
+
+test('an unsent password is cleared when the administrator view loses its identity or visibility',async()=>{
+  for(const change of ['identity','csrf','role','hidden','focus','401','dispose']){
+    let current=session({admin:true}),expired=false;const f=fixture(()=>response(current,expired?401:200),{members:()=>response(creationPage())});await settle();f.get('member-password').value='Unsent-synthetic-password';
+    if(change==='dispose')f.dispose();else if(change==='hidden')f.visibility(true);else if(change==='focus')f.focusWindow();else{if(change==='401')expired=true;else current=session(change==='identity'?{admin:true,account:{sub:'other'}}:change==='csrf'?{admin:true,csrf:'other'}:{admin:false});f.click('refresh');}
+    await settle();assert.equal(f.get('member-password').value,'');assert.equal(f.calls.some(c=>c.options.method==='POST'),false);f.dispose();
+  }
+});
+
+test('a new creation attempt retires the previous account activation target',async()=>{
+  let writes=0;
+  const f=fixture(path=>path.endsWith('/session')?response(session({admin:true})):++writes===1?response(createdMember('activation_unconfirmed'),202):response({error:'username_exists'},409),{members:()=>response(creationPage())});
+  await settle();f.get('member-username').value='first.member';f.get('member-password').value='Synthetic-password';f.get('member-create').emit('submit');await settle();
+  assert.equal(f.button('member-retry').hidden,false);const partialLabel=f.button('member-retry').textContent;
+  f.get('member-username').value='second.member';f.get('member-password').value='Another-synthetic-password';f.get('member-create').emit('submit');await settle();
+  assert.equal(f.button('member-retry').hidden,true);f.click('member-retry');await settle();assert.equal(f.calls.filter(call=>call.options.method==='POST').length,2);assert.match(partialLabel,/new\.member/);f.dispose();
 });

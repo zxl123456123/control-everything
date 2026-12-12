@@ -10,7 +10,7 @@ import socket
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from control_everything.workspace import news_article as content
 from importlib.util import find_spec
@@ -77,6 +77,69 @@ class ArticleTests(unittest.TestCase):
 
     def test_text_only_article_has_no_invented_images(self):
         self.assertEqual(content.extract_images(self.image_html(''), 'https://blog.google/article'), [])
+
+    def test_cover_urls_exclude_shared_brand_images_and_limit_infoq_cdn(self):
+        qbitai = 'https://www.qbitai.com/article'
+        for image in ('/images/qbitai-logo-1.png', '/qbitai_icon.png', '/image%2Dlogo.png'):
+            self.assertIsNone(content.cover_image_url(image, qbitai))
+        self.assertEqual(content.cover_image_url('/images/article.png', qbitai),
+                         'https://www.qbitai.com/images/article.png')
+        infoq = 'https://www.infoq.cn/article'
+        path = '/resource/image/12/ab/' + 'a' * 32 + '.jpg'
+        cdn = 'https://static001.infoq.cn' + path
+        self.assertEqual(content.cover_image_url(cdn, infoq), cdn)
+        self.assertIsNone(content._image_url(cdn, infoq))
+        for image in ('https://static002.infoq.cn' + path, 'https://static001.infoq.cn' + path + '/extra',
+                      cdn.replace('/ab/', '/xx/'), cdn.removesuffix('.jpg') + '.png', cdn + '#image'):
+            with self.subTest(image=image):
+                self.assertIsNone(content.cover_image_url(image, infoq))
+        for original in (qbitai, 'https://www.infoq.cn:444/article', 'https://other.example/article'):
+            with self.subTest(original=original):
+                self.assertIsNone(content.cover_image_url(cdn, original))
+
+    def test_article_cover_prefers_head_metadata_and_falls_back_after_invalid_og(self):
+        url = 'https://www.qbitai.com/publication'
+        data = (b'<html><head><meta property="og:image" content="/qbitai-logo-1.png">'
+                b'<meta name="twitter:image" content="/publication.png"></head>'
+                b'<body><meta property="og:image" content="/unrelated.png"><p>Short excerpt.</p></body></html>')
+        self.assertEqual(content.article_cover(data, url), 'https://www.qbitai.com/publication.png')
+        self.assertEqual(content.article_cover(data.replace(b'/qbitai-logo-1.png', b'/og-publication.png'), url),
+                         'https://www.qbitai.com/og-publication.png')
+
+    def test_head_cover_survives_insufficient_text_and_is_reused_during_summary_cooldown(self):
+        data = item('aiera', 'https://aiera.com.cn/article')
+        html = (b'<html><head><meta property="og:image" content="/publication.jpg"></head>'
+                b'<body><article><p>Short source teaser.</p></article></body></html>')
+        with tempfile.TemporaryDirectory() as directory, patch.object(content, '_fetch_html',
+                return_value=(html, data['url'])) as fetch:
+            result = load_cached(data, directory)
+            self.assertEqual(result['content_kind'], 'summary')
+            self.assertEqual(result['reason'], 'extraction_insufficient')
+            self.assertEqual(result['blocks'], [{'type': 'p', 'text': data['summary']}])
+            self.assertEqual(result['images'], [{'url': 'https://aiera.com.cn/publication.jpg',
+                                                'alt': '', 'caption': '', 'kind': 'cover'}])
+            self.assertEqual(load_cached(data, directory), result)
+            fetch.assert_called_once_with(data['url'], 'aiera.com.cn')
+
+    def test_full_text_legacy_cache_extracts_head_cover_without_changing_body(self):
+        data = item('qbitai', 'https://www.qbitai.com/article')
+        saved = {'id': data['id'], 'source_url': data['url'], 'content_kind': 'full_text', 'reason': None,
+                 'blocks': [{'type': 'p', 'text': 'Publisher body from the older version.'}],
+                 'images_version': 1, 'images': [], 'fetched_at': data['fetched_at']}
+        html = (b'<html><head><meta property="og:image" content="/article.jpg"></head>'
+                b'<body><article><p>Stored document body.</p></article></body></html>')
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory) / (data['id'] + '.json')
+            cache.write_text(json.dumps(saved), encoding='utf-8')
+            cache.with_suffix('.html').write_bytes(html)
+            with patch.object(content, '_fetch_html') as fetch:
+                updated = load_cached(data, directory)
+            fetch.assert_not_called()
+            self.assertEqual(updated['blocks'], saved['blocks'])
+            self.assertEqual(updated['fetched_at'], saved['fetched_at'])
+            self.assertEqual(updated['images'][0]['url'], 'https://www.qbitai.com/article.jpg')
+            self.assertEqual(json.loads(cache.read_text(encoding='utf-8'))['images_version'],
+                             content.IMAGE_EXTRACTION_VERSION)
 
     def test_images_do_not_promote_insufficient_text_to_full_article(self):
         data = item('google_ai', 'https://blog.google/article')
@@ -210,6 +273,26 @@ class ArticleTests(unittest.TestCase):
         connection = type('Connection', (), {'sock': None})()
         with self.assertRaises(TimeoutError):
             content._read_response(response, connection, time.monotonic() - 1)
+
+    def test_explicit_deadline_expires_before_starting_a_connection(self):
+        with patch.object(content, '_PinnedHTTPSConnection') as connection, self.assertRaises(TimeoutError):
+            content._fetch_html('https://blog.google/article', 'blog.google', deadline=time.monotonic() - 1)
+        connection.assert_not_called()
+
+    def test_tls_uses_remaining_connect_budget(self):
+        clock = [0.0]
+        transport = Mock()
+        transport.connect.side_effect = lambda _: clock.__setitem__(0, 0.75)
+        tls = Mock()
+        address = (socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, '', ('192.0.2.1', 443))
+        connection = content._PinnedHTTPSConnection('blog.google', timeout=4, context=tls, deadline=1.0)
+        with patch.object(content.time, 'monotonic', side_effect=lambda: clock[0]), \
+             patch.object(content, '_public_addresses', return_value=[address]) as resolve, \
+             patch.object(content.socket, 'socket', return_value=transport):
+            connection.connect()
+        resolve.assert_called_once_with('blog.google', 1.0)
+        self.assertEqual([call.args[0] for call in transport.settimeout.call_args_list], [1.0, 0.25])
+        tls.wrap_socket.assert_called_once_with(transport, server_hostname='blog.google')
 
     def test_rejects_oversize_html(self):
         with self.assertRaisesRegex(ValueError, 'oversize'):
