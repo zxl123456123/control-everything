@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { projectRoute, readPlatformRoute } from './platform-route'
+import { isNativeGlobalSettings, projectRoute, readPlatformRoute } from './platform-route'
 
 describe('platform page routes', () => {
   const read = (hash: string, search = '') => readPlatformRoute({ hash, search })
   it('keeps news inside Studio independently of a legacy project query', () => {
     expect(read('#news', '?project_id=p-one')).toEqual({ view: 'news', id: '', tab: '' })
+  })
+  it('routes member management to Studio and keeps development settings native', () => {
+    expect(isNativeGlobalSettings(read('#settings/members'))).toBe(false)
+    expect(isNativeGlobalSettings(read('#settings/development'))).toBe(true)
   })
   it('opens all account aliases independently of a legacy project query', () => {
     for (const hash of ['#mobile', '#settings/mobile', '#settings/account']) {

@@ -18,6 +18,7 @@ function fixture(fetcher, {mode='remote',embedded=false,desktop=false,members=as
       removeEventListener(name,fn){events.get(name)?.delete(fn);},
       emit(name,event={}){for(const fn of [...(events.get(name)||[])])fn({currentTarget:this,preventDefault(){},...event});},
       focus(){focused=name;},showModal(){this.open=true;},close(){this.open=false;this.emit('close');},
+      countListeners(type){return events.get(type)?.size || 0;},
       get listenerCount(){return [...events.values()].reduce((a,b)=>a+b.size,0);}};
   }
   const container={set innerHTML(value){for(const tag of value.matchAll(/<[^>]*data-(node|action)="([^"]+)"[^>]*>/g)){nodes.set(tag[1]+':'+tag[2],node(tag[2],/\bhidden\b/.test(tag[0])));}},querySelector(selector){const m=selector.match(/data-(node|action)="([^"]+)"/);return nodes.get(m[1]+':'+m[2]);},replaceChildren(){unmounted=true;}};
@@ -35,6 +36,223 @@ test('raw independent 401 never parses JSON and exposes only login',async()=>{
   for(const name of ['activation','invitations','revoke-area','open'])assert.equal(f.get(name).hidden,true);
   assert.match(f.get('status').textContent,/请登录/);assert.equal(f.navigations.length,0);f.dispose();
 });
+test('standalone login stays in the original tab until a signed-in session expires',async t=>{
+  let current = null;
+  const f = fixture(() => current ? response(current) : response({},401));
+  t.after(f.dispose);
+  await settle();
+  const login = f.get('login-link');
+  assert.equal(login.textContent,'登录账号');
+  assert.notEqual(login.target,'_blank');
+
+  current = session();
+  f.focusWindow();
+  await settle();
+  assert.equal(f.get('login').hidden,true);
+  current = null;
+  f.click('refresh');
+  await settle();
+  const noticesAfterExpiry = f.notices.length;
+  f.focusWindow();
+  await settle();
+  assert.match(f.get('status').textContent,/登录已过期/);
+  assert.equal(f.get('login').hidden,false);
+  assert.equal(login.textContent,'重新登录');
+  assert.equal(login.target,'_blank');
+  assert.equal(f.notices.length,noticesAfterExpiry);
+  assert.deepEqual(f.navigations,[]);
+});
+
+test('standalone focus recovery adopts the new account and ignores the old administrator write',async t=>{
+  let current = session({admin:true}), finishCreation;
+  const f = fixture(path=>{
+    if (path==='/remote/api/session') return current ? response(current) : response({},401);
+    if (path==='/remote/api/admin/members') return new Promise(resolve=>{finishCreation=resolve;});
+    if (path==='/remote/api/logout') return response({logout_url:'/oauth2/sign_out'});
+    throw Error('unexpected request '+path);
+  },{members:()=>response(creationPage([directoryMember(0)]))});
+  t.after(f.dispose);
+  await settle();
+  assert.equal(f.get('members-list').children.length,1);
+  f.get('member-username').value='new.member';
+  f.get('member-password').value='Synthetic-password';
+  f.get('member-create').emit('submit');
+  await settle();
+  assert.equal(typeof finishCreation,'function');
+  current=null;
+  f.click('refresh');
+  await settle();
+  assert.match(f.get('status').textContent,/登录已过期/);
+  assert.equal(f.get('member-username').value,'');
+  assert.equal(f.get('member-password').value,'');
+  assert.equal(f.get('member-create-status').textContent,'');
+  assert.equal(f.get('members-list').children.length,0);
+
+  current=session({account:{sub:'new-member',name:'新成员'},csrf:'new-session-csrf'});
+  f.focusWindow();
+  await settle();
+  finishCreation(response({},401));
+  await settle();
+  assert.equal(f.get('login').hidden,true);
+  assert.equal(f.get('account').textContent,'新成员');
+  assert.equal(f.get('member-create').hidden,true);
+  assert.equal(f.get('invitations').hidden,true);
+  assert.equal(f.get('members-list').children.length,0);
+  assert.equal(f.get('member-create-status').textContent,'');
+  assert.deepEqual(f.navigations,[]);
+  f.click('logout');
+  await settle();
+  const writes=f.calls.filter(call=>call.options.method==='POST');
+  assert.deepEqual(writes.map(call=>[call.path,call.options.headers['X-CE-CSRF']]),[
+    ['/remote/api/admin/members','synthetic-csrf'],['/remote/api/logout','new-session-csrf']
+  ]);
+});
+
+test('member access disabled on an online remote device keeps only the available account actions',async t=>{
+  const device={device_id:'test-online',state:'online'};
+  let membership='active';
+  const f=fixture(()=>response(session({membership,device})));
+  t.after(f.dispose);
+  await settle();
+  assert.equal(f.get('open').hidden,false);
+  membership='disabled';
+  f.click('refresh');
+  await settle();
+  assert.equal(f.get('membership').textContent,'接入已停用');
+  assert.equal(f.get('activation').hidden,true);
+  assert.equal(f.get('open').hidden,true);
+  assert.equal(f.get('revoke-area').hidden,false);
+  assert.equal(f.button('logout').hidden,false);
+});
+
+test('member access disabled on the desktop hides enrollment and retains local navigation and revocation',async t=>{
+  let computerState='online';
+  const f=fixture(path=>response(path==='/api/bootstrap'
+    ? {csrf_token:'local'} : {configured:true,state:computerState}),{
+    mode:'local',desktop:true,
+    accountSession:()=>({configured:true,state:'signed_in',account:{sub:'member'},membership:'disabled'})
+  });
+  t.after(f.dispose);
+  for (const state of ['online','awaiting_local_confirmation']) {
+    computerState=state;
+    if (state!=='online') f.click('refresh');
+    await settle();
+    assert.equal(f.get('membership').textContent,'接入已停用');
+    assert.equal(f.get('activation').hidden,true);
+    assert.equal(f.get('local-actions').hidden || f.button('authorize').hidden,true);
+    assert.equal(f.get('local-actions').hidden || f.button('confirm').hidden,true);
+    assert.equal(f.get('open').hidden,false);
+    assert.equal(f.button('logout').hidden,false);
+    assert.equal(f.get('revoke-area').hidden,false);
+  }
+});
+
+test('standalone storage recovery resumes an expired visible tab once and only for the session key',async t=>{
+  let next=()=>response(session()),finish;
+  const f=fixture(()=>next());
+  t.after(f.dispose);
+  f.window.location.origin='https://example.test';
+  const storage=(key,newValue)=>f.windowEvents.emit('storage',{
+    key,newValue,storageArea:f.window.localStorage,url:'https://example.test/remote'
+  });
+  await settle();
+  next=()=>response({},401);
+  f.click('refresh');
+  await settle();
+  assert.equal(f.get('login-link').textContent,'重新登录');
+  const expiredReads=f.calls.length;
+  next=()=>new Promise(resolve=>{finish=resolve;});
+  storage('unrelated','unrelated-setting');
+  await settle();
+  assert.equal(f.calls.length,expiredReads);
+  storage('ce.remote.session-change','first-change');
+  storage('ce.remote.session-change','second-change');
+  await settle();
+  assert.equal(f.calls.length,expiredReads+1);
+  finish(response(session({account:{sub:'replacement',name:'新成员'},csrf:'new-csrf'})));
+  await settle();
+  assert.equal(f.get('account').textContent,'新成员');
+  assert.equal(f.get('login').hidden,true);
+  assert.equal(f.calls.length,expiredReads+1);
+  f.dispose();
+  storage('ce.remote.session-change','change-after-disposal');
+  await settle();
+  assert.equal(f.calls.length,expiredReads+1);
+});
+
+test('standalone storage recovery waits for visibility and ignores the first anonymous visit',async t=>{
+  let current=null;
+  const f=fixture(()=>current ? response(current) : response({},401));
+  t.after(f.dispose);
+  f.window.location.origin='https://example.test';
+  const broadcast=()=>f.windowEvents.emit('storage',{key:'ce.remote.session-change',
+    newValue:'synthetic-notice',storageArea:f.window.localStorage,url:'https://example.test/remote'});
+  await settle();
+  const anonymousReads=f.calls.length;
+  broadcast();
+  await settle();
+  assert.equal(f.calls.length,anonymousReads);
+  current=session();
+  f.focusWindow();
+  await settle();
+  current=null;
+  f.click('refresh');
+  await settle();
+  f.visibility(true);
+  current=session({account:{sub:'replacement',name:'新成员'},csrf:'new-csrf'});
+  const hiddenReads=f.calls.length;
+  broadcast();
+  await settle();
+  assert.equal(f.calls.length,hiddenReads);
+  assert.equal(f.get('account').textContent,'');
+  f.visibility(false);
+  await settle();
+  assert.equal(f.get('account').textContent,'新成员');
+  assert.equal(f.get('login').hidden,true);
+  assert.equal(f.calls.length,hiddenReads+1);
+});
+
+test('standalone storage recovery resumes the original tab when the callback reuses the Hub session',async t=>{
+  const key='ce.remote.relogin-pending';
+  const sameSession=session({session_changed:false});
+  let authenticated=true, pending=null;
+  const original=fixture(()=>authenticated ? response(sameSession) : response({},401));
+  t.after(original.dispose);
+  await settle();
+  authenticated=false;
+  original.click('refresh');
+  await settle();
+  const storage=original.window.localStorage;
+  function broadcast(area,oldValue,newValue) {
+    original.windowEvents.emit('storage',{key,oldValue,newValue,storageArea:area,url:'https://example.test/remote'});
+  }
+  storage.setItem=(name,value)=>{if (name===key) pending=value;};
+  original.get('login-link').emit('click');
+  assert.equal(pending,'1');
+  const before=original.calls.length;
+  broadcast(storage,null,'1');
+  broadcast(storage,'unrelated',null);
+  broadcast({},'1',null);
+  await settle();
+  assert.equal(original.calls.length,before);
+
+  authenticated=true;
+  const callback=fixture(()=>response(sameSession));
+  t.after(callback.dispose);
+  callback.window.localStorage.removeItem=name=>{
+    if (name!==key || pending===null) return;
+    const old=pending;
+    pending=null;
+    broadcast(storage,old,null);
+  };
+  await settle();
+  assert.equal(pending,null);
+  assert.equal(callback.get('account').textContent,'测试成员');
+  assert.deepEqual(original.calls.slice(before).map(call=>call.path),['/remote/api/session']);
+  assert.equal(original.get('account').textContent,'测试成员');
+  assert.equal(original.get('login').hidden,true);
+});
+
 test('unconfigured local account can save service addresses with CSRF and asks for restart',async()=>{
   const f=fixture((path,options)=>response(path==='/api/bootstrap'?{csrf_token:'local'}:path==='/api/desktop/account/configure'?{saved:true,restart_required:true}:{configured:false,state:'unbound'}),{mode:'local'});
   await settle(); assert.equal(f.get('service-config').hidden,false);
@@ -287,7 +505,7 @@ test('directory and invitation replies from before concealment cannot repopulate
 test('focus clears the directory before serial reauthorization and disposal removes the lifecycle listeners',async()=>{
   let reads=0,finish;const f=fixture(()=>++reads===1?response(session({admin:true})):new Promise(resolve=>finish=resolve),{members:()=>response(directoryPage([directoryMember(0)]))});await settle();assert.equal(f.get('members-list').children.length,1);
   f.focusWindow();f.focusWindow();assert.equal(f.get('members-list').children.length,0);assert.equal(f.get('invitations').hidden,true);assert.equal(reads,2);
-  finish(response(session({admin:false})));await settle();assert.equal(f.get('members-list').children.length,0);assert.equal(f.get('invitations').hidden,true);assert.equal(f.window.document.listenerCount,1);assert.equal(f.windowEvents.listenerCount,1);
+  finish(response(session({admin:false})));await settle();assert.equal(f.get('members-list').children.length,0);assert.equal(f.get('invitations').hidden,true);assert.equal(f.window.document.listenerCount,1);assert.equal(f.windowEvents.countListeners('focus'),1);
   f.dispose();assert.equal(f.window.document.listenerCount,0);assert.equal(f.windowEvents.listenerCount,0);const calls=f.calls.length;f.focusWindow();f.visibility(false);await settle();assert.equal(f.calls.length,calls);
 });
 test('local admin members are inline, scoped to the signed-in account and cleared on role loss',async()=>{

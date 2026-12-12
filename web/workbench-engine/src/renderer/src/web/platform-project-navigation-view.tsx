@@ -15,7 +15,7 @@ import {
   createPlatformProjectNavigator
 } from './platform-project-navigation'
 import type { PlatformProject } from './platform-studio-surface'
-import { projectRoute, readPlatformRoute } from './platform-route'
+import { isNativeGlobalSettings, projectRoute, readPlatformRoute } from './platform-route'
 import { getProjectHostSetupProjectionFromState } from '../store/project-host-setup-selector'
 import { resolvePlatformProjectSettingsScope } from './platform-settings-navigation'
 import type { SettingsPresentationScope } from '../lib/settings-navigation-types'
@@ -208,7 +208,7 @@ export default function PlatformNavigation({
       if (!settingsScope) return
       const next = readPlatformRoute({ hash: (event as CustomEvent<{ to: string }>).detail.to, search: '' })
       const staysNative = (next.view === 'project' && next.tab === 'settings') ||
-        (next.view === 'settings' && !['appearance', 'account', 'sources'].includes(next.tab))
+        isNativeGlobalSettings(next)
       if (!staysNative && useAppStore.getState().activeView === 'settings')
         useAppStore.getState().closeSettingsPage()
     }

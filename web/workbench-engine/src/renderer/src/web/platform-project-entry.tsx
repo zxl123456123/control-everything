@@ -17,7 +17,7 @@ import PlatformStudioSurface, {
   type PlatformProject,
   type PlatformProjectsListener
 } from './platform-studio-surface'
-import { readPlatformRoute, projectRoute } from './platform-route'
+import { isNativeGlobalSettings, readPlatformRoute, projectRoute } from './platform-route'
 import { PlatformProjectContext, PlatformProjectScopeContext } from './platform-project-context'
 import { PlatformSettingsContext, type SettingsTargetReady } from './platform-settings-navigation'
 import { isSettingsNavigationTarget, type SettingsPresentationScope } from '../lib/settings-navigation-types'
@@ -112,7 +112,7 @@ export default function PlatformProjectEntry(): React.JSX.Element {
     }
   }, [projectActionHost])
   const projectSettings = route.view === 'project' && route.tab === 'settings'
-  const globalSettings = route.view === 'settings' && !['appearance', 'account', 'sources'].includes(route.tab)
+  const globalSettings = isNativeGlobalSettings(route)
   const settingsTab = route.tab === 'workbench-appearance' ? 'appearance' : route.tab
   const nativeSettings = projectSettings || globalSettings
   const settingsRequestKey = `${acceptedRevision}:${route.view}:${route.id}:${route.tab}`
