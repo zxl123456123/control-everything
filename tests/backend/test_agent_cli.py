@@ -146,7 +146,8 @@ class AgentCLITests(unittest.TestCase):
             item = profile.store.save_item({"title": "Synthetic CLI task", "project_id": project["id"],
                 "state": "todo", "provider_id": None, "session_key": None, "assigned_agent_id": agent_id})
             workspace = WorkspaceService(profile=profile, news_source=Mock(), quota_source=Mock())
-            server = make_server(None, ("127.0.0.1", 0), profile=profile, workspace=workspace)
+            with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+                server = make_server(None, ("127.0.0.1", 0), profile=profile, workspace=workspace)
             thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
             environment = {**os.environ, "WORKBENCH_URL": server.origin, "WORKBENCH_TOKEN": token, "PYTHONIOENCODING": "utf-8"}
 

@@ -6,6 +6,9 @@ import { computeVisibleWorktreeIds } from '@/components/sidebar/visible-worktree
 import { LOCAL_EXECUTION_HOST_ID } from '../../../../shared/execution-host'
 import { createStoreSessionMockApi } from './store-session-test-harness'
 
+// Each case builds its own store; importing the renderer singleton here would initialize the slices twice.
+vi.mock('@/store', () => ({ useAppStore: { getState: vi.fn() } }))
+
 // Mock sonner (imported by repos.ts)
 vi.mock('sonner', () => ({ toast: { info: vi.fn(), success: vi.fn(), error: vi.fn() } }))
 

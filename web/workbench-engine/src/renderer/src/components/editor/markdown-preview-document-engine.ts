@@ -52,7 +52,10 @@ function collectTextNodes(node: Root | Root['children'][number], values: string[
   }
 }
 
+import { markSourceHit, type MarkdownSourceHit } from './markdown-preview-source-hit'
+
 export class MarkdownPreviewDocumentEngine {
+  private source = ''
   private tree: Root | null = null
   private readonly cache = new Map<number, MarkdownPreviewRenderedBlock>()
   private readonly searchText = new Map<number, string[]>()
@@ -73,6 +76,7 @@ export class MarkdownPreviewDocumentEngine {
       throw new Error('Document exceeds the preview size limit.')
     }
     const { tree, document } = parseMarkdownPreviewDocument(content)
+    this.source = content
     this.tree = tree
     return document
   }
@@ -144,7 +148,7 @@ export class MarkdownPreviewDocumentEngine {
     this.searchRevision += 1
   }
 
-  blocks(indices: number[]): MarkdownPreviewRenderedBlock[] {
+  blocks(indices: number[], sourceHit?: MarkdownSourceHit): MarkdownPreviewRenderedBlock[] {
     if (
       indices.length > MARKDOWN_PREVIEW_MAX_REQUESTED_BLOCKS ||
       indices.some(
@@ -162,6 +166,11 @@ export class MarkdownPreviewDocumentEngine {
         return { index, tree: { type: 'root' as const, children: [] }, oversized: true }
       }
       remaining -= count
+      if (sourceHit) {
+        const copy = structuredClone(block)
+        markSourceHit(copy.tree, this.source, sourceHit)
+        return copy
+      }
       return block
     })
   }

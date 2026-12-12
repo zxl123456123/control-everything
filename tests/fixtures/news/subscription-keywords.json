@@ -1,0 +1,8 @@
+[
+  {"name":"full width and case","item":{"source_id":"feed","source_name":"Wire","title":"Agent release"},"include":["ＡＧｅｎｔ"],"exclude":[],"expected":true},
+  {"name":"source name alone","item":{"source_id":"feed","source_name":"Wire","title":"Launch"},"include":["Wire"],"exclude":[],"expected":false},
+  {"name":"fifth paragraph","item":{"source_id":"feed","source_name":"Wire","body_blocks":[{"type":"p","text":"one"},{"type":"p","text":"two"},{"type":"p","text":"three"},{"type":"p","text":"four"},{"type":"p","text":"Qwen"}]},"include":["qwen"],"exclude":[],"expected":true},
+  {"name":"heading","item":{"source_id":"feed","source_name":"Wire","body_blocks":[{"type":"h2","text":"DeepSeek"}]},"include":["deepseek"],"exclude":[],"expected":true},
+  {"name":"list exclusion wins","item":{"source_id":"feed","source_name":"Wire","summary":"Agent","body_blocks":[{"type":"li","text":"Sponsored"}]},"include":["agent"],"exclude":["sponsored"],"expected":false},
+  {"name":"legacy summary","item":{"source_id":"feed","source_name":"Wire","summary":"AI Agent"},"include":["agent"],"exclude":["draft"],"expected":true}
+]

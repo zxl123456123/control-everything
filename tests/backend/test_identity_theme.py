@@ -49,6 +49,15 @@ class IdentityThemeTests(unittest.TestCase):
             self.assertEqual(re.findall(r"\{\d+\}", value), expected, key)
             self.assertRegex(value, r"[\u4e00-\u9fff]", key)
 
+    def test_device_authorization_copy_covers_both_login_and_computer_enrollment(self):
+        messages = properties(THEME / "messages/messages_zh_Hans.properties")
+        self.assertEqual(messages["oauth2DeviceVerificationTitle"], "设备授权")
+        self.assertEqual(messages["oauth2DeviceVerificationCompleteHeader"], "授权已完成")
+        self.assertRegex(messages["oauth2DeviceVerificationCompleteMessage"], r"如需连接电脑.*核对.*确认")
+        self.assertEqual(messages["oauth2DeviceVerificationFailedHeader"], "授权失败")
+        self.assertIn("重新发起授权", messages["oauth2DeviceVerificationFailedMessage"])
+        self.assertIn("已拒绝本次授权", messages["oauth2DeviceConsentDeniedMessage"])
+
     def test_no_template_script_external_asset_or_secret_boundary(self):
         for relative in FILES:
             source = (THEME / relative).read_text(encoding="utf-8")

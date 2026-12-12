@@ -2,7 +2,12 @@ import { contextFetch, assertContextActive, onContextInactive } from './remote-c
 import { useEffect, useRef, useState } from 'react'
 import { platformAppearance } from './platform-appearance'
 
-export type PlatformProject = { id: string; name: string; directory?: string }
+export type PlatformProject = {
+  id: string
+  name: string
+  directory?: string
+  additionalDirectoriesKey?: string
+}
 export type PlatformProjectsListener = (
   projects: PlatformProject[],
   metadata?: { archived: PlatformProject[] }
@@ -26,6 +31,7 @@ const scripts = [
   '/news-pet-status.js',
   '/studio-shell.js',
   '/studio-pet-settings.js',
+  '/studio-members-admin.js',
   '/studio-mascot.js',
   '/news-surface.js',
   '/studio-preview.js'

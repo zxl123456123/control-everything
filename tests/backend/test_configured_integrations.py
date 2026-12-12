@@ -57,7 +57,8 @@ class ConfiguredIntegrationsTests(unittest.TestCase):
         return directory, settings
 
     def server(self, directory):
-        server = build_profile_server(str(directory), 0, quota_source=Mock(), news_source=Mock())
+        with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+            server = build_profile_server(str(directory), 0, quota_source=Mock(), news_source=Mock())
         thread = threading.Thread(target=server.serve_forever, daemon=True); thread.start()
         def close():
             server.shutdown(); server.server_close(); thread.join(3)

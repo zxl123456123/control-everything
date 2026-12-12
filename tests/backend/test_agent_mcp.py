@@ -10,7 +10,7 @@ import unittest
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
@@ -113,7 +113,8 @@ class AgentMCPTests(unittest.TestCase):
                 "title": "Synthetic protocol task", "project_id": project["id"], "provider_id": None,
                 "state": "todo", "session_key": None, "assigned_agent_id": agent_id})
             workspace = WorkspaceService(profile=profile, quota_source=Mock(), news_source=Mock())
-            server = make_server(None, ("127.0.0.1", 0), workspace=workspace, profile=profile)
+            with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+                server = make_server(None, ("127.0.0.1", 0), workspace=workspace, profile=profile)
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
 

@@ -282,9 +282,9 @@ class BuilderTests(PayloadFixture):
         (prepared / 'manifest.json').write_text(json.dumps({'protocol': 2, 'build': 'c' * 64,
             'toolchain': OBSERVER.TOOLCHAIN, 'binary': native.name, 'sha256': MANIFEST.sha256(native)}))
         build_info = {'schema': 1, 'mode': 'release', 'flags': ['--manifest-path', 'native/observer/Cargo.toml', '--locked', '--release'],
-                      'rustflags': '-C target-feature=+crt-static', 'encoded_rustflags': '', 'source_hash': 'c' * 64, 'inputs': []}
+                      'rustflags': '-C target-feature=+crt-static', 'encoded_rustflags': OBSERVER.release_encoded_rustflags(), 'source_hash': 'c' * 64, 'inputs': []}
         (prepared / 'build-info.json').write_text(json.dumps(build_info))
-        producer = SimpleNamespace(source_hash=lambda: 'c' * 64, production_inputs=lambda: [], TOOLCHAIN=OBSERVER.TOOLCHAIN)
+        producer = SimpleNamespace(source_hash=lambda: 'c' * 64, production_inputs=lambda: [], TOOLCHAIN=OBSERVER.TOOLCHAIN, release_encoded_rustflags=OBSERVER.release_encoded_rustflags)
         calls = []
         def runner(command, **kwargs):
             calls.append(command)
@@ -369,6 +369,43 @@ class BuilderTests(PayloadFixture):
         with self.assertRaisesRegex(BUILD.BuildError, 'product_wheel_version'):
             BUILD.verify_wheels(product, house, lock, '0.2.0')
 
+    def test_wheelhouse_can_be_verified_before_a_product_wheel_exists(self):
+        house = self.root / 'house'
+        house.mkdir()
+        dependency = wheel(house)
+        lock = {'example-dep': {'version': '1.0', 'sha256': MANIFEST.sha256(dependency)}}
+        selected, identities = BUILD.verify_wheelhouse(house, lock)
+        self.assertEqual(selected, [dependency])
+        self.assertEqual(identities, [BUILD.wheel_info(dependency)])
+        self.assertEqual(list(self.root.iterdir()), [house])
+        lock['example-dep']['sha256'] = 'f' * 64
+        with self.assertRaisesRegex(BUILD.BuildError, 'unlocked_wheel'):
+            BUILD.verify_wheelhouse(house, lock)
+
+    def test_wheelhouse_preflight_rejects_missing_and_duplicate_dependencies(self):
+        house = self.root / 'house'
+        house.mkdir()
+        lock = {'example-dep': {'version': '1.0', 'sha256': 'f' * 64}}
+        with self.assertRaisesRegex(BUILD.BuildError, 'locked_wheel_missing'):
+            BUILD.verify_wheelhouse(house, lock)
+        dependency = wheel(house)
+        lock['example-dep']['sha256'] = MANIFEST.sha256(dependency)
+        (house / 'example_dep-1.0-1-py3-none-any.whl').write_bytes(dependency.read_bytes())
+        with self.assertRaisesRegex(BUILD.BuildError, 'duplicate_locked_wheel'):
+            BUILD.verify_wheelhouse(house, lock)
+
+    def test_wheelhouse_preflight_rejects_corrupt_records_even_with_matching_lock_hash(self):
+        path = wheel(self.root)
+        with zipfile.ZipFile(path) as archive:
+            values = {name: archive.read(name) for name in archive.namelist()}
+        values['example_dep/__init__.py'] = b'changed'
+        with zipfile.ZipFile(path, 'w') as archive:
+            for name, value in values.items():
+                archive.writestr(name, value)
+        lock = {'example-dep': {'version': '1.0', 'sha256': MANIFEST.sha256(path)}}
+        with self.assertRaisesRegex(BUILD.BuildError, 'wheel_record_mismatch'):
+            BUILD.verify_wheelhouse(self.root, lock)
+
     def test_wheel_record_corruption_and_wrong_abi_are_rejected(self):
         path = wheel(self.root)
         with zipfile.ZipFile(path) as archive:
@@ -406,13 +443,16 @@ class BuilderTests(PayloadFixture):
         (prepared / 'manifest.json').write_text(json.dumps(native))
         inputs = [{'path': 'native/observer/Cargo.toml', 'sha256': 'b' * 64}]
         provenance = {'schema': 1, 'mode': 'release', 'flags': ['--manifest-path', 'native/observer/Cargo.toml', '--locked', '--release'],
-                      'rustflags': '-C target-feature=+crt-static', 'encoded_rustflags': '', 'source_hash': 'a' * 64, 'inputs': inputs}
+                      'rustflags': '-C target-feature=+crt-static', 'encoded_rustflags': OBSERVER.release_encoded_rustflags(), 'source_hash': 'a' * 64, 'inputs': inputs}
         (prepared / 'build-info.json').write_text(json.dumps(provenance))
-        producer = SimpleNamespace(source_hash=lambda: 'a' * 64, production_inputs=lambda: inputs, TOOLCHAIN=OBSERVER.TOOLCHAIN)
+        producer = SimpleNamespace(source_hash=lambda: 'a' * 64, production_inputs=lambda: inputs, TOOLCHAIN=OBSERVER.TOOLCHAIN, release_encoded_rustflags=OBSERVER.release_encoded_rustflags)
         stage = self.root / 'stage'
         stage.mkdir()
         with patch.object(BUILD, 'observer_builder', return_value=producer):
-            BUILD.add_release_observer(prepared, stage)
+            public = BUILD.add_release_observer(prepared, stage)
+            self.assertNotIn(str(OBSERVER.ROOT), public['encoded_rustflags'])
+            self.assertNotIn(OBSERVER.ROOT.as_posix(), public['encoded_rustflags'])
+            self.assertIn('<checkout>', public['encoded_rustflags'])
             self.assertEqual({path.name for path in (stage / 'native/observer').iterdir()}, {binary.name, 'manifest.json'})
             for change in ({'mode': 'debug'}, {'rustflags': ''},
                            {'encoded_rustflags': '-C\x1ftarget-feature=-crt-static'}):
@@ -424,12 +464,14 @@ class BuilderTests(PayloadFixture):
 
     def test_lock_is_fixed_target_input_and_not_a_host_freeze(self):
         values = BUILD.locked_requirements(ROOT / 'tools/packaging/windows-cp313.lock')
-        self.assertEqual(len(values), 52)
+        self.assertEqual(len(values), 53)
         self.assertEqual({name: values[name]['version'] for name in ('ctranslate2', 'sentencepiece', 'numpy', 'pyyaml')},
                          {'ctranslate2': '4.8.3', 'sentencepiece': '0.2.2', 'numpy': '2.5.4', 'pyyaml': '6.0.3'})
         self.assertEqual(values['trafilatura']['version'], '2.3.1')
         self.assertEqual(values['mcp']['version'], '1.30.0')
         self.assertEqual(values['defusedxml']['version'], '0.7.1')
+        self.assertIn('pillow==' + values['pillow']['version'],
+                      (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines())
         self.assertEqual(values['tzdata'], {'version': '2026.5',
             'sha256': 'b683bd1b6659ddcd810ff02ad09ba821d4bf1065072805063eb35c49617905ac'})
         self.assertIn('tzdata==2026.5', (ROOT / 'requirements.txt').read_text(encoding='utf-8').splitlines())
@@ -603,7 +645,7 @@ class ReleaseBuildTests(unittest.TestCase):
                 self.assertEqual(OBSERVER.main(), 0)
             self.assertIn('--release', run.call_args.args[0])
             self.assertEqual(run.call_args.kwargs['env']['RUSTFLAGS'], '-C target-feature=+crt-static')
-            self.assertNotIn('CARGO_ENCODED_RUSTFLAGS', run.call_args.kwargs['env'])
+            self.assertEqual(run.call_args.kwargs['env']['CARGO_ENCODED_RUSTFLAGS'], '\x1f'.join(['-C', 'target-feature=+crt-static', *(f'--remap-path-prefix={prefix}=/source' for prefix in dict.fromkeys((str(root), root.as_posix())))]))
             release = root / 'work/native-observer/release-install'
             self.assertEqual((release / 'session-panel-observer.exe').read_bytes(), b'MZ release')
             self.assertEqual((install / 'keep.txt').read_bytes(), b'debug sentinel')

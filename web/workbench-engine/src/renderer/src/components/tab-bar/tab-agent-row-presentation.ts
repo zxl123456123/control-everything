@@ -1,6 +1,44 @@
 import { translate } from '@/i18n/i18n'
 import { getAgentCatalog } from '@/lib/agent-catalog'
 import type { ChatUnavailableReason, NewTabAgentMenuRow } from '@/lib/new-tab-agent-menu-rows'
+import type { NewTabAgentMenuModel } from './use-new-tab-agent-menu-rows'
+
+export function agentMenuStatusLabel(
+  model: Extract<NewTabAgentMenuModel, { state: 'settled' }>
+): string {
+  switch (model.emptyReason) {
+    case 'host-unverified':
+      return translate(
+        'auto.components.tab.bar.QuickLaunchButton.hostUnverified',
+        'Couldn’t verify this workspace’s host'
+      )
+    case 'inventory-unavailable':
+      return translate(
+        'auto.components.tab.bar.QuickLaunchButton.inventoryUnavailable',
+        'Couldn’t read the agent list for this workspace'
+      )
+    case 'settings-unavailable':
+      return translate(
+        'settings.agents.readFailed',
+        'Couldn’t read agent settings. Check the host connection and try again.'
+      )
+  }
+  if (model.emptyReason !== 'host-unavailable' && model.detection.needsServerUpdate) {
+    return translate(
+      'auto.components.tab.bar.QuickLaunchButton.needsServerUpdate',
+      'Update Orca on this server to list this workspace’s agents'
+    )
+  }
+  if (model.emptyReason === 'host-unavailable' || model.detection.detectionFailed) {
+    return translate(
+      'auto.components.tab.bar.QuickLaunchButton.hostUnreachable',
+      'Can’t reach this workspace’s host to list its agents'
+    )
+  }
+  return model.detection.detectedIds?.length
+    ? translate('auto.components.tab.bar.QuickLaunchButton.8dea9b5cdf', 'No enabled agents')
+    : translate('auto.components.tab.bar.QuickLaunchButton.e518f544b1', 'No agents detected')
+}
 
 export function chatUnavailableLabel(reason: ChatUnavailableReason): string {
   switch (reason) {

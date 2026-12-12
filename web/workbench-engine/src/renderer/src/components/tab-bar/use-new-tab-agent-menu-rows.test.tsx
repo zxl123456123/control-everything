@@ -108,6 +108,20 @@ it("reads a publishing host's one snapshot, holding a placeholder only until it 
   )
   expect(row('claude')).toMatchObject({ reason: 'not-on-host' })
   expect(row('codex')).toMatchObject({ kind: 'chat' })
+  const project = renderHook(() =>
+    useNewTabAgentMenuRows('one', true, { kind: 'local' }, 'project')
+  )
+  const projectModel = project.result.current
+  expect(projectModel.state).toBe('settled')
+  if (projectModel.state === 'settled') {
+    expect(projectModel.rows.map(({ kind, agent }) => `${kind}:${agent}`).sort()).toEqual([
+      'chat:codex',
+      'cli:claude',
+      'cli:gemini',
+      'cli:opencode'
+    ])
+  }
+  project.unmount()
 
   // Another workspace on the same host reads the same snapshot at once, without a new stream.
   mocks.catalog.mockReturnValue([{ agent: 'gemini', capabilities: {} }])
@@ -183,4 +197,26 @@ it('holds initial capability acquisition, then exposes truthful failure and know
     executionHostId: 'local'
   })
   expect(getStatus).toHaveBeenCalledTimes(1)
+})
+
+it('distinguishes a failed inventory from a successful empty one and preserves cached CLI routes', () => {
+  useAppStore.setState({ detectedAgentIds: null })
+  mocks.detection.mockReturnValue({ detectedIds: null, detectionFailed: true })
+  const hook = renderHook(() => useNewTabAgentMenuRows('one', true, { kind: 'local' }, 'project'))
+  expect(hook.result.current).toMatchObject({
+    state: 'settled',
+    rows: [],
+    emptyReason: 'inventory-unavailable'
+  })
+  mocks.detection.mockReturnValue({ detectedIds: [], detectionFailed: false })
+  hook.rerender()
+  expect(hook.result.current).toMatchObject({ state: 'settled', rows: [] })
+  expect(hook.result.current).not.toHaveProperty('emptyReason', 'inventory-unavailable')
+  useAppStore.setState({ detectedAgentIds: ['gemini'] })
+  mocks.detection.mockReturnValue({ detectedIds: null, detectionFailed: true })
+  hook.rerender()
+  expect(hook.result.current).toMatchObject({
+    state: 'settled',
+    rows: [{ kind: 'cli', agent: 'gemini', executionHostId: 'local' }]
+  })
 })

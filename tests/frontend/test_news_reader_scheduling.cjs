@@ -40,7 +40,7 @@ function matches(node, selector) {
 const sample = (refreshing = true) => ({ reader_id: 'fixture', sample: {captured_at: null, sources: [{id:'fixture',reason:null,cache_age_ms:0}], streams: {ai:{items:[]},hn:{items:[]}}}, covers:{items:[]}, refreshing });
 const running = () => ({job_id:'fixture-job',state:'running',events:[]});
 const flush = async () => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
-function fixture(remote = false, withTheme = true) {
+function fixture(remote = false, withTheme = true, {storage, storageScope = 'a'.repeat(64)} = {}) {
   const tree = new Element(), ids = new Map(), timers = new Map(), windowEvents = {}, documentEvents = {}, calls = [], writes = [];
   let timerId = 0;
   const html = fs.readFileSync(path.join(root, 'web/workspace/news-reader.html'), 'utf8');
@@ -66,10 +66,10 @@ function fixture(remote = false, withTheme = true) {
   const themeReads=[],themeMounts=[],themeDisposals=[];
   if(withTheme)window.CEUITheme={earlyRead(key){if(window.CERemoteContext)assert.equal(Object.isFrozen(window.CERemoteContext),true);themeReads.push(key);return{mount(options){themeMounts.push(options);return()=>{};},dispose(){themeDisposals.push(key);}};}};
   const context = {window,document,URL,URLSearchParams,Headers,AbortController,console,location:new URL('http://fixture.test/news'),matchMedia:() => ({matches:false}),innerWidth:1280,innerHeight:800,
-    fetch,Request,localStorage:{getItem:() => null,setItem:(key,value) => writes.push({key,value})},queueMicrotask, setTimeout:(callback,ms) => {timers.set(++timerId,{callback,ms});return timerId;},clearTimeout:id => timers.delete(id)};
+    fetch,Request,localStorage:{getItem:key => storage?.get(key) ?? null,setItem:(key,value) => {storage?.set(key,value); writes.push({key,value});}},queueMicrotask, setTimeout:(callback,ms) => {timers.set(++timerId,{callback,ms});return timerId;},clearTimeout:id => timers.delete(id)};
   if (remote) {
     const query = document.querySelector;
-    document.querySelector = selector => selector.includes('ce-remote-context') ? {content:'A'.repeat(32)} : selector.includes('ce-storage-scope') ? {content:'a'.repeat(64)} : query(selector);
+    document.querySelector = selector => selector.includes('ce-remote-context') ? {content:'A'.repeat(32)} : selector.includes('ce-storage-scope') ? {content:storageScope} : query(selector);
     Object.assign(window,{location:new URL('https://workbench.example.test/news'),document,fetch,localStorage:context.localStorage,sessionStorage:context.localStorage});
     vm.runInNewContext(fs.readFileSync(path.join(root,'web/workspace/remote-context.js'),'utf8'),context);
   }
@@ -91,6 +91,50 @@ test('unchanged feed polls preserve storage and ignore changing transport age fi
   await f.tick(1500); assert.equal(f.writes.length,1);
   f.state.value.sample.sources[0].reason = 'offline';
   await f.tick(1500); assert.equal(f.writes.length,2);
+});
+
+test('canonical article IDs migrate preview marks once in the current remote reader scope', async () => {
+  const stamp = new Date().toISOString();
+  const ids = ['1', '2', '3', '4'].map(value => value.repeat(24));
+  const [firstPreview, firstCanonical, secondPreview, secondCanonical] = ids;
+  const article = (id, slug, source) => ({
+    id, url:'https://example.org/' + slug, title:slug, summary:null, source_name:'OpenAI News',
+    source_id:source, stream:'ai', published_at:stamp, body_blocks:[{type:'p', text:'Publication'}],
+  });
+  const firstOld = article(firstPreview, 'first', 'openai');
+  const secondOld = article(secondPreview, 'second', 'openai');
+  const source = 'feed_' + 'a'.repeat(32);
+  const first = {...article(firstCanonical, 'first', source), legacy_id:firstPreview};
+  const second = {...article(secondCanonical, 'second', source), legacy_id:secondPreview};
+  const records = {
+    [firstPreview]:{saved:true, read_at:stamp, archived_at:stamp, snapshot:firstOld},
+    [secondPreview]:{saved:true, read_at:stamp, archived_at:stamp, snapshot:secondOld},
+    [secondCanonical]:{saved:false, read_at:null, archived_at:null, snapshot:second},
+  };
+  const scopedKey = (account, reader = 'fixture') => 'ce.remote.' + account.repeat(64) + '.news-focused-reader-v2:' + reader;
+  const current = scopedKey('a'), otherAccount = scopedKey('b'), otherReader = scopedKey('a', 'other');
+  const storage = new Map([current, otherAccount, otherReader].map(key => [key, JSON.stringify(records)]));
+  const f = fixture(true, true, {storage});
+  await flush();
+  f.state.value.sample.streams.ai.items = [first, secondOld, second];
+  await f.tick(1500);
+  const updated = JSON.parse(storage.get(current));
+  assert.deepEqual(Object.keys(updated).sort(), [firstCanonical, secondCanonical].sort());
+  assert.equal(updated[firstCanonical].saved, true);
+  assert.equal(updated[firstCanonical].read_at, stamp);
+  assert.equal(updated[firstCanonical].archived_at, stamp);
+  assert.equal(updated[firstCanonical].snapshot.id, firstCanonical);
+  assert.equal(updated[secondCanonical].saved, false);
+  assert.equal(updated[secondCanonical].read_at, null);
+  assert.equal(updated[secondCanonical].archived_at, null);
+  assert.equal(f.window.NewsReader.inspect().items, 2);
+  assert.equal(f.node('title-list').children.length, 2);
+  assert.equal(storage.get(otherAccount), JSON.stringify(records));
+  assert.equal(storage.get(otherReader), JSON.stringify(records));
+  const writes = f.writes.length;
+  await f.tick(1500);
+  assert.equal(f.writes.length, writes);
+  f.window.NewsReader.dispose();
 });
 
 test('feed polling pauses in hidden pages and resumes one GET without replaying refresh POST', async () => {
@@ -197,6 +241,56 @@ test('news card empty states distinguish search results from an empty collection
   f.node('search').value='missing';f.node('search').listeners.input();
   assert.equal(f.node('list-empty-message').textContent,'没有匹配的新闻');
   assert.equal(f.node('clear-search').hidden,false);
+});
+
+test('a cover from the article endpoint keeps a source summary readable without hiding real failures', async () => {
+  const f = fixture();
+  await flush();
+  f.node('date-range').value = 'all';
+  const snapshot = sample(false);
+  const image = {url:'https://assets.example.org/article.png',kind:'cover'};
+  const articles = [
+    {id:'1'.repeat(24), summary:'Publisher summary remains available.', body_blocks:[]},
+    {id:'2'.repeat(24), summary:'RSS body preview', content_kind:'feed_content', body_blocks:[{type:'p',text:'Publisher RSS body.'}]},
+    {id:'3'.repeat(24), summary:null, body_blocks:[]},
+    {id:'4'.repeat(24), summary:'Invalid picture', body_blocks:[]},
+  ].map(article => ({...article,title:'Article ' + article.id[0],source_id:'fixture',source_name:'Example',url:'https://example.org/' + article.id[0]}));
+  snapshot.sample.streams.ai.items = articles;
+  f.state.feed = url => {
+    const item = articles.find(article => url.includes(article.id));
+    if (!item) return snapshot;
+    const blocks = item.body_blocks;
+    const images = item === articles[3] ? [{...image,url:'javascript:invalid'}] : [image];
+    return {id:item.id,content_kind:item.content_kind || 'summary',
+      reason:item.content_kind === 'feed_content' ? null : 'extraction_insufficient',blocks,images};
+  };
+  f.window.NewsReader.applySnapshot(snapshot);
+  const cards = f.node('title-list').children;
+  cards[0].listeners.click();
+  await flush();
+  assert.equal(f.window.NewsReader.inspect().readingView, 'article');
+  assert.match(f.node('article-body').textContent, /Publisher summary remains available\./);
+  assert.equal(f.node('article-end').hidden, true);
+  assert.equal(f.node('article-cover').querySelector('img').src, image.url);
+  assert.equal(f.node('media-toolbar').hidden, false);
+  f.document.querySelector('button[data-media-view="gallery"]').listeners.click();
+  assert.equal(f.node('article-content').dataset.mediaView, 'gallery');
+  assert.equal(f.node('gallery-image').querySelector('img').src, image.url);
+  f.document.querySelector('button[data-media-view="article"]').listeners.click();
+  assert.equal(f.node('article-content').dataset.mediaView, 'article');
+  f.node('back-to-list').listeners.click();
+  cards[1].listeners.click();
+  await flush();
+  assert.match(f.node('article-body').textContent, /Publisher RSS body\./);
+  assert.equal(f.node('article-cover').querySelector('img').src, image.url);
+  assert.equal(f.calls.filter(call => call.url.includes(articles[1].id)).length, 1);
+  f.node('back-to-list').listeners.click();
+  for (const failing of cards.slice(2)) {
+    failing.listeners.click();
+    await flush();
+    assert.equal(f.window.NewsReader.inspect().readingView, 'list');
+    assert.equal(failing.hidden, true);
+  }
 });
 
 test('full news cascade gives list cards intrinsic rows without changing the compact reader directory',async()=>{

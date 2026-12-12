@@ -237,6 +237,18 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/../requirements.txt")[0], 404)
         self.service.list_sessions.assert_not_called()
 
+    def test_automation_status_reports_consumer_health(self):
+        from types import SimpleNamespace
+        status, _, result = self.request("/api/automation/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"running": False, "healthy": False, "last_error": None,
+                                  "consecutive_failures": 0, "alert": False})
+        self.server.automation_consumer_service = SimpleNamespace(status=lambda: {
+            "running": True, "healthy": False, "last_error": "RuntimeError",
+            "consecutive_failures": 3, "alert": True}, close=lambda: None)
+        self.assertEqual(self.request("/api/automation/status")[2]["alert"], True)
+        self.assertEqual(self.request("/api/automation/status")[2]["last_error"], "RuntimeError")
+
     def test_business_static_routes_preserve_bytes_mime_and_security_headers(self):
         routes = ["app.js", "style.css"]
         for filename in routes:
@@ -257,7 +269,8 @@ class GatewayTests(unittest.TestCase):
         # Retirement coverage uses valid security headers, so 403 cannot hide a live route.
         legacy_server = self.server
         with TemporaryDirectory() as directory:
-            profile_server = build_profile_server(directory, 0, quota_source=Mock(), news_source=Mock())
+            with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+                profile_server = build_profile_server(directory, 0, quota_source=Mock(), news_source=Mock())
             profile_thread = threading.Thread(target=profile_server.serve_forever, daemon=True)
             profile_thread.start()
             try:
@@ -436,12 +449,17 @@ class GatewayRejectionTests(unittest.TestCase):
                 handler.rfile.read1.assert_called_once_with(2)
 
     def test_host_gate_refuses_before_reading_an_untrusted_body(self):
-        handler = self.handler({"Host": "outside", "Origin": "outside"})
-        handler.do_POST()
-        handler.reply.assert_called_once_with(403, {"reason": "host_rejected"})
-        handler.rfile.read1.assert_not_called()
-        handler.rfile.read.assert_not_called()
-        self.assertEqual(handler.server.service.mock_calls, [])
+        for hosts in (['outside'], [], ['expected', 'outside']):
+            with self.subTest(hosts=hosts):
+                handler = self.handler({"Origin": "outside"})
+                del handler.headers['Host']
+                for host in hosts:
+                    handler.headers['Host'] = handler.server.expected_host if host == 'expected' else host
+                handler.do_POST()
+                handler.reply.assert_called_once_with(403, {"reason": "host_rejected"})
+                handler.rfile.read1.assert_not_called()
+                handler.rfile.read.assert_not_called()
+                self.assertEqual(handler.server.service.mock_calls, [])
 
     def test_length_boundary_and_unreliable_framing_never_read(self):
         handler = self.handler({"X-Session-CSRF": "bad", "Content-Length": "4096"}, b"x" * 4096 + b"unread")

@@ -1,17 +1,23 @@
 """Loopback-only fake-peer HTTP framing and identity boundary tests."""
 
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from datetime import datetime, timedelta, timezone
 import http.client
 import json
 from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
+from control_everything.http.gateway import build_profile_server
+from control_everything.http.news_reader import ASSETS
 from control_everything.http.remote_hub import build_server
+from control_everything.integrations.remote_access import RemoteAccess
 from control_everything.integrations.remote_hub.identity import HubError, TokenIntrospector
 from control_everything.integrations.remote_hub.directory import KeycloakUserDirectory
+from control_everything.workspace import news_hot
 from .test_remote_hub_support import A, INSTALL, KEY, bind, service
 
 
@@ -44,6 +50,84 @@ class RemoteHubHTTPTests(unittest.TestCase):
         connection.request(method, path, body, headers or {})
         response = connection.getresponse()
         return response.status, json.loads(response.read()), dict(response.getheaders())
+
+    def member_administration(self, *, browser=False):
+        self.hub.admin_subjects = frozenset([(A.issuer, A.sub)])
+        provider = self.hub.user_provisioning = Mock(issuer=A.issuer)
+        provider.create.return_value = provider.get_user.return_value = {
+            "sub": "synthetic-new-member", "name": "new-member", "enabled": True}
+        if not browser:
+            return provider, {"Authorization": "Bearer synthetic-access-token", "Content-Type": "application/json"}
+        headers = {"X-Auth-Request-Access-Token": "synthetic-access-token", "X-Auth-Request-User": A.sub,
+                   "X-CE-Route-Proof": self.hub.route_proof, "Content-Type": "application/json"}
+        _, session, extra = self.request("GET", "/remote/api/session", headers=headers)
+        headers.update({"Cookie": extra["Set-Cookie"].split(";", 1)[0], "X-CE-CSRF": session["csrf"],
+                        "Origin": self.hub.public_origin})
+        return provider, headers
+
+    def test_create_member_browser_requires_real_admin_session_csrf_and_origin(self):
+        provider, headers = self.member_administration(browser=True)
+        path = "/remote/api/admin/members"
+        body = json.dumps({"username": "new-member", "password": "Synthetic-password-123"})
+        for changes in ({"Cookie": ""}, {"X-CE-CSRF": "wrong"}, {"Origin": "null"},
+                        {"Origin": "https://elsewhere.example.test"}, {"X-CE-Route-Proof": "forged"},
+                        {"X-Auth-Request-User": "forged-admin"}):
+            with self.subTest(changes=changes):
+                self.assertIn(self.request("POST", path, body, {**headers, **changes})[0], (401, 403))
+        missing_origin = {key: value for key, value in headers.items() if key != "Origin"}
+        self.assertEqual(self.request("POST", path, body, missing_origin)[0], 403)
+        self.hub.admin_subjects = frozenset()
+        self.assertEqual(self.request("POST", path, body, {**headers, "X-Admin": "true"})[0], 403)
+        provider.create.assert_not_called()
+        self.hub.admin_subjects = frozenset([(A.issuer, A.sub)])
+        status, result, response_headers = self.request("POST", path, body, headers)
+        self.assertEqual((status, result["membership"]), (201, "active"))
+        provider.create.assert_called_once_with("new-member", "Synthetic-password-123")
+        self.assertNotIn("Synthetic-password-123", str(result))
+        self.assertEqual(response_headers["Cache-Control"], "no-store")
+
+    def test_create_member_desktop_uses_bearer_not_cookie_or_forged_admin(self):
+        provider, headers = self.member_administration()
+        path = "/remote/desktop/admin/members"
+        body = json.dumps({"username": "new-member", "password": "Synthetic-password-123"})
+        self.assertEqual(self.request("POST", path, body, {"Content-Type": "application/json", "Cookie": "forged", "X-Admin": "true"})[0], 401)
+        self.hub.admin_subjects = frozenset()
+        self.assertEqual(self.request("POST", path, body, {**headers, "X-Admin": "true"})[0], 403)
+        provider.create.assert_not_called()
+        self.hub.admin_subjects = frozenset([(A.issuer, A.sub)])
+        self.assertEqual(self.request("POST", path, body, headers)[0], 201)
+        provider.create.assert_called_once()
+
+    def test_member_mutations_reject_roles_queries_and_oversized_frames(self):
+        for browser, prefix in ((False, "/remote/desktop"), (True, "/remote/api")):
+            provider, headers = self.member_administration(browser=browser)
+            path = prefix + "/admin/members"
+            body = {"username": "new-member", "password": "Synthetic-password-123"}
+            for fields in ({**body, "roles": ["admin"]}, {"username": "new-member"}, {**body, "enabled": True}):
+                self.assertEqual(self.request("POST", path, json.dumps(fields), headers)[0], 400)
+            self.assertEqual(self.request("POST", path + "?limit=25", json.dumps(body), headers)[0], 400)
+            self.assertEqual(self.request("POST", path + "?", json.dumps(body), headers)[0], 400)
+            self.assertEqual(self.request("POST", path + "/activate?sub=other", '{}', headers)[0], 400)
+            self.assertEqual(self.request("POST", path + "/activate", json.dumps({"sub": "member", "password": "forged"}), headers)[0], 400)
+            self.assertEqual(self.request("POST", path, json.dumps({**body, "password": "x" * 16384}), headers)[0], 413)
+            provider.create.assert_not_called()
+            provider.get_user.assert_not_called()
+
+    def test_partial_create_returns_accepted_then_explicit_activation_without_recreating(self):
+        for browser, prefix in ((False, "/remote/desktop"), (True, "/remote/api")):
+            provider, headers = self.member_administration(browser=browser)
+            activate = self.hub.store.activate_member
+            self.hub.store.activate_member = Mock(side_effect=OSError("synthetic-database-unavailable"))
+            status, result, _ = self.request("POST", prefix + "/admin/members", json.dumps({
+                "username": "new-member", "password": "Synthetic-password-123"}), headers)
+            self.assertEqual((status, result["membership"], result["created"]), (202, "activation_unconfirmed", True))
+            self.assertNotIn("Synthetic-password-123", str(result))
+            self.hub.store.activate_member = activate
+            status, restored, _ = self.request("POST", prefix + "/admin/members/activate", json.dumps({
+                "sub": result["account"]["sub"]}), headers)
+            self.assertEqual((status, restored["membership"]), (200, "active"))
+            provider.create.assert_called_once()
+            provider.get_user.assert_called_once_with("synthetic-new-member")
 
     def test_desktop_account_directory_requires_bearer_admin_and_strict_page(self):
         headers = {"Authorization": "Bearer synthetic-access-token"}
@@ -105,7 +189,7 @@ class RemoteHubHTTPTests(unittest.TestCase):
         directory.page.assert_not_called()
         self.assertEqual(self.request("GET", "/remote/api/session?limit=25", headers=headers)[0], 400)
         post_headers = {**headers, "Content-Type": "application/json"}
-        self.assertEqual(self.request("POST", path, "{}", post_headers)[0], 405)
+        self.assertEqual(self.request("POST", path, "{}", post_headers)[0], 403)
         self.assertEqual(self.request("POST", "/remote/api/invitations", "{}", post_headers)[0], 403)
         self.hub.user_directory = None
         status, body = self.request("GET", path, headers=headers)[:2]
@@ -296,6 +380,103 @@ class RemoteHubHTTPTests(unittest.TestCase):
                 status, _, extra = self.request("GET", "/internal/authorize", headers=request)
                 self.assertEqual(status, 401)
                 self.assertNotIn("Location", extra)
+
+    def test_workspace_hot_news_document_and_api_use_existing_remote_admission(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.hub.static_paths = frozenset(path for path, (_, mime) in ASSETS.items() if not mime.startswith("text/html"))
+        enrolled = bind(self.hub)
+        self.hub.heartbeat(enrolled["control_token"], INSTALL, True)
+        identity = {"X-Auth-Request-Access-Token": "synthetic-access-token", "X-Auth-Request-User": A.sub,
+                    "X-CE-Route-Proof": self.hub.route_proof}
+        _, session_data, session = self.request("GET", "/remote/api/session", headers=identity)
+        signed = {**identity, "Cookie": session["Set-Cookie"].split(";", 1)[0]}
+        ranking = "/news?embedded=1&view=hot"
+
+        def authorize(path, request_headers, method="GET", context=None):
+            headers = {**request_headers, "X-Forwarded-Method": method, "X-Forwarded-Uri": path}
+            if context is not None:
+                headers["X-CE-Context"] = context
+            if method != "GET":
+                headers["Origin"] = self.hub.public_origin
+            return self.request("GET", "/internal/authorize", headers=headers)
+
+        self.assertEqual(authorize("/news", identity)[0], 303)
+        self.assertEqual(authorize(ranking, identity)[0], 401)
+        doc = authorize(ranking, signed)
+        self.assertEqual(doc[0], 200)
+        access = RemoteAccess(self.hub.public_origin, doc[2]["X-CE-Device-Proof"])
+        now = datetime(2026, 12, 4, 0, tzinfo=timezone.utc)
+        with patch("control_everything.workspace.news_runtime.NewsRuntime.start"):
+            gateway = build_profile_server(Path(temporary.name), 0, news_source=Mock())
+        gateway.remote_access = access
+        edition = news_hot.publish(gateway.news_reader_root, [{
+            "url": "https://news.example.test/release", "title": "OpenAI releases a new model",
+            "published_at": (now - timedelta(hours=1)).isoformat(), "summary": "Synthetic remote fixture",
+        }], now)
+        story = edition["stories"][0]
+        detail = ranking + "&event=" + story["id"]
+        runner = threading.Thread(target=gateway.serve_forever, kwargs={"poll_interval": .01}, daemon=True)
+        runner.start()
+
+        def close_gateway():
+            gateway.shutdown()
+            runner.join(timeout=2)
+            gateway.server_close()
+
+        self.addCleanup(close_gateway)
+
+        def edge(path, context=None, method="GET", body=None, csrf=None):
+            allowed, content, metadata = authorize(path, signed, method, context)
+            if allowed != 200:
+                return allowed, content, metadata
+            forwarded = {key: value for key, value in metadata.items()
+                         if key in ("X-CE-Device-Proof", "X-CE-Page-Context", "X-CE-Storage-Scope")}
+            headers = {"Host": access.authority, "X-Session-Client": "panel", **forwarded}
+            if method == "POST":
+                headers.update({"Origin": access.public_origin, "Content-Type": "application/json", "X-Session-CSRF": csrf})
+            with closing(http.client.HTTPConnection(*gateway.server_address, timeout=3)) as connection:
+                connection.request(method, path, json.dumps(body) if body is not None else None, headers)
+                reply = connection.getresponse()
+                return reply.status, reply.read(), dict(reply.getheaders())
+
+        page_context = doc[2]["X-CE-Page-Context"]
+        scope = doc[2]["X-CE-Storage-Scope"]
+        for path in ("/news", "/news?embedded=1", ranking, detail):
+            with self.subTest(path=path):
+                status, body, headers = edge(path)
+                self.assertEqual(status, 200)
+                self.assertIn(b"data-daily-hot", body)
+                self.assertNotIn(b"news-reader-root", body)
+                self.assertEqual(b"data-hot-embedded" in body, path != "/news")
+                self.assertIn(b'name="ce-remote-context"', body)
+                self.assertIn(scope.encode(), body)
+                policy = "frame-ancestors 'none'" if path == "/news" else "frame-ancestors 'self'"
+                self.assertIn(policy, headers["Content-Security-Policy"])
+        self.assertEqual(edge(detail + "&event=" + "0" * 24)[0], 400)
+        self.assertEqual(edge(ranking + "&event=" + "0" * 24)[0], 404)
+        for asset in ("/hot.js", "/hot.css", "/hot-story.js"):
+            static = authorize(asset, signed)
+            self.assertEqual(static[0], 200)
+            self.assertNotIn("X-CE-Page-Context", static[2])
+            self.assertEqual(edge(asset)[0], 200)
+        for path in ("/hot", "/hot?embedded=1", "/hot.html", "/hot/story/" + story["id"],
+                     "/api/workspace/news/hot", "/news-browser.js", "/news-public-embed.js"):
+            self.assertEqual(edge(path)[0], 403)
+        for worker in ("/news-browser.js", "/news-public-embed.js"):
+            self.assertEqual(edge(worker, page_context)[0], 404)
+        self.assertEqual(json.loads(edge("/api/workspace/news/hot", page_context)[1])["edition"], edition)
+        self.assertEqual(json.loads(edge("/api/workspace/news/hot/" + story["id"], page_context)[1])["story"], story)
+        bootstrap = json.loads(edge("/api/bootstrap", page_context)[1])
+        settings_path = "/api/workspace/news/settings"
+        settings = json.loads(edge(settings_path, page_context)[1])["settings"]
+        change = {key: settings[key] for key in ("sources", "view", "schedule")}
+        change["expected_revision"] = settings["revision"]
+        self.assertEqual(edge(settings_path, page_context, "POST", change, "invalid")[0], 403)
+        self.assertEqual(edge(settings_path, page_context, "POST", change, bootstrap["csrf_token"])[0], 200)
+        self.hub.sessions.logout(A, signed["Cookie"].split("=", 1)[1], origin=access.public_origin,
+                                 csrf=session_data["csrf"])
+        self.assertEqual(edge("/api/workspace/news/hot", page_context)[0], 401)
 
     def test_expired_and_logged_out_document_session_redirects_but_fragment_stays_denied(self):
         headers = {"X-Auth-Request-Access-Token": "synthetic-access-token", "X-Auth-Request-User": A.sub,

@@ -99,6 +99,23 @@ class WorkbenchHTTPTests(unittest.TestCase):
         self.assertNotIn("authToken", json.dumps(value))
         self.assertEqual(value["returnUrl"], "/studio#project/" + self.project["id"])
 
+    def test_bootstrap_uses_server_bindings_and_rechecks_secondary_directory(self):
+        bindings = [*self.project['directories'], {'id': 'd-' + 'b' * 32, 'path': str(self.root / 'service')}]
+        current = {**self.project, 'directories': bindings}
+        self.workspace.registered_projects = Mock(return_value=[current])
+        result = self.runtime.bootstrap.return_value
+        result['target']['repositories'] = [{'bindingId': 'main', 'name': 'repo', 'repoId': 'fixture-repo'},
+                                            {'bindingId': bindings[1]['id'], 'name': 'service', 'repoId': 'repo-b'}]
+        request = {'project_id': self.project['id']}
+        status, response = self.request("/api/workbench/bootstrap", "POST", request)
+        self.assertEqual((status, response['target']), (200, result['target']))
+        self.runtime.bootstrap.assert_called_once_with(current['id'], current['name'], bindings[0]['path'], directories=bindings)
+        changed = {**current, 'directories': [bindings[0], {**bindings[1], 'path': str(self.root / 'replacement')}]}
+        self.workspace.registered_projects.side_effect = [[current], [changed]]
+        status, response = self.request("/api/workbench/bootstrap", "POST", request)
+        self.assertEqual((status, response['reason']), (409, 'project_directory_changed'))
+        self.runtime.discard_bootstrap.assert_called_once_with(result)
+
     def native_adopt_fixture(self, directory=None):
         body = {'environment_id': '60a8f814-a084-44de-923e-b920354aef21',
                 'runtime_id': 'runtime-fixture', 'repo_id': 'native-repo'}
@@ -305,7 +322,9 @@ class WorkbenchHTTPTests(unittest.TestCase):
                     self.assertEqual(policy.replace(" 'wasm-unsafe-eval'", ''), expected)
         for route in ('/studio-shell', '/workspace-admin'):
             self.assertEqual(self.request(route)[0], 200)
-            expected = STUDIO_CSP.replace("frame-src 'none'", f"frame-src {self.server.origin}/news") if route == '/studio-shell' else STUDIO_CSP
+            origin = self.server.origin
+            frames = f"frame-src {origin}/news"
+            expected = STUDIO_CSP.replace("frame-src 'none'", frames) if route == '/studio-shell' else STUDIO_CSP
             self.assertEqual(self.last_handler.reply.call_args.kwargs['csp'], expected)
             self.assertNotIn("'wasm-unsafe-eval'", STUDIO_CSP)
             self.assertNotIn("'unsafe-eval'", STUDIO_CSP)
@@ -319,7 +338,8 @@ class WorkbenchHTTPTests(unittest.TestCase):
         handler = SimpleNamespace(server=self.server, headers=headers, reply=Mock(), reject=Mock())
         self.assertTrue(handle_get(handler, urlsplit('/studio-shell')))
         policy = handler.reply.call_args.kwargs['csp']
-        self.assertEqual(policy, STUDIO_CSP.replace("frame-src 'none'", 'frame-src https://workbench.example.test/news'))
+        origin = 'https://workbench.example.test'
+        self.assertEqual(policy, STUDIO_CSP.replace("frame-src 'none'", f"frame-src {origin}/news"))
 
     def test_studio_entry_keeps_manifest_checks_and_resolves_fixed_asset_urls(self):
         files = {"web-index.html": b'<script type="module" src="./assets/main.js"></script><link rel="stylesheet" href="./assets/main.css">',
@@ -360,10 +380,11 @@ class WorkbenchHTTPTests(unittest.TestCase):
                          br'<body\b[^>]*class="ce-workspace-management"')
         self.assertEqual(self.request('/workspace-admin?src=elsewhere')[0], 400)
         self.server.workbench_runtime = None
-        self.assertEqual(self.request('/workspace')[0], 200)
-        self.assertNotIn(b'data-integration-admin="true"', self.last_handler.reply.call_args.args[1])
-        self.assertRegex(self.last_handler.reply.call_args.args[1],
-                         br'<body\b[^>]*class="ce-workspace-management"')
+        handler.send_response.reset_mock()
+        handler.send_header.reset_mock()
+        handler.do_GET()
+        handler.send_response.assert_called_once_with(302)
+        handler.send_header.assert_any_call('Location', '/studio')
 
 
 if __name__ == "__main__":

@@ -169,10 +169,10 @@ export function createLocalFilesystemProvider(
         onSpawn: () => () => undefined
       })
     },
-    listMarkdownDocuments: (rootPath) =>
-      listMarkdownDocuments(
-        rootPath,
-        getLocalGitOptionsForRegisteredWorktree(options.requireStore(), rootPath, rootPath)
-      )
+    listMarkdownDocuments: (rootPath, listingOptions) =>
+      listMarkdownDocuments(rootPath, {
+        ...getLocalGitOptionsForRegisteredWorktree(options.requireStore(), rootPath, rootPath),
+        ...listingOptions
+      })
   }
 }

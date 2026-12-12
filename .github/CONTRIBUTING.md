@@ -24,6 +24,12 @@
 6. **提交与推送。** 检查最终 diff，只显式暂存本次文件，再读 staged diff 和 Git 操作状态。每轮一个 Conventional Commit，说明为什么改。推送前运行 `git log --oneline origin/main..HEAD` 并核对实际上游的完整待推送区间，确认所有提交都在授权范围内；不强推或改写历史。
 7. **交接或结项。** 任务 README 更新实际命令、退出码、提交、预览/产物位置和下一步，并写明工作树已关闭的实际结果，或保留原因与负责人。暂停与待验收留在 current；确认结束后按文件管理指南保留原文、hash 与路径映射再归档。需要交付新 EXE 时进入 Windows 构建流水线。
 
+### 代码与说明的可读性
+
+交流、文档和代码注释要交代对象、用途与具体行为；必要简称在首次出现时解释。面向使用者的说明使用完整版本号，并说明它处于早期测试还是正式发布阶段。代码命名描述职责，注释说明必要背景与原因。
+
+交付报告分别写清编译打包、自动化测试、实际使用验收和公开发布的结果，保留失败及未验证范围。步骤数、用例数须配具体检查范围，版本序号和流水线计数不能代替质量结论。内部任务代号、执行会话号及原始日志保存在本机任务证据中，公开说明以功能、操作和使用限制为主。
+
 ### 多工作树并行与集成
 
 并行任务先写清各自的范围、基线、文件归属、验收方式和目标分支，并由本轮执行者明确一名集成负责人。共享接口或数据结构有前置依赖时，先完成共同依赖；不要仅因修改不同文件就认定任务独立。开工和恢复时的规则核对、任务模板见[开发文件与产物管理](../docs/guides/development-files.md)。
@@ -57,7 +63,9 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 ### 本地开发与远端流水线的边界
 
-当前快速开发不强制 PR、独立审查或等待远端 CI。`ci.yml` 仅有 `workflow_dispatch`，push/PR 不会自动触发；需要远端证据时手动运行并核对该次 SHA。旧 `release.yml` 出包配方已退役，统一由本机 `build_windows_release.py` 生成候选，安装验收后再发布，详见 Windows 指南。不要把“已推送”写成“CI 已通过”或“安装包已发布”。
+当前快速开发不强制 PR、独立审查或等待远端 CI。`ci.yml` 在 main/develop 的 push 和目标为这两个分支的 PR 上自动运行源码检查，同时保留 `workflow_dispatch` 完整检查入口；核对实际 run 的事件、SHA 和结果后再记录远端证据。旧 `release.yml` 出包配方已退役，统一由本机 `build_windows_release.py` 生成候选，安装验收后再发布，详见 Windows 指南。不要把“已推送”写成“CI 已通过”或“安装包已发布”。
+
+每个功能迭代在任务 README 留下用户可感知的变更、兼容性和验证依据，发版时核对上一已发布 tag 到候选 SHA 的范围。固定交付顺序、待补的自动化及复用远端 OpenClaw 飞书机器人的通知合同，统一见 [Windows 持续迭代约定](../docs/guides/windows.md#6-持续迭代的固定交付约定)。现有构建器只生成待验收候选；该约定不代表自动发布、群通知或远端保护已经部署。
 
 组织方式参考 [uv 的贡献指南](https://docs.astral.sh/uv/reference/contributing/)：在一个开发入口里串起准备、测试与发布，并从项目元数据取版本。保留本项目的 develop 预览确认、Python/Rust/内置工作台构建器和本地验证节奏；不照搬其包管理器、自动版本更新或强制发布 PR。
 
@@ -69,9 +77,23 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 具体流程见[开发文件与产物管理](../docs/guides/development-files.md)。新一次性 driver 先登记 current 任务，再经 `python tools/scripts/run_task.py <feature> --output <产物> -- <命令>` 运行；实际写入从 `CE_TASK_WORK_DIR` 派生。入口检查声明路径、固定任务 cwd 和子进程临时目录，不能替代阅读 driver 的真实写入。结项保留最终验收、实际失败、映射清单及仍被引用的构建输入，再整理其他可重建材料；不按日期清空 archive。README 顶部明确当前状态，结束后归档；暂停和待验收保持 current。提交前额外核对原有合并/变基/拣选状态，独立任务不能消费别人的未完成合并。ignored 证据需要另行备份，不自行选择外部目录或上传。
 
+### OpenClaw 飞书接入补丁
+
+飞书服务器插件的唯一 TypeScript 维护源为 `tools/packaging/openclaw-feishu/automation-ingress.patch`，固定上游提交、版本、npm 完整性和原始/补丁文件 hash 记录在同目录 `source.json`，保留上游 `LICENSE`。文件 hash 对文本使用 LF 换行。升级时重新核来源并重测，不直接修改线上 dist，不把服务器插件导入 `web`、Python wheel 或静态 HTTP 资源。
+
+`work/<feature>/` 内的上游检出、独立安装的依赖、日志和 dist 都是可重建材料。补丁增加账号专属 `automationIngress` 与 `automationProducerToken` 的严格配置、SecretInput 激活解析及 CE 卡片投递。CE 卡复用原 WebSocket/SDK 和 SQLite 持久入口，严格使用 SDK 的 operator/context 与原 event_id；固定 HTTPS producer 地址返回 pending/acknowledged 持久回执后才完成原 claim，失败由原队列重试，停止账号后不得采用在途回执。回执仅代表 Hub 收件，不代表人工批准。非 CE 卡保持原处理；CE 未配置时拒绝投递，不落普通模型。账号配置不能从频道顶层继承 producer 凭据。实际部署、飞书发送及 TLS 现场仍须另行验收。
+
+在固定源码根使用符合上游 engines 的显式 Node 和 `source.json` 固定的 pnpm；各检出独立安装依赖，默认禁用安装脚本，不运行个人配置或真实会话。定向验证入口为 `node scripts/test-projects.mts extensions/feishu/src/automation-config.test.ts extensions/feishu/src/secret-contract.test.ts extensions/feishu/src/config-schema.test.ts extensions/feishu/src/accounts.test.ts extensions/feishu/src/automation-card-ingress.test.ts extensions/feishu/src/feishu-ingress.test.ts -- --maxWorkers=1`。局部运行产物构建入口为 `node scripts/lib/plugin-npm-runtime-build.mjs extensions/feishu`；dist 不等于可安装发行包或部署验收，发行元数据必须沿用上游发布配方。
+
+正式组装入口 `tools/packaging/build_openclaw_feishu.py` 接受 `--source` 独占固定源码目录、`--node` 明确 Node 可执行文件、`--pnpm` 固定版本包的 `bin/pnpm.mjs`，以及仓库 `work/<feature>/` 下尚不存在的 `--output`。源码须已独立安装上述测试与构建的依赖；上游测试 SDK 的 worker 编译会引用其它插件入口与 UI 测试配置，稀疏检出须覆盖真实导入闭包。组装入口不安装依赖、不启动模型或部署。
+
+入口先核 HEAD、原文件完整 hash、patch/LICENSE hash、实际 Node/pnpm 版本，再在输出目录从原始字节正反应用 U0 patch 并严格核重建字节。应用使用 `git apply --unidiff-zero`，不忽略空白或尝试模糊匹配。原源码只允许未改动基线或精确匹配本 patch 的已应用状态；不覆盖其它工作。`--check` 仅作这些校验；完整运行再执行上述官方测试和局部 runtime 构建，产出 runtime 文件、逐文件 hash、命令日志与 receipt，失败也记录 receipt。子进程临时目录归该输出，不改系统 TEMP/TMP。构建器边界验证使用 `python -m unittest -v tests.backend.test_openclaw_feishu_build`。
+
+`--pack` 与 `--check` 互斥，在本轮测试与 runtime 构建之后调用固定上游 npm manifest overlay 和 `npm pack --json --ignore-scripts`，不执行发布脚本。需要所选 Node 工具链相邻的 npm CLI；依赖打包可能访问公共 npm registry，缓存、空 npm 配置和 HOME 均属于本次输出。检查通过后，构建收据写入 `packageBuilt` 和 tgz 的 SHA-256。测试与运行时构建的完整输出分别保存在 `command-1.log` 和 `command-2.log`。安装验收在隔离的固定版本宿主中单独进行，记录同一 tgz 的 SHA-256、实际加载入口和注册的飞书通道。许可或包检查失败保留失败收据。
+
 ## 功能目录与新增代码归属
 
-管理后端沿用 Python，Windows 进程观察由 Rust 组件负责；前端保留 HTML/CSS 和普通脚本，本机观察与每日资讯使用 TypeScript 源码及已生成 JS，工具只在开发和验证时使用。普通启动无需 Node/npm，其他模块继续手写 JS。后端按实际职责组织，新增代码优先放入下表对应功能包；不为每个功能预建空的通用分层。
+管理后端沿用 Python，Windows 进程观察由 Rust 组件负责。内置工作台使用独立 React/TypeScript/Node 构建单元；Studio、账号、新闻及兼容页面保留 HTML/CSS 和普通脚本，本机观察与资讯模块使用 TypeScript 源码及已生成 JS。单独运行 Python 管理服务无需 Node/npm，完整 Windows 产品自带所需 Node 运行时；开发完整工作台按下文准备工具与构建。后端按实际职责组织，新增代码优先放入下表对应功能包；不为每个功能预建空的通用分层。
 
 | 后端目录 | 职责 |
 |---|---|
@@ -100,7 +122,13 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 ### 内置项目工作台源码与构建
 
+正式入口支持 `--check-only` 预检、`--store-dir` 下载缓存以及受校验的 `--reuse-build` 后段重新组装，具体限制见 [Windows 构建流水线](../docs/guides/windows.md#构建与技术预发布)。原始字节需要固定的文件由 `.gitattributes` 声明换行；来源清单和材料摘要必须与审核后的实际字节一致，不能靠切换全局 `core.autocrlf` 修复某个候选。
+
+内置工作台在 packages 生成后、Web 打包前执行 `config/tsconfig.platform-web.json` 的生产 Web 类型检查，诊断非零即停止。它保留原编译选项及生产入口，只区分测试文件与测试辅助资料；生产代码如果引用未纳入的测试资料仍会报错。完整上游检查 `config/tsconfig.tc.web.json` 保持原样：初次纳入时明确排除的测试资料不属于本平台交付范围，这条检查仍可能失败，不能把生产门禁通过写成完整上游测试通过。日常修改继续运行所属功能的实际测试。
+
 `web/workbench-engine` 保存固定上游的桌面、Web、移动端和运行时源码，保留内部相对目录及许可。来源清单位于 `tools/packaging/workbench-engine-source.json`，精确记录文件、资源与本地适配；新增文件须同时更新清单。它是独立 React/TypeScript/Node 构建单元，其他普通脚本页面仍遵守原目录与编译合同。
+
+来源清单中的 `scope: source-and-build-only` 是构建校验合同，表示它只登记源码、资源许可与构建输入，不记录发行功能的验收状态。`upstream` 保留真实上游仓库与固定提交，品牌清理不删除来源、版权或许可证。实际 Windows 产品的装配、安装与功能验收见[对应发行说明](https://github.com/zxl123456123/control-everything/releases)；源码启动管理网关也不会自动构建或装配完整内置工作台。
 
 项目之外沿用 Studio；项目内部接入完整原工作台和配置。项目添加沿用原生目录浏览、新建和克隆控件，成功后由 `/api/workbench/adopt-repo` 根据当前受管运行时的真实 Repo 幂等登记，不让平台表单替换原流程；列表确认失败只重试登记或读取，不重放创建、克隆。账号与设备统一使用 Studio 全局页面，原生旧移动入口仅保留兼容转入。源码持有与构建不代表运行时、Android APK或自建账号服务已验收。旧独立 iframe 预览保留为历史开发工具，不是最终产品接入方案。普通 Python wheel 当前不包含此源码树、Node或原生产物，HTTP也不递归提供该目录。
 
@@ -118,7 +146,7 @@ python tools/packaging/workbench_engine.py check-output --run-dir C:/example/che
 
 journal v4 身份变更的降级数据使用 `node tools/packaging/export_workbench_journal_v3.mjs <source-db> <new-output-directory>`（显式 Node 24 和本检出独立依赖）。它保留源数据库，通过 SQLite backup API 导出含 WAL 的一致副本，在副本内转换地址/回执后发布独立 v3 数据文件；目标目录必须全新，失败的 pending 文件保留，不覆盖已有产物。实际回退前停止应用和 Agent，再导出最后写入；该工具不安装旧版本、不替换运行中的 profile，也不处理配置/其他数据迁移，不能单凭导出成功宣称整个应用已回退。
 
-Windows 原生 Hook 使用 `native/windows-agent-hook`，正式入口为 `config/scripts/build-windows-agent-hook.mjs`，默认交付文件是该包下 `.build/zkyq-agent-hook.exe`。该包的 `target/` 与 `.build/` 为该入口精确声明的编译目录，不进入源码清单；打包只收集上述 EXE，其他目录仍按来源清单核验。改名验收核对实际 PE 属性、原执行权限和真实 EXE 的中性响应及本机事件上报。
+Windows 原生 Hook 使用 `web/workbench-engine/native/windows-agent-hook`，正式入口为 `web/workbench-engine/config/scripts/build-windows-agent-hook.mjs`，默认交付文件是该包下 `.build/zkyq-agent-hook.exe`。该包的 `target/` 与 `.build/` 为该入口精确声明的编译目录，不进入源码清单；打包只收集上述 EXE，其他目录仍按来源清单核验。改名验收核对实际 PE 属性、原执行权限和真实 EXE 的中性响应及本机事件上报。
 
 字体、供应商图标、完整界面静态导入资源及Windows launcher编译图标仅按清单精确字节和完整notice放行；未知媒体、上游执行规则、私人fixture和任意嵌套docs仍拒绝。文本仍经隐私与Gitleaks扫描，changes模式按被检查commit自己的清单核验。对应用来源/构建规则的修改运行：
 
@@ -131,21 +159,31 @@ lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
 
 ### Studio 与内置项目工作台开发预览
 
-产品入口 `/studio` 在内置运行时已装配时使用同文档项目界面。项目外复用 `studio-preview.*` 的已选布局；项目内统一进入原生开发工作台，保留会话、终端及 Orca 工作区板。Studio 自研进展看板已退役，不再加载其展示资源，也不回退到旧事项看板。Studio 在 Shadow DOM 中隔离样式，仍访问同源真实 API，不使用 iframe。`/studio-shell` 只提供固定的 Studio 模板，脚本与样式由入口明确列出；未装配运行时的服务继续提供独立 Studio。
+多仓项目沿用平台项目的目录绑定。在 `/workspace-admin` 编辑同一项目，主目录选择一个 Git 仓库，用“附加工作目录”添加另一个仓库根目录并保存。在 Studio 打开该项目，工作区顶部的“仓库概览”按绑定显示工作树、本地改动和远端检查。“查看改动”定位到该工作树的 Git 更改面板。PR 和失败检查链接打开托管服务的对应详情。开发预览的 `--workspace-root` 需要覆盖这些仓库。未连接托管时仍可查看本地 Git 状态。
+
+产品入口 `/studio` 在内置运行时已装配时使用同文档项目界面。项目外复用 `studio-preview.*` 的已选布局；项目内统一进入原生开发工作台，保留会话、终端及内置工作区板。Studio 自研进展看板已退役，不再加载其展示资源，也不回退到旧事项看板。Studio 在 Shadow DOM 中隔离样式，仍访问同源真实 API，不使用 iframe。`/studio-shell` 只提供固定的 Studio 模板，脚本与样式由入口明确列出；未装配运行时的服务继续提供独立 Studio。
 
 项目路径使用 `#project/<id>/workspace` 等片段，旧直接项目 URL 保持兼容。旧项目 tasks、review、attention、monitor、items、board、manage 片段归一到同项目开发页，全局 inbox、tasks、attention 入口回项目总览。原工作区侧栏切换已登记目录时同步项目身份；未关联开发目录的会话等项目范围能力不能沿用旧项目。离开前先处理已打开的编辑窗口，草稿不因页面切换丢失。`orca-surface.js/css` 仅保留旧预览历史。
 
 集成服务的旧 `/workspace` 入口回到 `/studio`，保留项目片段；未装配运行时的服务维持原入口。零项目总览的“进入工作台”打开 `#workbench`，以受保护的 runtime-only bootstrap 加载完整原生空工作台；旧 `#workspace`、`#project-setup` 映射到同一入口。内层 `add-repo`、侧栏及筛选菜单沿用原生添加、浏览宿主、新建 Git 项目和克隆流程，取消保留当前工作台。原生操作成功后由 `/api/workbench/adopt-repo` 按受管运行时中的真实 Repo 幂等登记，确认平台列表后继续原生流程；未确认时不重放创建或克隆。新建 Git 项目沿原生规则初始化和首次提交，需要该运行环境具备提交身份；添加已有 Git 目录按原生仓库根解析。普通目录沿用原添加目录流程。项目行加号只创建该项目下的工作区；来源许可与外部 Agent 配置保留在高级管理入口。
 
-项目总览默认显示正常项目，三点菜单只提供归档或恢复，不提供外层改名、项目配置或管理表单；“全部”包含两种状态，正常用蓝色、归档用琥珀色标记，名称保持普通字号。归档或恢复经带 expected 快照的保存接口确认后更新列表；失败不重放写入。原生项目名称在 bootstrap 时同步；内层沿用原名称编辑、移除按钮和原确认控件。集成模式的移除保存平台归档，保留文件、事项、终端与草稿，不调用原生 repo.rm；恢复后重新显示。原生“项目设置”保留图标、Hooks、Git、MCP 等配置。顶部显示当前项目名称，切换项目使用原生侧栏。内层工作区创建绑定当前已登记项目及宿主，不能被旧筛选或旧创建草稿切到另一项目。PlatformProjectContext 的 undefined 表示独立工作台，null 表示平台尚无已验证项目，活动页在后者显示空范围而非全局数据。
+项目总览默认显示未归档项目，整卡进入工作区，名称保持普通标题；不重复显示文件夹图标与完整路径。“打开项目”进入既有原生工作台流程，三点菜单可按需查看目录，有写权限时再提供归档或恢复，不提供外层改名、项目配置或管理表单。“全部”包含归档项目，归档使用琥珀色状态文字；未归档本身不代表项目正常或已完成。首页继承宿主主题和材质变量，不另建透明度或主题存储。归档或恢复经带 expected 快照的保存接口确认后更新列表；失败不重放写入。原生项目名称在 bootstrap 时同步；内层沿用原名称编辑、移除按钮和原确认控件。集成模式的移除保存平台归档，保留文件、事项、终端与草稿，不调用原生 repo.rm；恢复后重新显示。原生“项目设置”保留图标、Hooks、Git、MCP 等配置。顶部显示当前项目名称，切换项目使用原生侧栏。内层工作区创建绑定当前已登记项目及宿主，不能被旧筛选或旧创建草稿切到另一项目。PlatformProjectContext 的 undefined 表示独立工作台，null 表示平台尚无已验证项目，活动页在后者显示空范围而非全局数据。
 
-进展专用 JS/CSS 及其 HTTP、打包登记已移除。原生工作区状态仍由 Orca 管理，不与本平台业务完成状态自动等同。已有事项、交付、反馈、验收记录及独立兼容管理页的共享 API 保留；退役展示页不迁移或删除用户数据。
+进展专用 JS/CSS 及其 HTTP、打包登记已移除。首页仅只读显示已有人工项目记录：完成用绿点＋“已完成”，在做显示“进行中”，等我显示“需处理”；没有记录不假造状态。首次读取、刷新相同结果和切换布局不重复播放完成动画，实际变化仅让状态小点短暂变化，并以不抢焦点的方式播报。首页和内部工作区不绘制固定渐变光晕；面板半透明不代表Windows原生桌面透窗。原生工作区状态仍由内置工作台管理，不与本平台业务完成状态自动等同。已有事项、交付、反馈、验收记录及独立兼容管理页的共享 API 保留；退役展示页不迁移或删除用户数据。
 
 原生开发由后端持久启动意图、宿主唯一绑定与有界观察形成进展。原生输入通过受限 owner 方法和持久回执处理，浏览器不直接发送终端输入，也不以临时 tab/PTY 作为永久会话身份。后台只读观察已有目标和发送回执；刷新、查询与服务重启不会自动创建会话或重发消息。没有可信绑定或交付材料时显示来源缺口，Agent 正常结束只产生未独立验证的候选成果，不能自动确认完成。缺少结构化请求身份的提问或权限操作返回原会话处理。
 
 项目活动页的办公室视图沿用现有项目与宿主范围、活动线程和详情面板，字符场景位于 `web/workbench-engine/src/renderer/src/components/activity/office-scene/`，并保留原作者许可。场景只展示有来源的 Agent 状态，普通状态变化不制造任务交接；屏幕或视图不可见时停止绘制。新增代码须登记引擎源码清单，并通过原生活动范围、场景生命周期和集成浏览器验收。
 
 原生交付与反馈 API 继续保留当前 delivery ID、版本和发送回执等原有合同，旧人工验收仍要求结论、理由和确认；本次只移除进展展示页的写操作。保存、输入已接受、观察到继续执行与完成仍是不同事实，历史回执按实际状态显示，送达未知不能自动重发。项目外工作台样式和开发区保持原职责；本模块继承宿主主题，真实 Shadow DOM、黑白主题与窄屏交互须另行验证。
+
+#### 在一个事项中比较两个方案
+
+1. 在本机项目工作区打开「任务流水线」，新建或选择一个事项。例如，为已有新闻页写下「按分类筛选，点击标题打开详情」。比较取项目登记目录当前已提交的 Git HEAD，共享事项说明，每边有独立工作树、方向和 Agent 会话。
+2. 点「试两个方案」，给 A 填「列表布局」，给 B 填「卡片布局」，分别选择已配置的 Agent，点「启动 A 和 B」。让 Agent 按项目启动方式在各自工作树的独立回环端口启动服务。在 Windows 上，以工作树中脚本的绝对路径启动服务，可让宿主辨认监听进程属于哪个候选。
+3. 分别点 A、B 各自的「打开预览」。两个窗口顶部会持续显示事项和方案名。在两页筛选同一分类并打开同一篇新闻。页面尚未启动时可在该窗口刷新；页面禁止嵌入时窗口会提示限制。
+4. 回到事项，在 B 的方向下面点「选这版」，输入一条可辨认的修改意见。看到「会话已接收」后，在 B 的会话检查该条消息，并到 A 的会话对照。关闭再打开抽屉，重新选择该事项，检查选中标识与发送记录。偏好保存在此事项的比较记录中，合并与验收由项目负责人另行决定。
+5. 验证单侧失败时，使用独立 profile 和另一个事项，A 选择在该宿主禁用的 Agent，B 选择已启用的 Agent。确认 A 显示「启动失败」后，在 B 的预览重复相同操作。
 
 
 开发预览默认沿用启动进程的本机工具路径、用户目录、Git 与 Agent 配置，应用项目库和运行时状态仍写入显式指定的独立 profile；不复制账号凭据。可登记本机真实项目进行开发，也可使用合成 Git 项目复现问题。完成源码单元构建后，用开发入口启动。`--workspace-root` 只填写本次允许使用的项目目录，可重复传入；各路径必须使用本机实际绝对路径：
@@ -158,7 +196,19 @@ python tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/pr
 
 入口先绑定平台端口，再显式准备自有运行时，获得确切 WebSocket 地址后才提供页面。打开 `http://127.0.0.1:8769/studio`；端口不决定环境继承，配置由服务启动方式决定，浏览器不持有owner凭据。退出时只回收本次管理的进程，失败保留证据。页面可打开不代表个人项目、模型付费调用、Android或自建账号现场已通过。
 
-`preview_studio.py` 仅供静态资源检查，不提供业务 API，页面会明确显示数据加载失败，不能将其作为融合验收。定向验证：
+在本地网关打开 `/studio#news`，工作台的「新闻」直接展示 AI 热点榜。已有 `/news` 书签打开同一个榜单，本机旧地址 `/hot` 转到 `/news`。点击事件可查看代表报道、报道时间线及每日热度，选中来源原文会另开窗口。「来源与更新」可管理本机订阅。远程工作台使用既有 `/news` 文档权限打开榜单与详情，部署资源清单按实际发布版本登记热点 JS/CSS。
+
+打开新闻默认展示今天最近生成的日榜。当日尚无版本时可当场更新。「立即更新」按所在榜采集，日榜生成今天的新版本，最新热点按近 24 小时生成。当天的定时版可单独回看。收起采集弹窗仍可阅读和切榜，服务端按点击区分结果与失败原因。断线后「查询更新结果」只查询原操作。从详情返回可恢复原版本和阅读位置，嵌入页随工作台外观变化。
+
+手动日榜、即时版本与采集回执按 profile 存入 `news-reader/hot-live.sqlite3`。原有正式日榜保留其日期链接和截止时间。阅读器与热点订阅的包含、排除词均匹配标题、摘要和已取得的正文，统一全半角与大小写，排除词优先。
+
+本机网关每半小时调用 `ProfileFeedBatch` 读取启用的 RSS/Atom 和 Hacker News。`news_hot_history` 保存成功读取的报道和首次发现时间。定时版按前后两个有效截止时刻汇总首次发现的报道，起点包含、终点排除，应用当前启用来源及其筛选规则。默认北京时间 06:31，用户可在日榜旁「调整时间」。本机 profile 单独保存日榜时刻、修订号与窗口界线。当期开始后改时，下一期使用新时刻。遇到短暂错误时沿原榜期重试。有时间戳的报道按原文时间计算热度，缺少时间戳时使用首次发现时间。
+
+`workspace/news_hot.py` 从窗口内的候选中筛选近期 AI 报道，按规范化的原文链接去重，以标题和摘要的 TF-IDF 查找可能相关的报道，再比较标题中的动作、数字与文字重合情况来归并事件。近 48 小时内每个独立原文域名取最新一次报道，按 24 小时半衰期加权求和，最多展示十个事件。网关把榜单和事件详情保存在当前 profile 的 `news-reader/hot-editions.sqlite3`。同主体、同命名产品及同版本的中英明确发布标题可归并，带额外用途文字的标题仍按原有规则判断。SQLite 短暂锁冲突时按同一窗口有界重试。当期窗口没有可用的来源记录时，页面可以继续显示已发布的一期和实际出榜日期。
+
+运行 `python tools/scripts/preview_studio.py --port 8786`，打开 `http://127.0.0.1:8786/hot` 可查看固定样本。此预览从 `web/workspace/hot-data.js`、`hot-story-data.json` 读取榜单与事件详情。验证每日更新请启动本地网关。
+
+`preview_studio.py` 也可用于 Studio 静态资源检查。Studio 依赖业务 API 的部分会显示数据加载失败。定向验证：
 
 ```powershell
 node --test tests/frontend/test_orca_surface.cjs
@@ -365,13 +415,13 @@ node tests/e2e/verify_workspace.cjs --fixture
 
 ## 协作和交接
 
-### 管理库schema2与离线迁移验证
+### 管理库与离线迁移验证
 
-管理schema、profile配置和backup manifest分别版本化；schema1只能显式通过 `python -m control_everything.profile migrate-tasks --data-dir <绝对目录>` 升级。新库直接schema2；restore兼容manifest1/schema1与manifest2/schema2，旧结构恢复发布后仍须显式迁移。不得在HTTP启动、Profile.open或配置保存中隐式升级，不删除未知表或执行账本以适配schema。
+管理库、profile 配置和备份清单分别版本化。新库使用 schema 19，新增事项比较、候选及定向意见三张表。旧库先停止服务，再显式运行 `python -m control_everything.profile migrate-tasks --data-dir <绝对目录>` 备份并升级。恢复支持 schema 1 至 19 的备份，保留备份原结构；旧结构恢复后仍须显式迁移。版本与表集合见 `src/control_everything/workspace/task_schema.py`，备份合同见 `src/control_everything/profiles/profile_import.py`。
 
-任务存储的唯一写表为task_items，tasks/todos仅为保留原ID的只读视图。所有管理连接严格核schema后注册无副作用writer版本函数，固定DML guards拒旧连接误写；这是版本兼容机制，不是对恶意DB编辑的安全认证。项目写入及事项写入要在同一事务失效列表revision，不能只修改项目归档状态而接受旧分页。
+任务事项本体写入task_items，tasks/todos仅为保留原ID的只读视图；运行、派发、交付与审核分别保存到所属账本。所有管理连接严格核schema后注册无副作用writer版本函数，固定DML guards拒旧连接误写；这是版本兼容机制，不是对恶意DB编辑的安全认证。项目写入及事项写入要在同一事务失效列表revision，不能只修改项目归档状态而接受旧分页。
 
-迁移的SQLite一致备份在写事务外取得，EXCLUSIVE内重核源事实后逐条DDL/复制/校验/更新版本并提交，不能用executescript隐式提交。失败回滚并保留备份；回退旧程序前先 `preserve-tasks` 保全最新schema2，再恢复旧备份到新目录，不覆盖新库。备份包含私密路径和管理数据，不提交。
+迁移的SQLite一致备份在写事务外取得，EXCLUSIVE内重核源事实后逐条DDL/复制/校验/更新版本并提交，不能用executescript隐式提交。失败回滚并保留备份；回退旧程序前先 `preserve-tasks` 保全当前管理库，再恢复旧备份到新目录，不覆盖新库。保全不会将新运行或交付语义反写为旧版本格式。备份包含私密路径和管理数据，不提交。
 
 实现者仅运行经代码核过的无listener合成合同；真实旧连接/多进程停写、CLI迁移恢复回退、HTTP/Edge以及全量discover由验收负责人承接并保存全部退出码、失败和清理收据。纯单测入口为 `tests.backend.test_task_store` 与 `tests.backend.test_task_migration`；它们只操作TemporaryDirectory，不是用户迁移验收。
 
@@ -413,11 +463,13 @@ python tools/scripts/check_repository.py release --manifest work/checks/candidat
 
 发现真实秘密先由持有人撤销或轮换，公开记录只留类别和位置。当前树清理、当前候选、待推送提交及既有历史是四种范围；改当前文件不等于清理历史。历史改写、强推和删除分支仍须明确授权。
 
-## 可选 CI 与发布
+## 自动源码检查与发布
 
-当前快速开发阶段，`repository-checks` 只保留手动 `workflow_dispatch`，提交和推送不会自动触发，也不是 main 的合入门槛。需要完整检查时由维护者主动运行；本地未执行的全量检查不能记为通过。
+`repository-checks` 对 main/develop 的推送及目标为这两个分支的 PR 自动运行 `windows-tests`、`architecture-boundaries` 和 `new-content-checks`。后端测试步骤按 [Python UTF-8 模式](https://docs.python.org/3.12/library/os.html#python-utf-8-mode)设置 `PYTHONUTF8=1` 并使用 `-X utf8`；先创建并解析本检出的 `work/ci-tests/tmp`，仅在该步骤给测试进程及子进程设置 `TEMP`、`TMP`、`TMPDIR`，避免 runner 的区域编码和 8.3 短路径影响测试，不修改用户或系统环境。手动 `workflow_dispatch` 额外运行 `release-readiness`，检查当前完整跟踪树。自动触发不等于已配置合并必需检查；本地或远端未执行的检查不能记为通过。
 
-手动检查保留 `windows-tests`、`architecture-boundaries`、`new-content-checks` 和 `release-readiness`。新增内容检查比较所选提交与其第一父提交，完整候选检查覆盖当前跟踪树；两者不能互相替代。权限仍为 `contents: read`，不上传扫描报告。
+`check_ci_changes.py` 从事件文件取得检查范围：push 扫描推送前后之间的全部提交；新分支首次 push 用明确的 `--from-root` 扫描全部可达历史；PR 从事件记录的基分支 SHA 检查到本次检出的合并提交，要求合并恰有两个父提交、第二父提交等于事件 head，且事件 base 是第一父提交或其祖先，基分支前进后仍保留原扫描起点；手动运行检查所选提交与其第一父提交，根提交同样显式扫描。范围缺失、SHA 不合法或 checkout 不匹配时失败，不缩小成最近一个提交。区间内曾加入又删除的内容仍受检查，完整候选检查不能替代历史检查。
+
+权限为 `contents: read`，checkout 不保存凭据，PR 使用普通 `pull_request`；不上传包含扫描明细的报告。只有源码测试和架构检查取消同一事件/分支的旧运行，内容检查保留每次推送的完整区间。该安排采用 [GitHub 的事件与合并提交语义](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)，不使用可向外部分支暴露写权限的 `pull_request_target` 执行待审代码。
 
 main 的远端规则仅保留防强推与防删分支，不要求 PR 或必需 CI。调整远端规则后必须读取实际生效结果；以后恢复多人协作门槛须由项目主导者另行决定，不能从旧说明自动重建。
 
@@ -425,7 +477,7 @@ main 的远端规则仅保留防强推与防删分支，不要求 PR 或必需 C
 
 ## 源码与测试目录
 
-后端生产源码在 `src/control_everything`，业务按 `http`、`sessions`、`workspace`、`execution`、`profiles`、`integrations` 组织，安装维护归 `installation`，Win32 适配归 `platform`。前端使用原生 HTML/CSS 和普通脚本，唯一资源源码放在 `web/sessions`、`web/progress`、`web/workspace`、`web/product`，构建 wheel 时按 HTTP 白名单收进包内；普通启动直接消费已交付 JS，无需 Node、npm 或现场编译。原有页面和资源 URL 保持不变，例如 `/workspace.js` 对应物理文件 `web/workspace/workspace.js`；独立产品介绍页 `/product` 对应 `web/product/index.html`。
+后端生产源码在 `src/control_everything`，业务按 `http`、`sessions`、`workspace`、`execution`、`profiles`、`integrations` 组织，安装维护归 `installation`，Win32 适配归 `platform`。普通管理页面使用 HTML/CSS 和脚本，资源源码放在 `web/sessions`、`web/progress`、`web/workspace`、`web/product`，构建 wheel 时按 HTTP 白名单收进包内；Python 管理服务直接消费已交付 JS，无需 Node、npm 或现场编译。内置 React/TypeScript 工作台唯一源码在 `web/workbench-engine`，单独构建并随完整 Windows 产品装配，不纳入普通 wheel。原有页面和资源 URL 保持不变，例如 `/workspace.js` 对应物理文件 `web/workspace/workspace.js`；独立产品介绍页 `/product` 对应 `web/product/index.html`。
 
 本机观察与每日资讯分别以 `web/workspace/observation.ts`、`news.ts` 和邻近类型声明为手写源码，两个 JS 为同一固定 TypeScript 5.9.3 的生成物；其他模块继续手写 JS。修改对应 TS 后运行 `node tools/scripts/build_observation.cjs build` 或 `node tools/scripts/build_news.cjs build`，连同生成 JS 提交，再用对应 `check` 比较完整字节；不要手改生成物。Node24/项目内固定工具的显式准备、缺工具失败与全部验证命令见[观察前端 TypeScript 开发](CONTRIBUTING.md#观察前端-typescript-开发)。原 URL 和普通脚本相对顺序保留，新 `/news.js` 在页面主脚本前加载，不增加常驻 Node 服务。
 
@@ -479,11 +531,11 @@ Ctrl+C 停网关即可停本批查询，原 Claude/SSH/Zellij 对话继续运行
 
 ### 新闻阅读器
 
-Studio 首页和手机顶部通过 `#news` 在当前工作台内打开新闻；`/news` 保留独立入口。新闻实例由 `news-surface.js` 挂载并保留阅读状态，来源设置由 `news-settings.js` 管理。旧 `news.ts/news.js` 与固定 RSS API 保持兼容；阅读展示在 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。隐藏蜘蛛只停止动画展示，不停止阅读或已启用的更新。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包，不作为 HTTP 静态文件提供；普通阅读和 RSS 无需 Node。
+Studio 首页和手机菜单通过 `#news` 进入 AI 热点榜，由 `news-surface.js` 挂载。来源管理复用 `news-settings.js`。下述阅读器界面和采集契约供维护旧版本及现有客户端使用，相关代码位于 `web/workspace/news-reader.*`，蜘蛛动画在 `news-spider.js`。`news-browser.js`、`news-public-embed.js` 是仅服务端执行的浏览 worker，按白名单入包。普通阅读和 RSS 无需 Node。
 
-“来源与更新”支持内置来源启停、公开 HTTPS RSS/Atom/RSSHub 订阅地址、分组及包含/排除关键词。不连接私网、localhost、带凭据地址或自签名服务，不自动部署 RSSHub。筛选只影响阅读视图，停用来源保留旧内容；已读、收藏、归档仍使用当前浏览器按 reader 身份保存的阅读记录。订阅正文按源实际内容展示；摘要不会被标为全文，自定义来源不自动抓取任意网页正文。
+“来源与更新”支持内置来源启停、公开 HTTPS RSS/Atom/RSSHub 订阅地址、分组及包含/排除关键词。不连接私网、localhost、带凭据地址或自签名服务，不自动部署 RSSHub。来源关键词筛选会影响阅读视图以及热点榜的入选范围，停用来源保留旧内容；已读、收藏、归档仍使用当前浏览器按 reader 身份保存的阅读记录。订阅正文按源实际内容展示；摘要不会被标为全文，自定义来源不自动抓取任意网页正文。
 
-计划默认关闭；启用时明确选择间隔频率（15 分钟至 7 天）或每日时刻与时区。计划更新“来源与更新”中启用的来源；专栏编辑器中的来源继续按需刷新，手动刷新仍包含专栏缓存。公开浏览采集须另外选择纳入计划、主题和关键词。计划由服务启动恢复，关闭网页仍执行，服务退出即停止；重启后错过多次只合并一次。保存设置与执行成功分开，界面显示下次、上次和失败状态。同一 profile 只允许一个服务写入；订阅批次与浏览采集共用一个执行槽，繁忙的手动请求不会排队，未核验进程清理时停止新采集。升级或回退前先停止该 profile 的旧服务，旧版本不能识别新 owner 锁。
+阅读器的可选更新计划默认关闭，热点榜依照其固定频率读取已启用来源。启用阅读器计划时明确选择间隔频率（15 分钟至 7 天）或每日时刻与时区。计划更新“来源与更新”中启用的来源；专栏编辑器中的来源继续按需刷新，手动刷新仍包含专栏缓存。公开浏览采集须另外选择纳入计划、主题和关键词。计划由服务启动恢复，关闭网页仍执行，服务退出即停止；重启后错过多次只合并一次。保存设置与执行成功分开，界面显示下次、上次和失败状态。同一 profile 只允许一个服务写入；订阅批次与浏览采集共用一个执行槽，繁忙的手动请求不会排队，未核验进程清理时停止新采集。升级或回退前先停止该 profile 的旧服务，旧版本不能识别新 owner 锁。
 
 阅读列表默认按上海时区的当天发布日期筛选，发布说明缺发布日期时使用更新时间，HN 使用收录时间；抓取时间不会把旧文变成今日新闻。可从日期选择或空态“查看历史”切到全部，不删除历史或收藏；页面跨午夜自动更新。卡片取已有正文首个自然段作预览，只用“图文/文章”标识媒体类型；来源旁蓝点为未读，空心灰点为已读，阅读标记继续保存在账号/阅读器作用域内。未知正文先读取再打开，确认仅有失败摘要的条目按内容签名从列表隐藏，正文更新后可恢复；不会把错误/重试小字留在正文里。采集时间与来源告警不占阅读页底部，文章操作保留已读、收藏、归档。主标题与正文用颜色/字号分层；Trafilatura 适配保留多级标题、引用、代码及缩进，仍用纯文本 DOM 展示，旧缓存不强制迁移。新闻采集没有 AI 模型调用，正文预览也不是 AI 总结；中文切换仍使用本地翻译模型。
 

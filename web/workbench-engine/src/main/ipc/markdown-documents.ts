@@ -1,3 +1,4 @@
+import { MARKDOWN_MAP_LISTING_ARGS } from '../../shared/markdown-map-discovery'
 import { spawnBundledRipgrep } from '../ripgrep/bundled-ripgrep-spawn'
 import { stopBundledRipgrep } from '../ripgrep/bundled-ripgrep-stop'
 import { resolveBundledRipgrepWslRouting } from '../ripgrep/bundled-ripgrep-wsl-routing'
@@ -9,14 +10,17 @@ import type { MarkdownDocument } from '../../shared/filesystem-entry-types'
 
 export async function listMarkdownDocuments(
   rootPath: string,
-  options: { wslDistro?: string; signal?: AbortSignal } = {}
+  options: { wslDistro?: string; signal?: AbortSignal; markdownMap?: boolean } = {}
 ): Promise<MarkdownDocument[]> {
   options.signal?.throwIfAborted()
   const { wslDistro, wslDistroForOutput: distro } = resolveBundledRipgrepWslRouting(
     rootPath,
     options.wslDistro
   )
-  const child = spawnBundledRipgrep(MARKDOWN_DOCUMENT_LISTING_ARGS, {
+  const args = options.markdownMap
+    ? MARKDOWN_MAP_LISTING_ARGS
+    : MARKDOWN_DOCUMENT_LISTING_ARGS
+  const child = spawnBundledRipgrep(args, {
     cwd: rootPath,
     wslDistro,
     wslDistroForOutput: distro,

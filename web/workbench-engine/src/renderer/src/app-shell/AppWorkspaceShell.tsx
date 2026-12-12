@@ -15,6 +15,9 @@ import { PlatformWorkspaceToolbar } from '../web/PlatformWorkspaceToolbar'
 import { useAppStore } from '../store'
 import { SYNC_FIT_PANES_EVENT } from '@/constants/terminal'
 
+const WorkspaceMarkdownMap = lazy(
+  () => import('../components/workspace-markdown-map/MarkdownMapScope')
+)
 const Landing = lazy(() => import('../components/Landing'))
 const WorktreeCreationPanel = lazy(
   () => import('../components/worktree-creation/WorktreeCreationPanel')
@@ -97,6 +100,9 @@ export function AppWorkspaceShell(props: {
 }): React.JSX.Element {
   const { layout, floatingWorkspace } = props
   const platformMode = ['/studio', '/workbench/web-index.html'].includes(window.location.pathname)
+  const [mapOpen, setMapOpen] = useState(false)
+  const showMap =
+    platformMode && layout.workspaceChromeActive && mapOpen && Boolean(layout.activeWorktreeId)
   const [shell, setShell] = useState<HTMLDivElement | null>(null)
   const canvasFocusRef = useRef<HTMLElement | null>(null)
   const [panelOverlay, setPanelOverlay] = useState<'none' | 'tools' | 'both'>('none')
@@ -166,6 +172,7 @@ export function AppWorkspaceShell(props: {
         ref={setShell}
         className="flex flex-row flex-1 min-h-0 overflow-hidden"
         data-workbench-shell=""
+        data-workbench-map={showMap || undefined}
         data-workbench-panel-overlay={platformMode ? panelOverlay : undefined}
         onKeyDown={(event) => {
           const overlayOpen =
@@ -240,7 +247,12 @@ export function AppWorkspaceShell(props: {
                 canvasFocusRef.current = event.target
               }}
             >
-              {platformMode && layout.workspaceChromeActive ? <PlatformWorkspaceToolbar /> : null}
+              {platformMode && layout.workspaceChromeActive ? (
+                <PlatformWorkspaceToolbar
+                  mapOpen={mapOpen}
+                  onToggleMap={() => setMapOpen((open) => !open)}
+                />
+              ) : null}
               {/* Why: automations/artifacts own their page headers; the stacked titlebar would be an empty 36px stripe. */}
               {layout.stackedSidebarOpen &&
               layout.activeView !== 'automations' &&
@@ -263,7 +275,16 @@ export function AppWorkspaceShell(props: {
                     {layout.showRightSidebarControls ? <RightSidebarToggle /> : null}
                   </div>
                 )}
-                <div className="flex flex-1 min-w-0 min-h-0 flex-col">
+                {showMap && layout.activeWorktreeId && (
+                  <Suspense fallback={<div role="status">正在打开文档导图…</div>}>
+                    <WorkspaceMarkdownMap
+                      key={layout.activeWorktreeId}
+                      worktreeId={layout.activeWorktreeId}
+                      onClose={() => setMapOpen(false)}
+                    />
+                  </Suspense>
+                )}
+                <div className="flex flex-1 min-w-0 min-h-0 flex-col" inert={showMap || undefined}>
                   {layout.shouldMountTerminalWorkbench ? (
                     <TerminalWorkbenchContainer isVisible={layout.terminalWorkbenchVisible}>
                       <Suspense fallback={null}>

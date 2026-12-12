@@ -28,11 +28,8 @@ test('presentState pairs each state with a label, an icon and a pulse mode, and 
   }
 });
 
-test('every icon used by presentState has a matching CSS mask rule', () => {
-  for (const state of Object.keys(expectedTone)) {
-    const icon = api.presentState(state).icon;
-    assert.ok(css.includes(`[data-icon="${icon}"]`) || css.includes(`[data-icon=${icon}]`), icon);
-  }
+test('the shared stylesheet needs no image data URLs for account badges', () => {
+  assert.doesNotMatch(css, /data:image/i);
 });
 
 test('staggerDelay steps by 55ms, caps at the eighth row and ignores invalid indexes', () => {
@@ -48,7 +45,8 @@ test('staggerDelay steps by 55ms, caps at the eighth row and ignores invalid ind
 
 test('the stylesheet respects reduced motion and keeps type and touch targets at the accessible floor', () => {
   assert.match(css, /@media \(prefers-reduced-motion: ?reduce\)/);
-  assert.match(css, /--ca-hit: ?44px/);
+  assert.match(css, /@media \(prefers-reduced-motion:no-preference\)[^{]*\{[^@]*ce-account-pulse[^@]*ce-account-enter/);
+  assert.match(css, /@media \(pointer:coarse\),\(max-width:760px\).*min-height:44px;min-width:44px/);
   const sizes = [...css.matchAll(/font-size: ?(\d+(?:\.\d+)?)px/g)].map(match => Number(match[1]));
   assert.ok(sizes.length > 5);
   assert.ok(Math.min(...sizes) >= 13, 'no text below 13px');

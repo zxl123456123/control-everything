@@ -27,7 +27,12 @@ export type MarkdownPreviewRenderedBlock = { index: number; tree: Root; oversize
 export type MarkdownPreviewDocumentMatch = { block: number; occurrence: number }
 export type MarkdownPreviewWorkerRequest =
   | { id: number; type: 'load'; content: string }
-  | { id: number; type: 'blocks'; indices: number[] }
+  | {
+      id: number
+      type: 'blocks'
+      indices: number[]
+      sourceHit?: import('./markdown-preview-source-hit').MarkdownSourceHit
+    }
   | { id: number; type: 'search'; query: string }
   | { id: number; type: 'cancel-search' }
 export type MarkdownPreviewWorkerResult =

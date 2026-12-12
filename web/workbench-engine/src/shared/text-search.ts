@@ -7,6 +7,7 @@
  * can't re-diverge (notably the relay's old execFile maxBuffer that dropped matches).
  * Design doc: docs/design/share-text-search.md.
  */
+import { MARKDOWN_MAP_DISCOVERY_ARGS } from './markdown-map-discovery'
 import { parseRipgrepMatchJson, type RipgrepMatchMessage } from './ripgrep-dense-match-json'
 import { normalizeSearchResult } from './search-match-count'
 import { escapeRegex } from './string-utils'
@@ -50,7 +51,7 @@ const SEARCH_MAX_FILE_SIZE = 5 * 1024 * 1024
 
 export type SearchOptionsLike = Pick<
   SearchOptions,
-  'caseSensitive' | 'wholeWord' | 'useRegex' | 'includePattern' | 'excludePattern'
+  'caseSensitive' | 'wholeWord' | 'useRegex' | 'markdownMap' | 'includePattern' | 'excludePattern'
 >
 
 /**
@@ -77,7 +78,9 @@ export function buildRgArgs(query: string, target: string, opts: SearchOptionsLi
   if (!opts.useRegex) {
     args.push('--fixed-strings')
   }
-  if (opts.includePattern) {
+  if (opts.markdownMap) {
+    args.push(...MARKDOWN_MAP_DISCOVERY_ARGS)
+  } else if (opts.includePattern) {
     for (const pat of splitSearchGlobPatterns(opts.includePattern, 'rg')) {
       args.push('--glob', pat)
     }

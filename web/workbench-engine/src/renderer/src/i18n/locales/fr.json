@@ -3655,6 +3655,8 @@
             "8e9d603a09": "Détacher l'onglet"
           },
           "QuickLaunchButton": {
+            "hostUnverified": "Impossible de vérifier l’état de l’hôte de cet espace de travail",
+            "inventoryUnavailable": "Impossible de lire la liste des agents de cet espace de travail",
             "348a04c1ad": "Paramètres de l'agent…",
             "ec2adf093e": "Lancer {{value0}} dans un nouveau terminal",
             "465e432ef1": "Impossible de construire la commande de lancement pour {{value0}}.",

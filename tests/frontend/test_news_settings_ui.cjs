@@ -3,6 +3,12 @@
 const test=require('node:test'), assert=require('node:assert/strict'), fs=require('node:fs'), vm=require('node:vm');
 const window={};vm.runInNewContext(fs.readFileSync('web/workspace/news-settings.js','utf8'),{window,URL,Intl,Date});
 const ui=window.NewsSettings;
+test('subscription keywords follow the same literal rules as ranking', () => {
+  for (const row of JSON.parse(fs.readFileSync('tests/fixtures/news/subscription-keywords.json', 'utf8'))) {
+    const config = {view:{}, sources:[{id:row.item.source_id, enabled:true, include:row.include, exclude:row.exclude}]};
+    assert.equal(ui.matches(row.item, config), row.expected, row.name);
+  }
+});
 const settings=()=>({sources:[{id:'a',name:'A',kind:'rss',url:'https://example.com/rss',enabled:true,group:'AI',include:['Ａgent'],exclude:['spam']}],view:{source_id:null,group:null},schedule:{enabled:false,mode:'interval',interval_minutes:null,times:[],timezone:'Asia/Shanghai',browser:{enabled:false,topic:null,query:''}}});
 test('literal normalized rules are reversible and never hide history',()=>{const s=settings(),item={source_id:'a',title:'Agent news',body_blocks:[]};assert.equal(ui.matches(item,s),true);item.title='spam agent';assert.equal(ui.matches(item,s),false);for(const view of ['saved','archived','read'])assert.equal(ui.matches(item,s,view),true);s.sources[0].exclude=[];assert.equal(ui.matches(item,s),true);s.sources[0].enabled=false;assert.equal(ui.matches(item,s),false);assert.equal(ui.matches(item,s,'saved'),true);});
 test('schedule starts disabled and requires explicit frequency or daily time',()=>{const s=settings();assert.equal(ui.validateDraft(s),s);s.schedule.enabled=true;assert.throws(()=>ui.validateDraft(s),/15/);s.schedule.mode='daily';assert.throws(()=>ui.validateDraft(s),/每日/);s.schedule.times=['23:59'];assert.equal(ui.validateDraft(s),s);s.schedule.browser.enabled=true;assert.throws(()=>ui.validateDraft(s),/主题/);});

@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -17,7 +17,7 @@ from control_everything.http.gateway import build_profile_server
 class DeliveryIntegrationTests(unittest.TestCase):
     def test_settings_cas_and_background_run_without_reader_page(self):
         observed = []
-        now = datetime(2026, 10, 28, 8, 0, tzinfo=timezone.utc)
+        now = datetime(2026, 10, 27, 21, 0, tzinfo=timezone.utc)
 
         class Batch:
             def __init__(self, root, sources, run_id, revision, deadline, stop):
@@ -38,10 +38,15 @@ class DeliveryIntegrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Mock()
             source.acquire.return_value = 'synthetic-lease'
-            server = build_profile_server(Path(directory), 0, news_source=source)
+            # Install the synthetic clock and collector before the first scheduled tick.
+            with patch('control_everything.workspace.news_runtime.NewsRuntime.start'):
+                server = build_profile_server(Path(directory), 0, news_source=source)
             reader = server.news_reader
             reader.runtime.clock = lambda: now
             reader.runtime.feed_runner = Batch
+            reader.runtime.start()
+            reader.runtime.tick()
+            reader.runtime.worker.join(3)
             thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .01}, daemon=True)
             thread.start()
 
@@ -69,12 +74,12 @@ class DeliveryIntegrationTests(unittest.TestCase):
                 self.assertEqual((status, saved['settings']['revision']), (200, 1))
                 self.assertEqual(saved['runtime']['next_run_at'], (now + timedelta(minutes=15)).isoformat())
                 self.assertEqual(request('/api/workspace/news/settings', body)[0], 409)
-                self.assertEqual(observed, [])
+                self.assertEqual(len(observed), 1)  # Initial service-owned half-hour poll.
                 # No reader page was opened; the service-owned deadline admits the batch.
                 reader.runtime.tick(now + timedelta(minutes=15))
                 reader.runtime.worker.join(3)
                 self.assertFalse(reader.runtime.worker.is_alive())
-                self.assertEqual(len(observed), 1)
+                self.assertEqual(len(observed), 2)
                 status, current = request('/api/workspace/news/reader')
                 self.assertEqual(status, 200)
                 self.assertEqual(current['runtime']['result'], 'success')
