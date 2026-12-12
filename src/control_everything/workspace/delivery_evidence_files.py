@@ -2,17 +2,21 @@
 
 from collections import Counter
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path, PureWindowsPath
 import re
 import stat
+import struct
 import zlib
 
+from PIL import Image
 
 MAX_CHECKS = 32
 TEXT_LIMIT = 128 * 1024
 PNG_LIMIT = 4 * 1024 * 1024
+PNG_PIXEL_LIMIT = 8192 * 4096
 MISSING_EVIDENCE = '本次交付缺少可核对的证据。'
 _NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,79}\.(png|txt)\Z')
 
@@ -53,6 +57,13 @@ def _artifact(output_dir, name):
         data = _read_file(output_dir, name, PNG_LIMIT)
         if not _complete_png(data):
             raise ValueError('invalid_evidence_png')
+        try:
+            with Image.open(BytesIO(data), formats=('PNG',)) as screenshot:
+                if screenshot.width * screenshot.height > PNG_PIXEL_LIMIT:
+                    raise ValueError('evidence_png_too_large')
+                screenshot.load()
+        except (OSError, EOFError, IndexError, SyntaxError, struct.error, zlib.error, Image.DecompressionBombError):
+            raise ValueError('invalid_evidence_png') from None
     else:
         kind = 'record'
         data = _read_file(output_dir, name, TEXT_LIMIT)
@@ -73,6 +84,12 @@ def _complete_png(data):
         end = offset + 8 + size
         if end + 4 > len(view) or zlib.crc32(view[offset + 4:end]) != int.from_bytes(view[end:end + 4], 'big'):
             return False
+        if kind == b'IHDR':
+            if size != 13:
+                return False
+            compression, _, interlace = view[end - 3:end]
+            if compression != 0 or interlace not in (0, 1):
+                return False
         offset = end + 4
         if kind == b'IDAT' and size:
             pixels = True
@@ -102,7 +119,7 @@ def _label(value, limit):
 def collect_evidence(output_dir, step_id):
     """Snapshot independent checks without changing the fixed command's outcome."""
     try:
-        manifest = json.loads(_read_file(output_dir, 'evidence.json', TEXT_LIMIT).decode('utf-8'))
+        manifest = json.loads(_read_file(output_dir, 'evidence.json', TEXT_LIMIT).decode('utf-8-sig'))
     except (ValueError, RecursionError):
         return []
     if not isinstance(manifest, dict) or manifest.get('step_id') != step_id:

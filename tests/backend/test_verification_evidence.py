@@ -1,10 +1,14 @@
+import codecs
 import hashlib
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
+import zlib
 
 from control_everything.execution.verification import read_verification_receipt, run_verification
 from control_everything.workspace.delivery_evidence_files import collect_evidence, read_artifact
@@ -24,6 +28,15 @@ checks = [
 ]
 (root / 'evidence.json').write_text(json.dumps(dict(step_id=os.environ['CE_EVIDENCE_STEP_ID'], checks=checks)))
 """
+
+
+def rgb_png(width, height, compressed_pixels, *, compression=0, interlace=0):
+    """Keep chunk checksums correct independently of the dimensions and pixel stream."""
+    def chunk(kind, payload):
+        return struct.pack('>I', len(payload)) + kind + payload + struct.pack('>I', zlib.crc32(kind + payload))
+
+    header = struct.pack('>IIBBBBB', width, height, 8, 2, compression, 0, interlace)
+    return b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', header) + chunk(b'IDAT', compressed_pixels) + chunk(b'IEND', b'')
 
 
 class VerificationEvidenceTests(unittest.TestCase):
@@ -73,6 +86,48 @@ class VerificationEvidenceTests(unittest.TestCase):
         rows = collect_evidence(second['output_dir'], 'two')
         self.assertTrue(all(row['status'] == 'unverified' and 'artifact' not in row for row in rows))
         self.assertTrue(read_artifact(first['output_dir'], old['evidence'][0]['artifact']))
+
+    def test_manifest_with_utf8_bom_matches_plain_manifest(self):
+        identity, receipt = self.verify('windows', WRITE_EVIDENCE)
+        output = identity['output_dir']
+        manifest = output / 'evidence/evidence.json'
+        raw = manifest.read_bytes()
+        manifest.write_bytes(codecs.BOM_UTF8 + raw)
+        self.assertEqual(collect_evidence(output, 'windows'), receipt['evidence'])
+        manifest.write_bytes(codecs.BOM_UTF8 + b'\xff' + raw)
+        self.assertEqual(collect_evidence(output, 'windows'), [])
+
+    def test_unreadable_pixels_only_downgrade_their_screenshot(self):
+        identity, receipt = self.verify('screens', WRITE_EVIDENCE)
+        output = identity['output_dir']
+        path = output / 'evidence/screen.png'
+        pixels = zlib.compress(bytes(4))
+        for name, png in [('zero width', rgb_png(0, 1, pixels)),
+                          ('unknown compression', rgb_png(1, 1, pixels, compression=1)),
+                          ('unknown interlace', rgb_png(1, 1, pixels, interlace=2)),
+                          ('damaged pixel stream', rgb_png(1, 1, b'not compressed pixel data'))]:
+            with self.subTest(name=name):
+                path.write_bytes(png)
+                bad, *others = collect_evidence(output, 'screens')
+                self.assertEqual(bad['status'], 'unverified')
+                self.assertNotIn('artifact', bad)
+                self.assertEqual(others, receipt['evidence'][1:])
+
+    def test_pixel_limit_is_applied_before_loading(self):
+        identity, _ = self.verify('large', WRITE_EVIDENCE)
+        output = identity['output_dir']
+        (output / 'evidence/screen.png').write_bytes(rgb_png(8192, 4097, zlib.compress(bytes(4))))
+        with patch('PIL.PngImagePlugin.PngImageFile.load', side_effect=AssertionError('oversize load')):
+            checks = collect_evidence(output, 'large')
+        self.assertEqual(checks[0]['status'], 'unverified')
+
+    def test_decoder_index_error_does_not_interrupt_other_requirements(self):
+        identity, receipt = self.verify('metadata', WRITE_EVIDENCE)
+        with patch('PIL.PngImagePlugin.PngImageFile.load', side_effect=IndexError):
+            screenshot, *others = collect_evidence(identity['output_dir'], 'metadata')
+        self.assertEqual(screenshot['status'], 'unverified')
+        self.assertNotIn('artifact', screenshot)
+        self.assertEqual(others, receipt['evidence'][1:])
 
     def test_partial_missing_or_invalid_material_preserves_failed_and_sibling_checks(self):
         identity, receipt = self.verify('one', WRITE_EVIDENCE)
