@@ -36,10 +36,11 @@ class ReliabilityTests(unittest.TestCase):
                          ('deny:om-request', 0))
         self.assertNotIn('argv', str(card))
 
-        flow = {'id': 'flow', 'status': 'waiting_external', 'task_id': 'task', 'project_id': 'project',
+        flow = {'id': 'flow', 'status': 'waiting_external', 'revision': 12, 'task_id': 'task', 'project_id': 'project',
                 'context': {'requirement_revision': 3},
                 'attention': {'reason': 'stage_timeout', 'step_id': 'step', 'kind': 'implement'}}
         stage = stage_timeout_card(flow)
         self.assertEqual([item['value']['action'] for item in stage['body']['elements'] if item['tag'] == 'button'],
                          ['retry', 'cancel'])
-        self.assertEqual(_card_identity(stage)[0], 'timeout:flow')
+        self.assertEqual([item['value']['wait_revision'] for item in stage['body']['elements'] if item['tag'] == 'button'],
+                         [12, 12])

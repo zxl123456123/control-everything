@@ -24,14 +24,15 @@ _ACCEPTANCE_EDIT = 'acceptance-edit:'
 _EDIT_LEASE_SECONDS = 180
 _CARD_LEASE_SECONDS = 60
 _CARD_SEND_ATTEMPTS = 5
+_CREATE_DEDUP_SECONDS = 3600
 _CARD_UPDATE_WINDOW = 14 * 24 * 60 * 60
 
 
 def _card_state(row, now):
-    if row['abandoned_at'] is not None:
-        return 'abandoned'
     if row['message_id']:
         return 'sent'
+    if row['abandoned_at'] is not None:
+        return 'send_outcome_unknown' if row['last_failure'] == 'send_outcome_unknown' else 'abandoned'
     if row['lease_id']:
         window = _EDIT_LEASE_SECONDS if str(row['flow_id']).startswith(_ACCEPTANCE_EDIT) else _CARD_LEASE_SECONDS
         if row['leased_at'] is not None and row['leased_at'] > now - window:
@@ -71,15 +72,17 @@ def _card_identity(card):
     text = lambda key: isinstance(value.get(key), str) and 1 <= len(value[key]) <= 256
     plan = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'choice'}
     blocked = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'reason'}
-    stage = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'step_id', 'action'}
+    stage = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'step_id', 'wait_revision', 'action'}
     acceptance = {'namespace', 'decision_id', 'task_id', 'delivery_id', 'flow_id',
                   'expected_revision', 'progress_revision', 'verdict'}
     if type(value) is not dict:
         raise HubError('invalid_waiting_card', 400)
     if (set(value) == stage and value['namespace'] == 'control-everything.automation.v1'
             and value.get('action') in ('retry', 'cancel') and text('task_id') and text('flow_id') and text('step_id')
+            and type(value['wait_revision']) is int and value['wait_revision'] > 0
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
-        return 'timeout:' + value['flow_id'], value['requirement_revision']
+        wait = [value['flow_id'], value['step_id'], value['wait_revision']]
+        return 'stage-wait:' + json.dumps(wait, separators=(',', ':')), value['requirement_revision']
     if (set(value) in (plan, plan | {'decision_id'}) and value['namespace'] == 'control-everything.automation.v1'
             and value['choice'] == '按已审方案实现' and text('task_id') and text('flow_id')
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
@@ -444,7 +447,7 @@ class RemoteHubService:
             flow_id = clarification_route(producer) + flow_id.removeprefix('clarify:')
         encoded = json.dumps(card, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
         with self.store.transaction() as db:
-            existing = db.execute('SELECT id, message_id, lease_id, leased_at, flow_id, abandoned_at FROM automation_outbound_cards WHERE device_id=? AND flow_id=? AND requirement_revision=?',
+            existing = db.execute('SELECT id, message_id, lease_id, leased_at, flow_id, abandoned_at, last_failure FROM automation_outbound_cards WHERE device_id=? AND flow_id=? AND requirement_revision=?',
                                   (device['device_id'], flow_id, revision)).fetchone()
             if existing:
                 return {'id': existing['id'], 'duplicate': True, 'state': _card_state(existing, self.store.clock())}
@@ -546,7 +549,7 @@ class RemoteHubService:
         with self.store.transaction() as db:
             now = self.store.clock()
             while True:
-                row = db.execute('''SELECT q.id,q.flow_id,q.card_json,q.send_attempts FROM automation_outbound_cards AS q
+                row = db.execute('''SELECT q.id,q.flow_id,q.card_json,q.send_attempts,q.first_attempt_at FROM automation_outbound_cards AS q
                     WHERE q.producer_id=? AND q.message_id IS NULL AND q.abandoned_at IS NULL
                     AND (q.flow_id NOT GLOB 'clarify:*' OR q.flow_id GLOB ?)
                     AND (q.lease_id IS NULL OR (q.flow_id LIKE 'acceptance-edit:%' AND q.leased_at<=?)
@@ -564,7 +567,17 @@ class RemoteHubService:
                 if row is None:
                     return {'card': None}
                 attempts = int(row['send_attempts'] or 0)
+                first_attempt = row['first_attempt_at']
                 if not row['flow_id'].startswith(_ACCEPTANCE_EDIT):
+                    if first_attempt is None:
+                        first_attempt = now
+                    # A full lease must fit inside Feishu's one-hour message UUID window.
+                    elif now + _CARD_LEASE_SECONDS >= first_attempt + _CREATE_DEDUP_SECONDS:
+                        db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=? WHERE id=?',
+                                   (now, 'send_outcome_unknown', row['id']))
+                        logging.getLogger(__name__).error(
+                            'automation_waiting_card_send_outcome_unknown id=%s attempts=%s', row['id'], attempts)
+                        continue
                     attempts += 1
                     if attempts > _CARD_SEND_ATTEMPTS:
                         db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=?,lease_id=NULL WHERE id=? AND abandoned_at IS NULL',
@@ -574,8 +587,8 @@ class RemoteHubService:
                             row['id'], row['flow_id'], attempts - 1)
                         continue
                 lease_id = secrets.token_urlsafe(32)
-                db.execute('UPDATE automation_outbound_cards SET lease_id=?,leased_at=?,send_attempts=? WHERE id=?',
-                           (lease_id, now, attempts, row['id']))
+                db.execute('UPDATE automation_outbound_cards SET lease_id=?,leased_at=?,send_attempts=?,first_attempt_at=? WHERE id=?',
+                           (lease_id, now, attempts, first_attempt, row['id']))
                 content = json.loads(row['card_json'])
                 claim = {'id': row['id'], 'lease_id': lease_id}
                 if row['flow_id'].startswith(_ACCEPTANCE_EDIT):
@@ -603,7 +616,7 @@ class RemoteHubService:
                 return {'id': body['id'], 'state': 'sent'}
             if row['message_id'] is not None:
                 raise HubError('outbound_card_changed', 409)
-            changed = db.execute('''UPDATE automation_outbound_cards SET message_id=?
+            changed = db.execute('''UPDATE automation_outbound_cards SET message_id=?,abandoned_at=NULL,last_failure=NULL
                 WHERE id=? AND producer_id=? AND lease_id=? AND message_id IS NULL''',
                 (body['message_id'], body['id'], config['producer_id'], body['lease_id']))
             if changed.rowcount != 1:

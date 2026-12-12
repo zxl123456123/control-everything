@@ -218,7 +218,7 @@ class AutomationMailboxTests(unittest.TestCase):
             self.assertEqual([dict(row) for row in db.execute('SELECT * FROM devices')], before)
             self.assertIsNone(db.execute("SELECT name FROM sqlite_master WHERE name='automation_inbox'").fetchone())
         with migrated.transaction() as db:
-            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 8)
+            self.assertEqual(db.execute('SELECT version FROM schema_version').fetchone()[0], 9)
             self.assertEqual([dict(row) for row in db.execute('SELECT * FROM devices')], before)
         AutomationMailbox(migrated).receive(self.device['device_id'], self.device['generation'],
                                             'feishu:test-app', 'event-a', self.payload)
@@ -247,13 +247,22 @@ class AutomationMailboxTests(unittest.TestCase):
         first = self.receive('event-a')
         second = self.receive('event-b', {'kind': 'later'})
         claimed = self.mailbox.claim(self.token, limit=2)
-        self.assertEqual([item['id'] for item in claimed], [first['id'], second['id']])
-        self.assertEqual(self.mailbox.reject(self.token, first['id'], claimed[0]['lease_id'], 'remote_mailbox_conflict'),
+        leases = {item['id']: item['lease_id'] for item in claimed}
+        self.assertEqual(list(leases), sorted([first['id'], second['id']]))
+        self.assertEqual(self.mailbox.reject(self.token, first['id'], leases[first['id']], 'remote_mailbox_conflict'),
                          {'id': first['id'], 'state': 'dead_lettered'})
-        self.assertEqual(self.mailbox.reject(self.token, first['id'], claimed[0]['lease_id'], 'remote_mailbox_conflict')['state'],
+        self.assertEqual(self.mailbox.reject(self.token, first['id'], leases[first['id']], 'remote_mailbox_conflict')['state'],
                          'dead_lettered')
-        self.mailbox.acknowledge(self.token, second['id'], claimed[1]['lease_id'])
+        self.mailbox.acknowledge(self.token, second['id'], leases[second['id']])
         self.assertIsNone(self.mailbox.claim(self.token))
         with self.hub.store.transaction() as db:
             reason = db.execute('SELECT dead_letter_reason FROM automation_inbox WHERE id=?', (first['id'],)).fetchone()[0]
         self.assertEqual(reason, 'remote_mailbox_conflict')
+
+    def test_concurrent_batch_claims_partition_the_same_timestamp(self):
+        ids = {self.receive(f'event-{index}')['id'] for index in range(8)}
+        with ThreadPoolExecutor(4) as workers:
+            batches = list(workers.map(lambda _: self.mailbox.claim(self.token, limit=3), range(4)))
+        received = [item['id'] for batch in batches for item in batch]
+        self.assertCountEqual(received, ids)
+        self.assertEqual(sorted(len(batch) for batch in batches), [0, 2, 3, 3])

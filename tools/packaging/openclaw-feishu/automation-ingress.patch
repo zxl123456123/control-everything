@@ -34,10 +34,10 @@ index 38b57a4..b16de52 100644
 +    automationIngress,
 diff --git a/extensions/feishu/src/automation-card-ingress.test.ts b/extensions/feishu/src/automation-card-ingress.test.ts
 new file mode 100644
-index 0000000..acc5f08
+index 00000000..49ccec56
 --- /dev/null
 +++ b/extensions/feishu/src/automation-card-ingress.test.ts
-@@ -0,0 +1,598 @@
+@@ -0,0 +1,603 @@
 +import "./lifecycle.test-support.js";
 +import fs from "node:fs/promises";
 +import os from "node:os";
@@ -370,7 +370,7 @@ index 0000000..acc5f08
 +  expect(await queue.enqueue("stopped-event", {})).not.toMatchObject({ kind: "completed" });
 +});
 +
-+for (const kind of ["decision", "binding"] as const) {
++for (const kind of ["decision", "binding", "stage"] as const) {
 +  it.skipIf(!process.env.CE_CALLER_LOOPBACK)(
 +    `delivers ${kind} through real Hub HTTP and SQLite`,
 +    async () => {
@@ -417,13 +417,18 @@ index 0000000..acc5f08
 +        (error: unknown) => error,
 +      );
 +      const { transport, queue } = await startMonitor(true, syntheticProducerToken);
-+      const eventId = kind === "decision" ? "real-hub-event" : "real-hub-identity-event";
++      const eventId = { decision: "real-hub-event", binding: "real-hub-identity-event", stage: "real-hub-stage-event" }[kind];
 +      const data = envelope(eventId);
 +      if (kind === "binding")
 +        data.event.action.value = {
 +          namespace: "control-everything.identity.v1",
 +          challenge_id: "challenge",
 +          nonce: "nonce",
++        } as unknown as typeof decision;
++      if (kind === "stage")
++        data.event.action.value = {
++          namespace: "control-everything.automation.v1", task_id: "task", flow_id: "flow",
++          requirement_revision: 4, step_id: "step", wait_revision: 17, action: "retry",
 +        } as unknown as typeof decision;
 +      data.event.context.open_chat_id = "chat-a";
 +      await transport.invoke(data, { needCheck: false });
@@ -638,10 +643,10 @@ index 0000000..acc5f08
 +});
 diff --git a/extensions/feishu/src/automation-card-ingress.ts b/extensions/feishu/src/automation-card-ingress.ts
 new file mode 100644
-index 0000000..2a8c64b
+index 00000000..bbab6387
 --- /dev/null
 +++ b/extensions/feishu/src/automation-card-ingress.ts
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,468 @@
 +import { isRecord } from "openclaw/plugin-sdk/channel-secret-basic-runtime";
 +import type { ResolvedFeishuAccount } from "./types.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
@@ -816,9 +821,10 @@ index 0000000..2a8c64b
 +    };
 +  else if (
 +    decision.namespace === "control-everything.automation.v1" &&
-+    exact(["namespace", "task_id", "flow_id", "requirement_revision", "step_id", "action"]) &&
++    exact(["namespace", "task_id", "flow_id", "requirement_revision", "step_id", "wait_revision", "action"]) &&
 +    ["task_id", "flow_id", "step_id"].every(bounded) &&
 +    revision("requirement_revision") &&
++    Number.isSafeInteger(decision.wait_revision) && Number(decision.wait_revision) > 0 &&
 +    (decision.action === "retry" || decision.action === "cancel")
 +  )
 +    posted = {
@@ -827,6 +833,7 @@ index 0000000..2a8c64b
 +        task_id: text(decision.task_id),
 +        flow_id: text(decision.flow_id),
 +        step_id: text(decision.step_id),
++        wait_revision: decision.wait_revision,
 +        requirement_revision: decision.requirement_revision,
 +        action: decision.action,
 +      },
@@ -1505,9 +1512,10 @@ new file mode 100644
 +}
 diff --git a/extensions/feishu/src/automation-outbound-sender.test.ts b/extensions/feishu/src/automation-outbound-sender.test.ts
 new file mode 100644
+index 00000000..637d8ce5
 --- /dev/null
 +++ b/extensions/feishu/src/automation-outbound-sender.test.ts
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,211 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { rememberDelivery, runOutboundSender } from "./automation-outbound-sender.js";
 +import { editMessageFeishu } from "./send.js";
@@ -1687,6 +1695,29 @@ new file mode 100644
 +    vi.restoreAllMocks();
 +  }, 10_000);
 +
++  it("reclaims before sending a create whose lease aged during a suspension", async () => {
++    const controller = new AbortController();
++    const now = vi.spyOn(Date, "now").mockReturnValue(0);
++    const sendCard = vi.fn(async () => ({ messageId: "om-card" }));
++    let claims = 0;
++    vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
++      if (String(url).endsWith("/claim")) {
++        claims += 1;
++        if (claims === 1) now.mockReturnValue(3_600_000);
++        return json({ ...claimed, lease_id: String(claims) });
++      }
++      controller.abort();
++      return json({ id: claimed.id, state: "sent" });
++    });
++    try {
++      await runOutboundSender({ config, signal: controller.signal, active: () => !controller.signal.aborted, sendCard });
++      expect(claims).toBe(2);
++      expect(sendCard).toHaveBeenCalledTimes(1);
++    } finally {
++      vi.restoreAllMocks();
++    }
++  });
++
 +  it("forgets the oldest delivery after the bound", () => {
 +    const sent = new Map<string, string>();
 +    rememberDelivery(sent, "a", "", 2);
@@ -1698,19 +1729,22 @@ new file mode 100644
 +});
 diff --git a/extensions/feishu/src/automation-outbound-sender.ts b/extensions/feishu/src/automation-outbound-sender.ts
 new file mode 100644
+index 00000000..0d55a464
 --- /dev/null
 +++ b/extensions/feishu/src/automation-outbound-sender.ts
-@@ -0,0 +1,173 @@
+@@ -0,0 +1,185 @@
 +import { hubOriginAllowed } from "./automation-card-ingress.js";
 +import { isRecord } from "openclaw/plugin-sdk/channel-secret-basic-runtime";
 +import type { ClawdbotConfig } from "../runtime-api.js";
 +import { FEISHU_HTTP_TIMEOUT_MS } from "./client-timeout.js";
 +import { editMessageFeishu, sendCardFeishu } from "./send.js";
++import { withFeishuRequestContext } from "./send-context.js";
 +import type { ResolvedFeishuAccount } from "./types.js";
 +
 +const IDLE_MS = 2_000;
 +const MAX_IDLE_MS = 30_000;
 +const SENT_LIMIT = 256;
++const CREATE_LEASE_MS = 60_000;
 +
 +type Ingress = NonNullable<ResolvedFeishuAccount["automationIngress"]>;
 +type Claimed = {
@@ -1822,6 +1856,7 @@ new file mode 100644
 +      accountId: params.accountId,
 +      card: input.card,
 +      uuid: input.uuid,
++      maxHttpTimeoutMs: FEISHU_HTTP_TIMEOUT_MS,
 +    });
 +    return { messageId: result.messageId };
 +  });
@@ -1829,6 +1864,7 @@ new file mode 100644
 +  let idle = IDLE_MS;
 +  while (params.active() && !signal.aborted) {
 +    let claimed: Claimed | null | undefined;
++    const claimStartedAt = Date.now();
 +    try {
 +      const response = await post(config, "/remote/producer/automation/outbound/claim", { producer_id: config.producerId }, signal);
 +      claimed = response.status === 200 ? readClaim(await response.json()) : undefined;
@@ -1856,8 +1892,16 @@ new file mode 100644
 +          });
 +          if (result.messageId === claimed.update_message_id) messageId = result.messageId;
 +        } else {
-+          // Feishu deduplicates a repeated uuid, so a lost response can be retried safely.
-+          messageId = text((await sendCard({ uuid: claimed.id, card })).messageId);
++          // Reserve time for the HTTP request. Recheck at SDK dispatch after sleeps or retries.
++          const assertFreshClaim = () => {
++            const age = Date.now() - claimStartedAt;
++            if (age < 0 || age >= CREATE_LEASE_MS - FEISHU_HTTP_TIMEOUT_MS) {
++              throw new Error("Outbound card lease expired");
++            }
++          };
++          assertFreshClaim();
++          const uuid = claimed.id;
++          messageId = text((await withFeishuRequestContext(assertFreshClaim, () => sendCard({ uuid, card }))).messageId);
 +        }
 +      } catch (error) {
 +        reportFailure("send", error);
@@ -1876,10 +1920,10 @@ new file mode 100644
 +}
 diff --git a/extensions/feishu/src/automation-reply.test.ts b/extensions/feishu/src/automation-reply.test.ts
 new file mode 100644
-index 0000000..742198d
+index 00000000..8f3a46bf
 --- /dev/null
 +++ b/extensions/feishu/src/automation-reply.test.ts
-@@ -0,0 +1,415 @@
+@@ -0,0 +1,431 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { receiveAutomationAssignment, receiveAutomationCard, receiveAutomationReply } from "./automation-card-ingress.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
@@ -2009,11 +2053,11 @@ index 0000000..742198d
 +    }
 +  });
 +
-+  it("forwards a stage retry without letting the card choose a command", async () => {
++  it.each(["retry", "cancel"])("forwards a stage %s for the current wait", async (action) => {
 +    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
 +      Response.json({ id: "receipt", state: "pending" }));
 +    const value = { namespace: "control-everything.automation.v1", task_id: "task", flow_id: "flow",
-+      requirement_revision: 4, step_id: "step", action: "retry" };
++      requirement_revision: 4, step_id: "step", wait_revision: 17, action };
 +    try {
 +      await receiveAutomationCard({ data: { event_id: "evt", operator: { open_id: "ou-operator" },
 +        context: { open_chat_id: config.chatId, open_message_id: "om-card" }, action: { value } },
@@ -2023,6 +2067,22 @@ index 0000000..742198d
 +      fetch.mockRestore();
 +    }
 +  });
++
++  it.each([{}, { wait_revision: 0 }, { wait_revision: -1 }, { wait_revision: "17" }])(
++    "rejects a stage action without a positive integer wait revision (%j)", async (wait) => {
++      const fetch = vi.spyOn(globalThis, "fetch");
++      const value = { namespace: "control-everything.automation.v1", task_id: "task", flow_id: "flow",
++        requirement_revision: 4, step_id: "step", action: "retry", ...wait };
++      try {
++        await expect(receiveAutomationCard({ data: { event_id: "evt", operator: { open_id: "ou-operator" },
++          context: { open_chat_id: config.chatId, open_message_id: "om-card" }, action: { value } },
++          config, active: () => true })).rejects.toThrow("Invalid automation card ingress");
++        expect(fetch).not.toHaveBeenCalled();
++      } finally {
++        fetch.mockRestore();
++      }
++    },
++  );
 +
 +  it("forwards only the selected option identity from the SDK callback", async () => {
 +    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
@@ -2467,7 +2527,7 @@ diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/fei
 +      }
 +    }
 diff --git a/extensions/feishu/src/monitor.account.ts b/extensions/feishu/src/monitor.account.ts
-index 1cb5164..b138e94 100644
+index 1cb51649..5b04853a 100644
 --- a/extensions/feishu/src/monitor.account.ts
 +++ b/extensions/feishu/src/monitor.account.ts
 @@ -10,0 +11,4 @@ import { raceWithTimeoutAndAbort } from "./async.js";
@@ -2475,10 +2535,10 @@ index 1cb5164..b138e94 100644
 +import { runIdentitySender } from "./automation-identity-sender.js";
 +import { runOutboundSender } from "./automation-outbound-sender.js";
 +import { sendCardFeishu } from "./send.js";
-@@ -178,0 +182,2 @@ type RegisterEventHandlersContext = {
+@@ -178,0 +183,2 @@ type RegisterEventHandlersContext = {
 +  automationIngress?: ResolvedFeishuAccount["automationIngress"];
 +  automationReply?: (text: string) => Promise<void>;
-@@ -331,0 +336,8 @@ function registerEventHandlers(
+@@ -331,0 +338,8 @@ function registerEventHandlers(
 +      handleAutomationMessage: (event, botOpenId, signal) => {
 +        const active = context.isAccountActive;
 +        const config = context.automationIngress;
@@ -2487,7 +2547,7 @@ index 1cb5164..b138e94 100644
 +          ? receiveAutomationReply({ event, botOpenId, config, active, signal: abort })
 +          : receiveAutomationAssignment(event, botOpenId, config, active, abort, context.automationReply);
 +      },
-@@ -355,0 +368,12 @@ function registerEventHandlers(
+@@ -355,0 +370,12 @@ function registerEventHandlers(
 +      if (isAutomationCard(data)) {
 +        const receipt = await receiveAutomationCard({
 +          data,
@@ -2500,7 +2560,7 @@ index 1cb5164..b138e94 100644
 +        await context.resolveIngressLifecycle(data)?.onAdopted();
 +        return { kind: "automation-card", receipt };
 +      }
-@@ -474,0 +499,20 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
+@@ -474,0 +501,20 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
 +    if (account.automationIngress) {
 +      trackTask(
 +        runIdentitySender({
@@ -2521,7 +2581,7 @@ index 1cb5164..b138e94 100644
 +        }),
 +      );
 +    }
-@@ -485,0 +530,11 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
+@@ -485,0 +532,11 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
 +      automationIngress: account.automationIngress,
 +      automationReply: account.automationIngress
 +        ? async (text: string) => {
@@ -2610,19 +2670,21 @@ index 4437b9c..2ca1805 100644
 +      accountInactiveReason: "Feishu account is disabled or has no automationIngress.",
 +    });
 diff --git a/extensions/feishu/src/send.ts b/extensions/feishu/src/send.ts
+index 9c10e7e7..4f0326e3 100644
 --- a/extensions/feishu/src/send.ts
 +++ b/extensions/feishu/src/send.ts
-@@ -11,0 +12,1 @@
+@@ -11,0 +12 @@ import { createFeishuClient } from "./client.js";
 +import { resolveConfiguredHttpTimeoutMs } from "./client-timeout.js";
-@@ -90,0 +92,1 @@
+@@ -90,0 +92 @@ export async function sendReplyOrFallbackDirect(
 +    uuid?: string;
-@@ -105,0 +108,1 @@
+@@ -105,0 +108 @@ export async function sendReplyOrFallbackDirect(
 +              ...(params.uuid === undefined ? {} : { uuid: params.uuid }),
-@@ -436,0 +440,1 @@
+@@ -436,0 +440,2 @@ type SendFeishuCardParams = Omit<
 +  uuid?: string;
-@@ -455,0 +460,1 @@
 +  maxHttpTimeoutMs?: number;
-@@ -469,1 +474,4 @@
+@@ -455,0 +461 @@ export async function editMessageFeishu(params: {
++  maxHttpTimeoutMs?: number;
+@@ -469 +475,4 @@ export async function editMessageFeishu(params: {
 -  const client = createFeishuClient(account);
 +  const client = createFeishuClient(params.maxHttpTimeoutMs === undefined ? account : {
 +    ...account,
@@ -2640,3 +2702,23 @@ index 349e63b4479e1616cf5790ec3a6ca79b23ba943d..d4b12c1b9090ad47e7347a22f6fcccad
 +++ b/extensions/feishu/openclaw.plugin.json
 @@ -116,0 +117,1 @@
 +  "channelConfigs": { "feishu": {"schema":{"$schema":"http://json-schema.org/draft-07/schema#","type":"object","properties":{"enabled":{"type":"boolean"},"defaultAccount":{"type":"string"},"stickerSets":{"type":"object","propertyNames":{"type":"string","pattern":"^(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cs}]{1,128}$"},"additionalProperties":{"type":"object","propertyNames":{"type":"string","pattern":"^(?!\\s)(?![\\s\\S]*\\s$)(?![\\s\\S]*\\.\\.)[^\\p{Cc}\\p{Cs}/\\\\]{1,512}$"},"additionalProperties":{"minItems":1,"maxItems":8,"type":"array","items":{"type":"string","pattern":"^(?!\\s)(?![\\s\\S]*\\s$)[^\\p{Cs}]{1,64}$"}},"maxProperties":256},"maxProperties":32},"appId":{"type":"string"},"appSecret":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"encryptKey":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"verificationToken":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"domain":{"default":"feishu","anyOf":[{"type":"string","enum":["feishu","lark"]},{"type":"string","format":"uri","pattern":"^[Hh][Tt][Tt][Pp][Ss]:\\/\\/"}]},"connectionMode":{"default":"websocket","type":"string","enum":["websocket","webhook"]},"webhookPath":{"default":"/feishu/events","type":"string"},"legacyWebhook":{"anyOf":[{"type":"object","properties":{"port":{"type":"integer","minimum":1,"maximum":65535},"host":{"type":"string"}},"required":["port"],"additionalProperties":false},{"type":"boolean","const":false}]},"capabilities":{"type":"array","items":{"type":"string"}},"markdown":{"type":"object","properties":{"mode":{"type":"string","enum":["native","escape","strip"]},"tableMode":{"type":"string","enum":["native","ascii","simple"]}},"additionalProperties":false},"configWrites":{"type":"boolean"},"contextVisibility":{"type":"string","enum":["all","allowlist","allowlist_quote"]},"replyToMode":{"anyOf":[{"type":"string","const":"off"},{"type":"string","const":"first"},{"type":"string","const":"all"},{"type":"string","const":"batched"}]},"responsePrefix":{"type":"string"},"dmPolicy":{"default":"pairing","type":"string","enum":["pairing","allowlist","open","disabled"]},"allowFrom":{"type":"array","items":{"type":["string","number"]}},"groupPolicy":{"anyOf":[{"type":"string","enum":["open","disabled","allowlist"]},{"type":"string","const":"allowall"}]},"groupAllowFrom":{"type":"array","items":{"type":["string","number"]}},"groupSenderAllowFrom":{"type":"array","items":{"type":["string","number"]}},"requireMention":{"type":"boolean"},"requireMentionInBotThreads":{"description":"Require mentions in threads started by this bot. False permits unmentioned messages; true requires a mention. Omit to preserve existing mention behavior.","type":"boolean"},"groups":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","properties":{"requireMention":{"type":"boolean"},"tools":{"type":"object","properties":{"allow":{"type":"array","items":{"type":"string"}},"deny":{"type":"array","items":{"type":"string"}}},"additionalProperties":false},"skills":{"type":"array","items":{"type":"string"}},"enabled":{"type":"boolean"},"allowFrom":{"type":"array","items":{"type":["string","number"]}},"systemPrompt":{"type":"string"},"requireMentionInBotThreads":{"description":"Require mentions in threads started by this bot. False permits unmentioned messages; true requires a mention. Omit to preserve existing mention behavior.","type":"boolean"},"groupSessionScope":{"type":"string","enum":["group","group_sender","group_topic","group_topic_sender"]},"topicSessionMode":{"type":"string","enum":["disabled","enabled"]},"replyInThread":{"type":"string","enum":["disabled","enabled"]}},"additionalProperties":false}},"historyLimit":{"type":"integer","minimum":0,"maximum":9007199254740991},"dmHistoryLimit":{"type":"integer","minimum":0,"maximum":9007199254740991},"dms":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","properties":{"enabled":{"type":"boolean"},"systemPrompt":{"type":"string"}},"additionalProperties":false}},"textChunkLimit":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"mediaMaxMb":{"type":"number","exclusiveMinimum":0},"httpTimeoutMs":{"type":"integer","exclusiveMinimum":0,"maximum":300000},"heartbeatVisibility":{"type":"object","properties":{"visibility":{"type":"string","enum":["visible","hidden"]},"intervalMs":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991}},"additionalProperties":false},"renderMode":{"type":"string","enum":["auto","raw","card"]},"streaming":{"type":"object","properties":{"mode":{"type":"string","enum":["off","partial"]},"chunkMode":{"type":"string","enum":["length","newline"]},"block":{"type":"object","properties":{"enabled":{"type":"boolean"},"coalesce":{"type":"object","properties":{"minChars":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"maxChars":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"idleMs":{"type":"integer","minimum":0,"maximum":9007199254740991}},"additionalProperties":false}},"additionalProperties":false}},"additionalProperties":false},"tools":{"type":"object","properties":{"doc":{"type":"boolean"},"chat":{"type":"boolean"},"wiki":{"type":"boolean"},"drive":{"type":"boolean"},"perm":{"type":"boolean"},"scopes":{"type":"boolean"},"bitable":{"type":"boolean"}},"additionalProperties":false},"actions":{"type":"object","properties":{"reactions":{"type":"boolean"},"sticker":{"type":"boolean"}},"additionalProperties":false},"replyInThread":{"type":"string","enum":["disabled","enabled"]},"reactionNotifications":{"default":"own","type":"string","enum":["off","own","all"]},"typingIndicator":{"default":true,"type":"boolean"},"resolveSenderNames":{"default":true,"type":"boolean"},"allowBots":{"type":"boolean"},"vcAutoJoin":{"type":"boolean"},"tts":{"type":"object","properties":{"auto":{"type":"string","enum":["off","always","inbound","tagged"]},"enabled":{"type":"boolean"},"mode":{"type":"string","enum":["final","all"]},"provider":{"type":"string"},"persona":{"type":"string"},"personas":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}}},"summaryModel":{"type":"string"},"modelOverrides":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}},"providers":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}}},"prefsPath":{"type":"string"},"maxTextLength":{"type":"integer","minimum":1,"maximum":9007199254740991},"timeoutMs":{"type":"integer","minimum":1000,"maximum":120000}},"additionalProperties":false},"groupSessionScope":{"type":"string","enum":["group","group_sender","group_topic","group_topic_sender"]},"topicSessionMode":{"type":"string","enum":["disabled","enabled"]},"dynamicAgentCreation":{"type":"object","properties":{"enabled":{"type":"boolean"},"workspaceTemplate":{"type":"string"},"agentDirTemplate":{"type":"string"},"maxAgents":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991}},"additionalProperties":false},"accounts":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","properties":{"automationIngress":{"type":"object","properties":{"hubOrigin":{"type":"string","format":"uri"},"producerId":{"type":"string","minLength":1,"maxLength":256},"chatId":{"type":"string","minLength":1,"maxLength":256}},"required":["hubOrigin","producerId","chatId"],"additionalProperties":false},"automationProducerToken":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"enabled":{"type":"boolean"},"name":{"type":"string"},"appId":{"type":"string"},"appSecret":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"encryptKey":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"verificationToken":{"anyOf":[{"type":"string"},{"oneOf":[{"type":"object","properties":{"source":{"type":"string","const":"env"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"store"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string","pattern":"^[A-Z][A-Z0-9_]{0,127}$"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"file"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false},{"type":"object","properties":{"source":{"type":"string","const":"exec"},"provider":{"type":"string","pattern":"^[a-z][a-z0-9_-]{0,63}$"},"id":{"type":"string"}},"required":["source","provider","id"],"additionalProperties":false}]}]},"domain":{"anyOf":[{"type":"string","enum":["feishu","lark"]},{"type":"string","format":"uri","pattern":"^[Hh][Tt][Tt][Pp][Ss]:\\/\\/"}]},"connectionMode":{"type":"string","enum":["websocket","webhook"]},"webhookPath":{"type":"string"},"legacyWebhook":{"anyOf":[{"type":"object","properties":{"port":{"type":"integer","minimum":1,"maximum":65535},"host":{"type":"string"}},"required":["port"],"additionalProperties":false},{"type":"boolean","const":false}]},"capabilities":{"type":"array","items":{"type":"string"}},"markdown":{"type":"object","properties":{"mode":{"type":"string","enum":["native","escape","strip"]},"tableMode":{"type":"string","enum":["native","ascii","simple"]}},"additionalProperties":false},"configWrites":{"type":"boolean"},"contextVisibility":{"type":"string","enum":["all","allowlist","allowlist_quote"]},"replyToMode":{"anyOf":[{"type":"string","const":"off"},{"type":"string","const":"first"},{"type":"string","const":"all"},{"type":"string","const":"batched"}]},"responsePrefix":{"type":"string"},"dmPolicy":{"type":"string","enum":["pairing","allowlist","open","disabled"]},"allowFrom":{"type":"array","items":{"type":["string","number"]}},"groupPolicy":{"anyOf":[{"type":"string","enum":["open","disabled","allowlist"]},{"type":"string","const":"allowall"}]},"groupAllowFrom":{"type":"array","items":{"type":["string","number"]}},"groupSenderAllowFrom":{"type":"array","items":{"type":["string","number"]}},"requireMention":{"type":"boolean"},"requireMentionInBotThreads":{"description":"Require mentions in threads started by this bot. False permits unmentioned messages; true requires a mention. Omit to preserve existing mention behavior.","type":"boolean"},"groups":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","properties":{"requireMention":{"type":"boolean"},"tools":{"type":"object","properties":{"allow":{"type":"array","items":{"type":"string"}},"deny":{"type":"array","items":{"type":"string"}}},"additionalProperties":false},"skills":{"type":"array","items":{"type":"string"}},"enabled":{"type":"boolean"},"allowFrom":{"type":"array","items":{"type":["string","number"]}},"systemPrompt":{"type":"string"},"requireMentionInBotThreads":{"description":"Require mentions in threads started by this bot. False permits unmentioned messages; true requires a mention. Omit to preserve existing mention behavior.","type":"boolean"},"groupSessionScope":{"type":"string","enum":["group","group_sender","group_topic","group_topic_sender"]},"topicSessionMode":{"type":"string","enum":["disabled","enabled"]},"replyInThread":{"type":"string","enum":["disabled","enabled"]}},"additionalProperties":false}},"historyLimit":{"type":"integer","minimum":0,"maximum":9007199254740991},"dmHistoryLimit":{"type":"integer","minimum":0,"maximum":9007199254740991},"dms":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","properties":{"enabled":{"type":"boolean"},"systemPrompt":{"type":"string"}},"additionalProperties":false}},"textChunkLimit":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"mediaMaxMb":{"type":"number","exclusiveMinimum":0},"httpTimeoutMs":{"type":"integer","exclusiveMinimum":0,"maximum":300000},"heartbeatVisibility":{"type":"object","properties":{"visibility":{"type":"string","enum":["visible","hidden"]},"intervalMs":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991}},"additionalProperties":false},"renderMode":{"type":"string","enum":["auto","raw","card"]},"streaming":{"type":"object","properties":{"mode":{"type":"string","enum":["off","partial"]},"chunkMode":{"type":"string","enum":["length","newline"]},"block":{"type":"object","properties":{"enabled":{"type":"boolean"},"coalesce":{"type":"object","properties":{"minChars":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"maxChars":{"type":"integer","exclusiveMinimum":0,"maximum":9007199254740991},"idleMs":{"type":"integer","minimum":0,"maximum":9007199254740991}},"additionalProperties":false}},"additionalProperties":false}},"additionalProperties":false},"tools":{"type":"object","properties":{"doc":{"type":"boolean"},"chat":{"type":"boolean"},"wiki":{"type":"boolean"},"drive":{"type":"boolean"},"perm":{"type":"boolean"},"scopes":{"type":"boolean"},"bitable":{"type":"boolean"}},"additionalProperties":false},"actions":{"type":"object","properties":{"reactions":{"type":"boolean"},"sticker":{"type":"boolean"}},"additionalProperties":false},"replyInThread":{"type":"string","enum":["disabled","enabled"]},"reactionNotifications":{"type":"string","enum":["off","own","all"]},"typingIndicator":{"type":"boolean"},"resolveSenderNames":{"type":"boolean"},"allowBots":{"type":"boolean"},"vcAutoJoin":{"type":"boolean"},"tts":{"type":"object","properties":{"auto":{"type":"string","enum":["off","always","inbound","tagged"]},"enabled":{"type":"boolean"},"mode":{"type":"string","enum":["final","all"]},"provider":{"type":"string"},"persona":{"type":"string"},"personas":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}}},"summaryModel":{"type":"string"},"modelOverrides":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}},"providers":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{"type":"object","propertyNames":{"type":"string"},"additionalProperties":{}}},"prefsPath":{"type":"string"},"maxTextLength":{"type":"integer","minimum":1,"maximum":9007199254740991},"timeoutMs":{"type":"integer","minimum":1000,"maximum":120000}},"additionalProperties":false},"groupSessionScope":{"type":"string","enum":["group","group_sender","group_topic","group_topic_sender"]},"topicSessionMode":{"type":"string","enum":["disabled","enabled"]}},"additionalProperties":false}}},"additionalProperties":false},"uiHints":{"accounts.*.automationProducerToken":{"sensitive":true}}} },
+diff --git a/extensions/feishu/src/configured-client.ts b/extensions/feishu/src/configured-client.ts
+index fda1d892..80c1d020 100644
+--- a/extensions/feishu/src/configured-client.ts
++++ b/extensions/feishu/src/configured-client.ts
+@@ -3,0 +4 @@ import { createFeishuClient } from "./client.js";
++import { resolveConfiguredHttpTimeoutMs } from "./client-timeout.js";
+@@ -7,0 +9 @@ export function createConfiguredFeishuClient(params: {
++  maxHttpTimeoutMs?: number;
+@@ -13 +15,4 @@ export function createConfiguredFeishuClient(params: {
+-  return createFeishuClient(account);
++  return createFeishuClient(params.maxHttpTimeoutMs === undefined ? account : {
++    ...account,
++    httpTimeoutMs: Math.min(resolveConfiguredHttpTimeoutMs(account), params.maxHttpTimeoutMs),
++  });
+diff --git a/extensions/feishu/src/send-target.ts b/extensions/feishu/src/send-target.ts
+index df8e2407..80398082 100644
+--- a/extensions/feishu/src/send-target.ts
++++ b/extensions/feishu/src/send-target.ts
+@@ -14,0 +15 @@ export function resolveFeishuSendTarget(params: {
++  maxHttpTimeoutMs?: number;

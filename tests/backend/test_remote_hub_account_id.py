@@ -97,7 +97,7 @@ def hub_for(path, admins=((ISSUER, "account-a"),), clock=lambda: 1000):
 
 class MigrationTests(unittest.TestCase):
     def assert_latest_schema(self):
-        self.assertEqual(rows(self.path, "SELECT version FROM schema_version"), [{"version": 8}])
+        self.assertEqual(rows(self.path, "SELECT version FROM schema_version"), [{"version": 9}])
         tables = {row["name"] for row in rows(self.path, "SELECT name FROM sqlite_master WHERE type='table'")}
         self.assertTrue({'automation_inbox', 'automation_identity_send', 'automation_outbound_cards'} <= tables)
         columns = {row['name']: row for row in rows(self.path, 'PRAGMA table_info(automation_outbound_cards)')}

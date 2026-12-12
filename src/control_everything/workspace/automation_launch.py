@@ -12,7 +12,10 @@ class AutomationLaunch:
     def _unknown(self, lease, step, reason):
         if step['status'] == 'unknown':
             return step
-        return self.queue.record(lease, step, 'unknown', result={'reason': reason})
+        result = {'reason': reason}
+        if reason == 'observation_unavailable':
+            result['stage_started_at'] = step['result'].get('stage_started_at', step['updated_at'])
+        return self.queue.record(lease, step, 'unknown', result=result)
 
     def prepare(self, lease, step, *, cancel_event=None):
         if (step['status'] == 'completed' or not self.adapter.available
@@ -74,6 +77,10 @@ class AutomationLaunch:
         if not trusted_snapshot({'terminal_binding_json': packed(step['binding'])}, facts):
             return step
         status = facts['status']
+        if (step['status'] == 'unknown' and status.get('state') in ('working', 'waiting', 'blocked', 'running')
+                and not any(status.get(key) for key in ('interrupted', 'isReplay', 'sessionBoundary', 'restoredUnconfirmed'))):
+            return self.queue.record(lease, step, 'running', binding=facts['binding'],
+                                     result={'stage_started_at': step['result'].get('stage_started_at', step['updated_at'])})
         text = status.get('lastAssistantMessage')
         started, ended = status.get('turnStartedAt'), status.get('turnEndedAt')
         if (status.get('state') != 'done' or status.get('turnEndDisposition') != 'identified'

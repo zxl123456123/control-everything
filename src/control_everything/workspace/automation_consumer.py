@@ -33,7 +33,7 @@ from control_everything.workspace.automation_flow import LEASE_SECONDS, SCOPE_FI
 from control_everything.workspace.automation_planning import (
     IMPLEMENT_DECISION_PROMPT, PLAN_DECISION_PROMPT, implementation_decision, planning_outcome, read_plan,
 )
-from control_everything.workspace.native_progress import digest, fail, packed
+from control_everything.workspace.native_progress import digest, exact_binding, fail, packed
 
 
 class AutomationConsumer:
@@ -314,7 +314,7 @@ class AutomationConsumer:
                         and reply.get('state') in ('pending', 'leased', 'sent'))
         except Exception as error:
             logging.getLogger(__name__).warning('Automation card delivery pending: %s', type(error).__name__)
-        if 'card_retry_at' in flow['attention']:
+        if 'card_retry_at' in flow['attention'] or flow['attention'].get('reason') in ('stage_timeout', 'cancel_unconfirmed'):
             self.queue.record_card_attempt(self.lease, flow, received)
 
     def _wait(self, lease, step, attention, *, status='waiting_external', phase=None):
@@ -783,30 +783,37 @@ class AutomationConsumer:
             return
         self._denial_sent.add(event_id)
 
-    def retry_stage(self, action):
-        return self.queue.resume_timed_out_stage(
-            self.lease, action['flow_id'], action['step_id'], action['requirement_revision'])
+    def retry_stage(self, action, authority):
+        return self.queue.resume_timed_out_stage(self.lease, action, authority)
 
-    def cancel_stage(self, action):
-        started = self.queue.begin_stage_cancel(
-            self.lease, action['flow_id'], action['step_id'], action['requirement_revision'])
-        if not started or started.get('done'):
-            return started
+    def cancel_stage(self, action, authority):
+        started = self.queue.begin_stage_cancel(self.lease, action, authority)
+        if started is None:
+            return None
         return self._complete_cancel(self.lease, started)
 
     def _complete_cancel(self, lease, view):
         step = view.get('step') or {}
         binding = step.get('binding') or {}
         stop = getattr(self.adapter, 'stop', None)
-        if binding and callable(stop):
+        if not binding:
+            reason = 'binding_unavailable'
+        elif not callable(stop):
+            reason = 'stop_unavailable'
+        else:
             try:
-                stop(binding)
+                reply = stop(binding)
             except Exception as error:
-                failed = self.queue.fail_stage_cancel(lease, step, type(error).__name__)
-                if failed is not None and self.on_wait is not None:
-                    self._publish_pending_card(failed)
-                return failed
-        return self.queue.finish_stage_cancel(lease, step)
+                reason = type(error).__name__
+            else:
+                if (isinstance(reply, dict) and reply.get('contractVersion') == 1 and reply.get('stopped') is True
+                        and isinstance(reply.get('binding'), dict) and exact_binding(binding, reply['binding'])):
+                    return self.queue.finish_stage_cancel(lease, step)
+                reason = 'stop_unconfirmed'
+        failed = self.queue.fail_stage_cancel(lease, step, reason)
+        if failed is not None and self.on_wait is not None:
+            self._publish_pending_card(failed)
+        return failed
 
 
 class AutomationConsumerService:

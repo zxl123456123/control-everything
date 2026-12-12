@@ -889,12 +889,13 @@ def stage_timeout_card(flow):
     task_id = (flow.get('context') or {}).get('input', {}).get('brief', {}).get('task_id') or flow.get('task_id')
     revision = (flow.get('context') or {}).get('requirement_revision')
     step_id = attention.get('step_id')
+    wait_revision = flow.get('revision')
     if (flow.get('status') != 'waiting_external' or attention.get('reason') not in _STAGE_REASONS
             or not task_id or not isinstance(step_id, str) or not step_id
-            or type(revision) is not int or revision < 0):
+            or type(revision) is not int or revision < 0 or type(wait_revision) is not int or wait_revision < 1):
         raise ValueError('stage_timeout_card_unavailable')
     shared = {'namespace': 'control-everything.automation.v1', 'task_id': task_id, 'flow_id': flow['id'],
-              'requirement_revision': revision, 'step_id': step_id}
+              'requirement_revision': revision, 'step_id': step_id, 'wait_revision': wait_revision}
     if attention['reason'] == 'cancel_unconfirmed':
         text = '取消尚未确认。可以再试一次取消，或继续等待当前阶段。'
     else:
@@ -915,32 +916,30 @@ def apply_stage_actions(store, consumer, binding):
     if any(not binding.get(key) for key in _INBOX_BINDING) or consumer is None:
         return []
     with store.connection() as db:
-        rows = db.execute('''SELECT event_id,payload_json FROM automation_remote_inbox
-            WHERE hub_origin=? AND device_id=? AND generation=? AND ack_state IN ('pending','acknowledged')
-            ORDER BY received_at,message_id''',
-            (binding['hub_origin'], binding['device_id'], binding['generation'])).fetchall()
+        rows = db.execute('''WITH inbox AS (
+                SELECT CASE WHEN json_valid(payload_json) THEN payload_json END AS payload, received_at, message_id
+                FROM automation_remote_inbox WHERE hub_origin=? AND device_id=? AND generation=?
+                    AND ack_state IN ('pending','acknowledged'))
+            SELECT i.payload FROM inbox i JOIN automation_flows f ON f.id=json_extract(i.payload,'$.stage_action.flow_id')
+                AND f.status='waiting_external' AND f.revision=json_extract(i.payload,'$.stage_action.wait_revision')
+            WHERE json_extract(i.payload,'$.kind')='feishu_stage_action'
+            ORDER BY i.received_at,i.message_id''', tuple(binding[key] for key in _INBOX_BINDING)).fetchall()
     applied = []
     for row in rows:
-        try:
-            payload = json.loads(row['payload_json'])
-        except (TypeError, ValueError):
-            continue
-        action = payload.get('stage_action') if type(payload) is dict else None
-        if type(payload) is not dict or payload.get('kind') != 'feishu_stage_action' or type(action) is not dict:
-            continue
+        payload = json.loads(row['payload'])
+        action = payload['stage_action']
         if (action.get('namespace') != 'control-everything.automation.v1' or action.get('action') not in ('retry', 'cancel')
                 or not isinstance(action.get('flow_id'), str) or not isinstance(action.get('step_id'), str)
-                or type(action.get('requirement_revision')) is not int
+                or not isinstance(action.get('task_id'), str) or type(action.get('requirement_revision')) is not int
+                or type(action.get('wait_revision')) is not int or action['wait_revision'] < 1
                 or not isinstance(payload.get('actor_open_id'), str)):
             continue
-        if not decision_authorized(store, payload['actor_open_id'], flow_id=action['flow_id'],
-                                   trusted=trusted_context(payload), device=binding):
-            continue
+        authority = (payload['actor_open_id'], trusted_context(payload), binding)
         try:
             if action['action'] == 'retry':
-                result = consumer.retry_stage(action)
+                result = consumer.retry_stage(action, authority)
             else:
-                result = consumer.cancel_stage(action)
+                result = consumer.cancel_stage(action, authority)
         except ProfileError as error:
             if str(error) == 'automation_owner_lost':
                 raise

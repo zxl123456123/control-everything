@@ -842,8 +842,9 @@ class AutomationQueue:
 
     def pending_card(self):
         with self.store.connection() as db:
-            row = db.execute("""SELECT id FROM automation_flows WHERE json_type(attention_json,'$.card_retry_at') IS NOT NULL
-                AND json_extract(attention_json,'$.card_retry_at') <= ?
+            row = db.execute("""SELECT id FROM automation_flows
+                WHERE (json_extract(attention_json,'$.card_retry_at') <= ?
+                       OR (status='waiting_external' AND json_type(attention_json,'$.wait_revision') IS NULL))
                 AND (status IN ('waiting_user','awaiting_acceptance')
                      OR (status='waiting_external' AND json_extract(attention_json,'$.reason') IN ('stage_timeout','cancel_unconfirmed')))
                 ORDER BY json_extract(attention_json,'$.card_retry_at'),updated_at,id LIMIT 1""", (self.clock(),)).fetchone()
@@ -860,14 +861,26 @@ class AutomationQueue:
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self._guard(db, lease)
-            db.execute("""UPDATE automation_flows SET attention_json=CASE WHEN ?
-                THEN json_remove(attention_json,'$.card_retry_at') ELSE json_set(attention_json,'$.card_retry_at',?) END
-                WHERE id=? AND revision=? AND status=? AND json_type(attention_json,'$.card_retry_at') IS NOT NULL""",
-                (int(received), self.clock() + 30, flow['id'], flow['revision'], flow['status']))
+            attention = dict(flow['attention'])
+            if flow['status'] == 'waiting_external':
+                # Rows written before stage cards had a wait identity need one replacement.
+                attention['wait_revision'] = flow['revision']
+            if received:
+                attention.pop('card_retry_at', None)
+            else:
+                attention['card_retry_at'] = self.clock() + 30
+            db.execute("""UPDATE automation_flows SET attention_json=? WHERE id=? AND revision=? AND status=?
+                AND (json_type(attention_json,'$.card_retry_at') IS NOT NULL
+                     OR (status='waiting_external' AND json_type(attention_json,'$.wait_revision') IS NULL))""",
+                       (packed(attention), flow['id'], flow['revision'], flow['status']))
 
     def _stage_attention(self, flow, step, reason):
-        return {'reason': reason, 'step_id': step['id'], 'kind': step['kind'],
-                'requirement_revision': flow['context']['requirement_revision'], 'card_retry_at': 0}
+        attention = {'reason': reason, 'step_id': step['id'], 'kind': step['kind'],
+                     'requirement_revision': flow['context']['requirement_revision'],
+                     'wait_revision': flow['revision'] + 1, 'card_retry_at': 0}
+        if 'expected_revision' in flow['attention']:
+            attention['expected_revision'] = flow['attention']['expected_revision']
+        return attention
 
     def hold_for_stage_timeout(self, lease, step):
         """Stop driving a stage that exceeded its wall clock. The same step can still resume."""
@@ -887,55 +900,61 @@ class AutomationQueue:
                                (packed(attention), now_utc(), flow['id']))
             return self._view(connection, flow['id'])
 
-    def _timeout_view(self, connection, flow_id, step_id, requirement_revision):
-        view = self._view(connection, flow_id)
+    def _timeout_view(self, connection, action, authority):
+        view = self._view(connection, action['flow_id'])
         flow, step = view['flow'], view['step']
         attention = (flow or {}).get('attention') or {}
         if (not flow or flow['status'] != 'waiting_external' or attention.get('reason') not in ('stage_timeout', 'cancel_unconfirmed')
-                or attention.get('step_id') != step_id or step is None or step['id'] != step_id
-                or flow['context'].get('requirement_revision') != requirement_revision
-                or step['status'] not in ('dispatching', 'running', 'cancelling')):
+                or attention.get('step_id') != action['step_id'] or step is None or step['id'] != action['step_id']
+                or flow['task_id'] != action['task_id']
+                or flow['context'].get('requirement_revision') != action['requirement_revision']
+                or type(action.get('wait_revision')) is not int or flow['revision'] != action['wait_revision']
+                or step['status'] not in ('dispatching', 'running')):
+            return None
+        actor_id, trusted, device = authority
+        if (not isinstance(trusted, dict) or trusted.get('project_id') != flow['project_id']
+                or not decision_authorized(self.store, actor_id, task_id=flow['task_id'], trusted=trusted, device=device)):
             return None
         return view
 
-    def resume_timed_out_stage(self, lease, flow_id, step_id, requirement_revision):
+    def resume_timed_out_stage(self, lease, action, authority):
         """Continue the same step. The caller cannot supply a command, directory, or model."""
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
-            view = self._timeout_view(connection, flow_id, step_id, requirement_revision)
-            if view is None or view['step']['status'] == 'cancelling':
+            view = self._timeout_view(connection, action, authority)
+            if view is None:
                 return None
             problem = self._flow_input_problem(connection, view['flow'])
             if problem:
                 return None
             stamp = now_utc()
-            connection.execute('UPDATE automation_steps SET updated_at=? WHERE id=?', (stamp, step_id))
-            connection.execute("UPDATE automation_flows SET status='running',attention_json='{}',revision=revision+1,"
-                               "updated_at=? WHERE id=? AND status='waiting_external'", (stamp, flow_id))
-            return self._view(connection, flow_id)
+            # Older failed cancels wrote running even when create had not returned a binding.
+            active_status = view['step']['status'] if view['step']['binding'] else 'dispatching'
+            connection.execute("UPDATE automation_steps SET status=?,updated_at=?,"
+                               "result_json=json_remove(result_json,'$.stage_started_at') WHERE id=?",
+                               (active_status, stamp, action['step_id']))
+            attention = view['flow']['attention']
+            control = {'expected_revision': attention['expected_revision']} if 'expected_revision' in attention else {}
+            connection.execute("UPDATE automation_flows SET status='running',attention_json=?,revision=revision+1,"
+                               "updated_at=? WHERE id=? AND status='waiting_external'", (packed(control), stamp, action['flow_id']))
+            return self._view(connection, action['flow_id'])
 
-    def begin_stage_cancel(self, lease, flow_id, step_id, requirement_revision):
+    def begin_stage_cancel(self, lease, action, authority):
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
-            view = self._view(connection, flow_id)
-            flow, step = view['flow'], view['step']
-            if flow and flow['status'] == 'cancelled' and step and step['id'] == step_id and step['status'] == 'cancelled':
-                return {'done': True, 'flow': flow, 'step': step}
-            if flow and flow['status'] == 'cancelling' and step and step['id'] == step_id and step['status'] == 'cancelling':
-                return view
-            held = self._timeout_view(connection, flow_id, step_id, requirement_revision)
+            held = self._timeout_view(connection, action, authority)
             if held is None:
                 return None
             stamp = now_utc()
             updated = connection.execute("UPDATE automation_steps SET status='cancelling',updated_at=? "
-                                         "WHERE id=? AND status IN ('dispatching','running')", (stamp, step_id))
+                                         "WHERE id=? AND status IN ('dispatching','running')", (stamp, action['step_id']))
             if updated.rowcount != 1:
                 return None
             connection.execute("UPDATE automation_flows SET status='cancelling',revision=revision+1,updated_at=? WHERE id=?",
-                               (stamp, flow_id))
-            return self._view(connection, flow_id)
+                               (stamp, action['flow_id']))
+            return self._view(connection, action['flow_id'])
 
     def pending_cancels(self, lease):
         with self.store.connection() as connection:
@@ -949,7 +968,7 @@ class AutomationQueue:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
             current = self._step(connection, step['id'])
-            if not current or current['status'] != 'cancelling':
+            if not current or current['status'] != 'cancelling' or current['flow_revision'] != step['flow_revision']:
                 return None
             stamp = now_utc()
             connection.execute("UPDATE automation_steps SET status='cancelled',updated_at=? WHERE id=? AND status='cancelling'",
@@ -963,15 +982,16 @@ class AutomationQueue:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
             current = self._step(connection, step['id'])
-            if not current or current['status'] != 'cancelling':
+            if not current or current['status'] != 'cancelling' or current['flow_revision'] != step['flow_revision']:
                 return None
             view = self._view(connection, current['flow_id'])
             attention = self._stage_attention(view['flow'], row_view(current), 'cancel_unconfirmed')
             if reason:
                 attention['stop_error'] = reason if isinstance(reason, str) and len(reason) <= 64 else 'stop_failed'
             stamp = now_utc()
-            connection.execute("UPDATE automation_steps SET status='running',updated_at=? WHERE id=? AND status='cancelling'",
-                               (stamp, step['id']))
+            active_status = 'running' if step['binding'] else 'dispatching'
+            connection.execute("UPDATE automation_steps SET status=?,updated_at=? WHERE id=? AND status='cancelling'",
+                               (active_status, stamp, step['id']))
             connection.execute("UPDATE automation_flows SET status='waiting_external',attention_json=?,revision=revision+1,"
                                "updated_at=? WHERE id=? AND status='cancelling'",
                                (packed(attention), stamp, current['flow_id']))

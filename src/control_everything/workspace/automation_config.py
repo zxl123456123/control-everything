@@ -20,8 +20,8 @@ CONSUMER_BACKOFF_CAP_SECONDS = 30
 
 
 def stage_age_seconds(step, *, now=None):
-    """Age of the current step status. Missing or unreadable stamps do not time out."""
-    raw = (step or {}).get('updated_at')
+    """Elapsed stage time, including an interruption in observation."""
+    raw = ((step or {}).get('result') or {}).get('stage_started_at') or (step or {}).get('updated_at')
     if not isinstance(raw, str) or not raw:
         return 0
     try:

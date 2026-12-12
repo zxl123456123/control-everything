@@ -155,12 +155,13 @@ class AutomationProducers:
                 raise HubError('invalid_producer_binding', 400)
         elif 'stage_action' in body:
             stage = body['stage_action']
-            stage_fields = {'namespace', 'task_id', 'flow_id', 'step_id', 'requirement_revision', 'action'}
+            stage_fields = {'namespace', 'task_id', 'flow_id', 'step_id', 'requirement_revision', 'wait_revision', 'action'}
             if (type(stage) is not dict or set(stage) != stage_fields
                     or stage['namespace'] != 'control-everything.automation.v1'
                     or stage['action'] not in ('retry', 'cancel')
                     or any(not _text(stage[key]) for key in ('task_id', 'flow_id', 'step_id'))
-                    or type(stage['requirement_revision']) is not int or stage['requirement_revision'] < 0):
+                    or type(stage['requirement_revision']) is not int or stage['requirement_revision'] < 0
+                    or type(stage['wait_revision']) is not int or stage['wait_revision'] < 1):
                 raise HubError('invalid_producer_decision', 400)
         else:
             decision = body['decision']
