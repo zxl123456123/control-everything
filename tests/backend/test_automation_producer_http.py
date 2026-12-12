@@ -615,7 +615,7 @@ class AutomationProducerHTTPTests(unittest.TestCase):
             self.assertEqual([tuple(row) for row in rows], [('old-claimed', 1000, 'send_outcome_unknown'),
                                                            ('old-pending', 8200, None)])
 
-    def test_waiting_card_reclaims_after_the_lease_and_then_stops(self):
+    def test_exhausted_card_stops_resending_but_accepts_last_lease_receipt(self):
         from control_everything.integrations.remote_hub.service import _CARD_LEASE_SECONDS, _CARD_SEND_ATTEMPTS
         value = {'namespace': 'control-everything.automation.v1', 'task_id': 'task', 'flow_id': 'flow-retry',
                  'requirement_revision': 3, 'reason': 'human_decision_required'}
@@ -632,7 +632,7 @@ class AutomationProducerHTTPTests(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertEqual(body['id'], stored[1]['id'])
             leases.append(body['lease_id'])
-            now[0] += _CARD_LEASE_SECONDS + 1
+            now[0] += _CARD_LEASE_SECONDS + 5
         with self.assertLogs('control_everything.integrations.remote_hub.service', level='ERROR') as logs:
             exhausted = self.request(claim, {'producer_id': 'producer-a'}, token=self.producer_token)
         self.assertIsNone(exhausted[1]['card'])
@@ -641,3 +641,17 @@ class AutomationProducerHTTPTests(unittest.TestCase):
         replay = self.request('/remote/desktop/automation/card', card)
         self.assertEqual(replay[1]['state'], 'abandoned')
         self.assertNotIn(card['body']['elements'][0]['content'], '\n'.join(logs.output))
+        self.assertIsNone(self.claim_card()['card'])
+
+        def mark(lease, message):
+            return self.request('/remote/producer/automation/outbound/sent', {
+                'producer_id': 'producer-a', 'id': stored[1]['id'], 'lease_id': lease,
+                'message_id': message}, token=self.producer_token)
+
+        self.assertEqual(mark(leases[-2], 'om_stale')[0], 409)
+        expected = (200, {'id': stored[1]['id'], 'state': 'sent'})
+        self.assertEqual(mark(leases[-1], 'om_last')[:2], expected)
+        self.assertEqual(mark(leases[-1], 'om_last')[:2], expected)
+        self.assertEqual(mark(leases[-1], 'om_conflict')[0], 409)
+        self.assertEqual(self.request('/remote/desktop/automation/card', card)[1]['state'], 'sent')
+        self.assertIsNone(self.claim_card()['card'])

@@ -184,6 +184,10 @@ class AutomationConsumer:
             if (step['kind'] not in ('prepare', 'verify', 'integrate')
                     and step['status'] in ('dispatching', 'running')
                     and stage_age_seconds(step) >= self.stage_timeout):
+                if step['result'].get('stage_started_at') and step['binding'] and not self.queue.check_current(lease, step):
+                    observed = self.launch.observe(lease, step, cancel_event, at_deadline=True)
+                    if observed['status'] == 'completed':
+                        return observed
                 return self._stage_timeout(lease, step)
             problem = self.queue.check_current(lease, step)
             if problem:

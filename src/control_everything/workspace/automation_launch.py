@@ -44,7 +44,7 @@ class AutomationLaunch:
             return step
         self.queue.renew(lease)
         if step['binding']:
-            return self._observe(lease, step, cancel_event)
+            return self.observe(lease, step, cancel_event)
         if step['status'] == 'reserved':
             step = self.queue.record(lease, step, 'dispatching')
         params = {**step['request']['params'], 'operationId': step['operation_id']}
@@ -67,25 +67,27 @@ class AutomationLaunch:
             return self._unknown(lease, step, 'binding_changed')
         return self.queue.record(lease, step, 'running', binding=binding, result={})
 
-    def _observe(self, lease, step, cancel_event):
+    def observe(self, lease, step, cancel_event, *, at_deadline=False):
         try:
             facts = self.adapter.observe(step['binding'], timeout=.75, cancel_event=cancel_event)
         except ProfileError:
             raise
         except Exception:
-            return self._unknown(lease, step, 'observation_unavailable')
+            return step if at_deadline else self._unknown(lease, step, 'observation_unavailable')
         if not trusted_snapshot({'terminal_binding_json': packed(step['binding'])}, facts):
             return step
         status = facts['status']
-        if (step['status'] == 'unknown' and status.get('state') in ('working', 'waiting', 'blocked', 'running')
-                and not any(status.get(key) for key in ('interrupted', 'isReplay', 'sessionBoundary', 'restoredUnconfirmed'))):
-            return self.queue.record(lease, step, 'running', binding=facts['binding'],
-                                     result={'stage_started_at': step['result'].get('stage_started_at', step['updated_at'])})
+        if any(status.get(key) for key in ('interrupted', 'isReplay', 'sessionBoundary', 'restoredUnconfirmed')):
+            return step
+        state = status.get('state')
         text = status.get('lastAssistantMessage')
         started, ended = status.get('turnStartedAt'), status.get('turnEndedAt')
-        if (status.get('state') != 'done' or status.get('turnEndDisposition') != 'identified'
-                or any(status.get(key) for key in ('interrupted', 'isReplay', 'sessionBoundary',
-                                                   'restoredUnconfirmed', 'lastAssistantMessageIsToolOutput'))
-                or started is None or ended is None or ended < started or not isinstance(text, str) or not text.strip()):
-            return step
-        return self.queue.record(lease, step, 'completed', binding=facts['binding'], result={'text': text, 'facts': facts})
+        if (state == 'done' and status.get('turnEndDisposition') == 'identified'
+                and not status.get('lastAssistantMessageIsToolOutput') and started is not None and ended is not None
+                and ended >= started and isinstance(text, str) and text.strip()):
+            return self.queue.record(lease, step, 'completed', binding=facts['binding'], result={'text': text, 'facts': facts})
+        if step['status'] == 'unknown' and state in ('working', 'waiting', 'blocked', 'running', 'done'):
+            # The binding is observable again. An unfinished result still uses the original deadline.
+            return self.queue.record(lease, step, 'running', binding=facts['binding'],
+                                     result={'stage_started_at': step['result'].get('stage_started_at', step['updated_at'])})
+        return step

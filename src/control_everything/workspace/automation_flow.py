@@ -931,9 +931,11 @@ class AutomationQueue:
             stamp = now_utc()
             # Older failed cancels wrote running even when create had not returned a binding.
             active_status = view['step']['status'] if view['step']['binding'] else 'dispatching'
-            connection.execute("UPDATE automation_steps SET status=?,updated_at=?,"
-                               "result_json=json_remove(result_json,'$.stage_started_at') WHERE id=?",
-                               (active_status, stamp, action['step_id']))
+            result = dict(view['step']['result'])
+            if 'stage_started_at' in result:
+                result['stage_started_at'] = stamp
+            connection.execute('UPDATE automation_steps SET status=?,updated_at=?,result_json=? WHERE id=?',
+                               (active_status, stamp, packed(result), action['step_id']))
             attention = view['flow']['attention']
             control = {'expected_revision': attention['expected_revision']} if 'expected_revision' in attention else {}
             connection.execute("UPDATE automation_flows SET status='running',attention_json=?,revision=revision+1,"

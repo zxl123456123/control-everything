@@ -580,7 +580,7 @@ class RemoteHubService:
                         continue
                     attempts += 1
                     if attempts > _CARD_SEND_ATTEMPTS:
-                        db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=?,lease_id=NULL WHERE id=? AND abandoned_at IS NULL',
+                        db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=? WHERE id=? AND abandoned_at IS NULL',
                                    (now, 'send_attempts_exhausted', row['id']))
                         logging.getLogger(__name__).error(
                             'automation_waiting_card_abandoned id=%s flow=%s attempts=%s',
