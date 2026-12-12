@@ -1,4 +1,5 @@
 import type { AgentJournalSkillRef } from '../../../../shared/agent-session-journal-types'
+import { translatePlatform } from '@/i18n/i18n'
 import { imageReferencesToPromptMarkers } from '../../../../shared/native-chat-image-transcript-markers'
 import type { StructuredAgentSessionCommandOutcome } from '../../../../shared/structured-agent-session-composer'
 import type { NativeChatStructuredComposerTransport } from './native-chat-composer-types'
@@ -10,6 +11,22 @@ export async function dispatchNativeChatStructuredComposerText(
   attachments: readonly NativeChatComposerImageAttachment[] = [],
   skills: readonly AgentJournalSkillRef[] = []
 ): Promise<Omit<StructuredAgentSessionCommandOutcome, 'handled'> & { revealsTranscript: boolean }> {
+  if (transport.sendHandoff) {
+    const unsupported =
+      attachments.length > 0 || skills.length > 0 || draftText.trimStart().startsWith('/')
+    if (unsupported || transport.sendBlockedReason) {
+      return {
+        accepted: false,
+        revealsTranscript: false,
+        error: transport.sendBlockedReason ?? translatePlatform('handoffTextOnly')
+      }
+    }
+    return {
+      accepted: await transport.sendHandoff(draftText),
+      error: null,
+      revealsTranscript: false
+    }
+  }
   // The one place a chip's image gets its number: its place among the images this message carries.
   const prompt = imageReferencesToPromptMarkers(
     draftText,

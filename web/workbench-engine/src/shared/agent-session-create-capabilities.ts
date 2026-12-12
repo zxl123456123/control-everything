@@ -1,3 +1,5 @@
+import { AGENT_CHAT_HANDOFF_RUNTIME_CAPABILITY } from './agent-chat-handoff'
+
 // The capabilities that gate what an agent-session create (structured or terminal) or an
 // `agentSession.send` may carry.
 
@@ -27,6 +29,7 @@ export const AGENT_SESSION_SEND_USAGE_LIMIT_CONTINUATION_RUNTIME_CAPABILITY =
   'agent-session.send-usage-limit-continuation.v1' as const
 
 export const AGENT_SESSION_CREATE_RUNTIME_CAPABILITIES = [
+  AGENT_CHAT_HANDOFF_RUNTIME_CAPABILITY,
   AGENT_SESSION_SEND_USAGE_LIMIT_CONTINUATION_RUNTIME_CAPABILITY,
   AGENT_SESSION_CREATE_TAB_ID_RUNTIME_CAPABILITY,
   AGENT_SESSION_CREATE_MESSAGE_RUNTIME_CAPABILITY,

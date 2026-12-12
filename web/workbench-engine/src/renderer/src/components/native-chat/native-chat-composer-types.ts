@@ -33,6 +33,8 @@ export type NativeChatOptionPickerRequest = {
 }
 
 export type NativeChatStructuredComposerTransport = {
+  /** Sends a text follow-up to another agent after the source turn finishes. */
+  sendHandoff?: (text: string) => Promise<boolean>
   conversationCommands?: readonly AgentSessionConversationCommand[]
   send: (
     text: string,

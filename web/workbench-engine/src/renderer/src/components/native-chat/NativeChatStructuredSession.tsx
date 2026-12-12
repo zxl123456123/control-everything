@@ -1,7 +1,10 @@
 import { cn } from '@/lib/utils'
 import { NATIVE_CHAT_APPEARANCE_ROOT_CLASS } from './native-chat-appearance-style'
 import { useNativeChatStoreAppearanceStyle } from './use-native-chat-store-appearance-style'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import type { NativeChatComposerHandoff } from './NativeChatAgentConversation'
+import type { ChatHandoffFirstMessage } from './chat-handoff-transcript'
+import { translatePlatform } from '@/i18n/i18n'
 import { agentSessionPromptQuestions } from '../../../../shared/agent-session-question-answer'
 import { structuredAgentSessionPaneKey } from '../../../../shared/structured-agent-session-projection'
 import { useStructuredChatLiveSession } from './use-structured-chat-live-session'
@@ -67,7 +70,10 @@ import {
 } from './native-chat-claude-sign-in'
 
 export function NativeChatStructuredSession(
-  props: Omit<NativeChatStructuredViewProps, 'mode'>
+  props: Omit<NativeChatStructuredViewProps, 'mode'> & {
+    handoff?: NativeChatComposerHandoff
+    firstMessage?: ChatHandoffFirstMessage
+  }
 ): React.JSX.Element {
   const ownerWorktreeId = useNativeChatTabOwnerWorktreeId(props.tabId)
   const fileLinkContext = useNativeChatFileLinkContext(props.tabId)
@@ -222,6 +228,33 @@ export function NativeChatStructuredSession(
     sendBlockedReason: hostPermission.sendBlockedReason ?? install.sendBlockedReason
   })
   const asyncQuestion = { paneKey, session, send: structuredTransport.send }
+  const handoff = provisionalLaunch.transportEnabled ? props.handoff : undefined
+  const refreshHandoff = handoff?.refresh
+  useEffect(() => {
+    if (controller.readCurrent) refreshHandoff?.()
+  }, [controller.isWorking, controller.prompts.length, controller.readCurrent, refreshHandoff])
+  const handoffSend = handoff?.send
+  const holdHandoff =
+    structuredTransport.sendBlockedReason ??
+    handoff?.blocked ??
+    (handoffSend && controller.runtimeFence == null
+      ? translatePlatform('handoffMissingFence')
+      : undefined)
+  const composerTransport = handoff
+    ? {
+        ...structuredTransport,
+        ...(handoffSend
+          ? {
+              threadGoal: undefined,
+              sendHandoff: (text: string) =>
+                controller.runtimeFence !== null && controller.runtimeFence !== undefined
+                  ? handoffSend(text, controller.runtimeFence)
+                  : Promise.resolve(false)
+            }
+          : {}),
+        ...(holdHandoff !== undefined ? { sendBlockedReason: holdHandoff } : {})
+      }
+    : structuredTransport
   const continuation = useNativeChatInterruptedContinuation({
     ...controller,
     target: props.target,
@@ -392,6 +425,7 @@ export function NativeChatStructuredSession(
           ) : null}
           {prompt ? null : <NativeChatStructuredAsyncQuestion {...asyncQuestion} />}
           {composerShown && <NativeChatInstallSlot slot={install.slot} agentLabel={agentLabel} />}
+          {handoff?.controls}
           {composerShown ? (
             <NativeChatComposer
               ref={composerRef}
@@ -402,9 +436,14 @@ export function NativeChatStructuredSession(
               agent={props.agent}
               {...stopControls.composer}
               unavailableHint={install.unavailableHint}
-              steerQueued={stopControls.stopping ? undefined : submits.queuedMessages.steerNewest}
-              structuredTransport={structuredTransport}
-              launchSeed={{ ...launchDraftSignal, ownsTabWideLaunchDraft: true }}
+              isWorking={handoffSend ? false : stopControls.composer.isWorking}
+              steerQueued={
+                handoffSend || handoff?.blocked || stopControls.stopping
+                  ? undefined
+                  : submits.queuedMessages.steerNewest
+              }
+              structuredTransport={composerTransport}
+              launchSeed={{ ...launchDraftSignal, ownsTabWideLaunchDraft: !props.firstMessage }}
               notices={notices}
               recallSource={{ messages: session.messages, withoutImageMarkers: true }}
             />

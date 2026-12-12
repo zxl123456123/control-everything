@@ -2,7 +2,11 @@ import {
   structuredAgentLaunchSupport,
   type AgentLaunchRoutingInput
 } from '@/lib/agent-launch-routing'
-import { STRUCTURED_AGENT_SESSION_REGISTERED_AGENTS_RUNTIME_CAPABILITY as CATALOG } from '../../../shared/protocol-version'
+import {
+  STRUCTURED_AGENT_SESSION_REGISTERED_AGENTS_RUNTIME_CAPABILITY as CATALOG,
+  STRUCTURED_AGENT_SESSION_RUNTIME_CAPABILITY
+} from '../../../shared/protocol-version'
+import { AGENT_CHAT_HANDOFF_RUNTIME_CAPABILITY } from '../../../shared/agent-chat-handoff'
 import type { GlobalSettings } from '../../../shared/global-settings-types'
 import { isNativeChatProviderDisplayedOn } from '../../../shared/native-chat-providers'
 import {
@@ -24,8 +28,25 @@ export type HostChatAnswer =
   | 'not-on-host'
   | 'no-chats'
 
-export function hostChatAnswer(input: AgentLaunchRoutingInput): HostChatAnswer {
+export function hostChatAnswer(
+  input: AgentLaunchRoutingInput,
+  existingChat = false
+): HostChatAnswer {
   const support = structuredAgentLaunchSupport(input)
+  if (existingChat) {
+    if (!input.hostCapabilities) return 'not-yet-known'
+    if (!input.hostCapabilities.includes(AGENT_CHAT_HANDOFF_RUNTIME_CAPABILITY)) return 'no-chats'
+    if (!input.hostStructuredAgents) return 'not-yet-known'
+    if (!input.hostStructuredAgents.includes(input.agent)) return 'not-on-host'
+    // The paired web client reads an existing chat but does not choose new-tab launch modes.
+    // All host, routing and directory checks precede this one client-only launch refusal.
+    if (
+      !support.supported &&
+      support.blocker === 'client-capability' &&
+      input.clientCapabilities?.includes(STRUCTURED_AGENT_SESSION_RUNTIME_CAPABILITY)
+    )
+      return 'yes'
+  }
   if (support.supported) {
     return 'yes'
   }
@@ -69,6 +90,7 @@ export type NewTabAgentMenuSettings = NativeChatDefaultSettings &
   Partial<Pick<GlobalSettings, 'defaultTuiAgent' | 'disabledTuiAgents'>>
 
 export function buildNewTabAgentMenuRows(args: {
+  existingChat?: boolean
   settings: NewTabAgentMenuSettings | null | undefined
   /** The agents detected on the workspace's machine. */
   detectedOnHost: readonly TuiAgent[] | null
@@ -79,7 +101,10 @@ export function buildNewTabAgentMenuRows(args: {
   const { settings } = args
   const defaultAgent = settings?.defaultTuiAgent
   const installed = filterEnabledTuiAgents(args.detectedOnHost ?? [], settings?.disabledTuiAgents)
-  if (!isNativeChatEnabled(settings) || args.hostChatAnswer('claude') === 'no-chats') {
+  if (
+    (!args.existingChat && !isNativeChatEnabled(settings)) ||
+    args.hostChatAnswer('claude') === 'no-chats'
+  ) {
     return orderAgents(defaultAgent, installed).map((agent) => ({ kind: 'terminal', agent }))
   }
   const runnable: TuiAgent[] = []

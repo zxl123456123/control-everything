@@ -32,6 +32,7 @@ import {
   agentSessionScopeKey,
   type AgentSessionExecutionLocation,
   type AgentSessionOptionsReplacement,
+  type StoredAgentChatHandoff,
   type AgentSessionRecord
 } from '../../shared/agent-session-record'
 import {
@@ -245,6 +246,65 @@ export class AgentSessionRecordStore {
     sessionId: string,
     transition: (record: AgentSessionRecord) => AgentSessionRecord
   ): Promise<AgentSessionRecord> => this.mutate(sessionId, transition)
+
+  /** Keep admission and the source's pending card together across a process restart. */
+  acceptChatHandoff = (
+    sessionId: string,
+    handoff: StoredAgentChatHandoff,
+    fingerprint: string
+  ): Promise<StoredAgentChatHandoff> =>
+    this.transact((draft) => {
+      const record = draft.records.get(sessionId)
+      if (!record)
+        throw agentSessionRefusalError('agent_session_identity_required', {
+          reason: 'recordMissing'
+        })
+      const prior = record.chatHandoff
+      if (prior?.operationId === handoff.operationId) {
+        if (
+          prior.callerKey !== handoff.callerKey ||
+          prior.targetAgent !== handoff.targetAgent ||
+          prior.text !== handoff.text ||
+          prior.expectedRuntimeFence !== handoff.expectedRuntimeFence
+        ) {
+          throw agentSessionRefusalError('agent_session_operation_conflict', {
+            reason: 'operationIdReused'
+          })
+        }
+        return prior
+      }
+      if (prior && prior.state !== 'failed') {
+        throw agentSessionRefusalError('agent_session_operation_conflict', {
+          reason: 'handoffInFlight'
+        })
+      }
+      if (record.lease.runtimeFence !== handoff.expectedRuntimeFence) {
+        throw agentSessionRefusalError('agent_session_checkpoint_stale', { reason: 'fenceStale' })
+      }
+      const { callerKey, operationId } = handoff
+      const now = Date.now()
+      const admission = admitAgentSessionOperationInto(draft, {
+        callerKey,
+        operationId,
+        fingerprint,
+        now
+      })
+      if (admission.decision === 'refused') {
+        throw agentSessionRefusalError(admission.code, admission.details)
+      }
+      if (admission.decision === 'replay') {
+        throw agentSessionRefusalError('agent_session_operation_conflict', {
+          reason: 'operationIdReused'
+        })
+      }
+      draft.records.set(sessionId, { ...record, chatHandoff: handoff, updatedAt: now })
+      settleAgentSessionOperationInto(draft, {
+        callerKey,
+        operationId,
+        outcome: { status: 'succeeded', sessionId }
+      })
+      return handoff
+    })
 
   /**
    * Adjudicate loaded leases, or only the addressed session. No lease grants a writer until it

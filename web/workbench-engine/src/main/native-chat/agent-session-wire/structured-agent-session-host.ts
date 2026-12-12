@@ -7,6 +7,9 @@ import { StructuredConversationCommandController } from './structured-conversati
 // it, and the idle sweep is the one thing that puts it to rest.
 
 import type { AgentSessionSubscribeInput } from './structured-agent-session-subscribers'
+import type { AgentSessionJournal } from '../agent-session-journal/journal-store'
+import { closeChatHandoffSegments } from './structured-agent-session-handoff-close'
+import { AgentSessionRefusalError } from '../../../shared/agent-session-wire-refusals'
 import type { AgentSessionExecutionLocation } from '../../../shared/agent-session-record'
 import { createRestartReconciler } from './structured-agent-session-restart-reconcile'
 import { StructuredAgentSessionTaskQueue } from './structured-agent-session-task-queue'
@@ -43,6 +46,8 @@ import { sleepStructuredAgentSessionWorkspace } from './structured-agent-session
 export type { StructuredAgentSessionHostDeps } from './structured-agent-session-host-types'
 
 export class StructuredAgentSessionHost {
+  /** Only source segments with a pending handoff need a journal/turn-end wakeup. */
+  readonly chatHandoffWake = new Map<string, () => void>()
   private readonly conversationCommands = new StructuredConversationCommandController(
     () => this.mutationContext(),
     this
@@ -65,7 +70,12 @@ export class StructuredAgentSessionHost {
     this.sessions,
     () => this.now(),
     () => this.deps,
-    this.queued,
+    {
+      onJournalActivity: (id, activity) => {
+        this.queued.onJournalActivity(id, activity)
+        this.chatHandoffWake.get(id)?.()
+      }
+    },
     (sessionId) => this.restartResume.onAgentStarted(sessionId),
     (sessionId) => this.backgroundTasks.publish(sessionId),
     (sessionId) => this.backgroundTasks.read(sessionId)
@@ -208,7 +218,12 @@ export class StructuredAgentSessionHost {
   /** Releases a session's resources without ending the conversation; see the lifetime's close.
    *  `user-close` makes a turn it cuts short the user's cancellation; an `evict` leaves it news. */
   close: lifetime.StructuredAgentSessionConversationLifetime['close'] = (sessionId, cause) =>
-    this.lifetime.close(sessionId, cause)
+    cause === 'user-close'
+      ? closeChatHandoffSegments(sessionId, this.deps.store, (id, beforeClose) => {
+          this.chatHandoffWake.delete(id)
+          return this.lifetime.close(id, cause, beforeClose)
+        })
+      : this.lifetime.close(sessionId, cause)
 
   /** One bounded host-owned snapshot; a tab need not be visible for its child to be stopped. */
   sleepWorkspace = (workspaceId: string, markAsleep?: boolean) =>
@@ -258,6 +273,25 @@ export class StructuredAgentSessionHost {
 
   private serialize = this.tasks.serialize.bind(this.tasks)
 
+  /** Handoffs run in the same ordered lane as sends, Stops and the source queue. */
+  async withChatHandoffSource<T>(
+    id: string,
+    work: (journal: AgentSessionJournal) => Promise<T>
+  ): Promise<T> {
+    await this.lifetime.conversation(id)
+    return this.tasks.trackAttach(
+      this.serialize(id, async () => {
+        if (this.deps.store.getRecord(id)?.lease.unreconciled) {
+          const refusal = await this.reconcileLeases(id)
+          if (refusal) throw new AgentSessionRefusalError(refusal)
+        }
+        const session = this.sessions.get(id)
+        if (!session) throw new Error('The source chat closed before the handoff.')
+        return work(session.journal)
+      })
+    )
+  }
+
   private readonly entry = structuredAgentSessionEntryDelegates(() => this.attachContext())
   attach = this.entry.attach
   create = this.entry.create
@@ -272,6 +306,7 @@ export class StructuredAgentSessionHost {
   stopDelivery = () => [this.conversationDelivery, this.queued.drain].forEach((d) => d.dispose())
 
   async flushAllStreamedEvents(options?: { trigger?: 'quit' | 'update' }): Promise<void> {
+    this.chatHandoffWake.clear()
     this.stopDelivery()
     await flushStructuredAgentSessionHost({
       ...this.lifetimeContext(),
