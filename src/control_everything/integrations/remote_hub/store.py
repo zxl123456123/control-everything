@@ -349,6 +349,45 @@ class RemoteHubStore:
             if status == "disabled":
                 self.invalidate_account_sessions(account, db=db)
 
+    def change_existing_membership(self, db, account, status):
+        row = db.execute("SELECT status FROM members WHERE account_id=?", (account,)).fetchone()
+        if row is None:
+            raise HubError("member_not_found", 404)
+        if row["status"] != status:
+            db.execute("UPDATE members SET status=? WHERE account_id=?", (status, account))
+            # Sessions can be issued for the account page while disabled. A real transition in
+            # either direction requires a new session before the member can re-enter the workbench.
+            self.invalidate_account_sessions(account, db=db)
+
+    def roster_page(self, db, issuer, limit, offset, admin_subjects):
+        """Project public status for one row per enrolled account in the requested issuer."""
+        total = db.execute("SELECT COUNT(DISTINCT m.account_id) FROM members m JOIN identities i "
+                           "ON i.account_id=m.account_id WHERE i.issuer=?", (issuer,)).fetchone()[0]
+        members = db.execute("SELECT m.account_id, MIN(i.sub) AS sub, m.status FROM members m "
+                             "JOIN identities i ON i.account_id=m.account_id WHERE i.issuer=? "
+                             "GROUP BY m.account_id ORDER BY sub LIMIT ? OFFSET ?", (issuer, limit, offset))
+        admins, now, items = self.admin_accounts(db, admin_subjects), self.clock(), []
+        for member in members:
+            account = member["account_id"]
+            devices = []
+            for row in db.execute("SELECT device_id, name, state, generation, last_heartbeat AS last_seen, "
+                                  "cleanup_error IS NOT NULL AS cleanup_failed FROM devices "
+                                  "WHERE account_id=? ORDER BY generation DESC LIMIT 5", (account,)):
+                device = dict(row)
+                if device["state"] == "online" and (device["last_seen"] is None or now - device["last_seen"] > ONLINE_WINDOW):
+                    device["state"] = "offline"
+                device["cleanup_failed"] = bool(device["cleanup_failed"])
+                devices.append(device)
+            live, expires = db.execute("SELECT COUNT(CASE WHEN invalidated=0 AND expires>? THEN 1 END), "
+                                       "MAX(expires) FROM browser_sessions WHERE account_id=?", (now, account)).fetchone()
+            last_seen = [device["last_seen"] for device in devices if device["last_seen"] is not None]
+            if expires is not None:
+                # Browser sessions expire 30 minutes after they are opened.
+                last_seen.append(expires - 1800)
+            items.append({"sub": member["sub"], "membership": member["status"], "admin": account in admins,
+                          "devices": devices, "sessions": live, "last_active": max(last_seen, default=None)})
+        return items, total
+
     def activate_member(self, identity):
         """Activate an ordinary member atomically, without undoing an explicit disable."""
         with self.transaction() as db:

@@ -9,12 +9,15 @@
   };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[name]}</svg>`;
   const connectionTone = state => state === 'online' ? 'success' : ['pending','enrolling','connecting','authorizing','awaiting_local_confirmation'].includes(state) ? 'warning' : ['revoking','revoked'].includes(state) ? 'danger' : 'neutral';
+  const membershipLabel = status => status === 'disabled' ? '接入已停用' : status === 'active' ? '已激活' : '待激活';
+  const reloginKey = 'ce.remote.relogin-pending';
   function mount(container, {mode, returnHash, onPortal} = {}) {
     if (!['remote', 'local'].includes(mode)) throw new Error('account_mode_required');
     const remote = mode === 'remote';
     const desktop = !remote && !!container.closest?.('.ce-desktop-page');
     const context = remote && scope.CERemoteContext?.context ? scope.CERemoteContext : null;
     let disposed = false, generation = 0, csrf = '', account = null, device = null, signedOut = false, recheckPending = false;
+    let sessionExpired = false, loginReadyPending = false;
     let admin = false, busy = false, reading = false, timer, configured = false, revokeTarget = null, composing = false;
     let localIdentity = '', localAccountConfigured = false, localAccountAuthorizing = false, localMayConfigure = false, configurationSaved = false;
     let membersOffset = 0, membersTotal = 0, membersEpoch = 0, membersReading = false, adminViewEpoch = 0;
@@ -32,7 +35,7 @@
         <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('account')}</span><h2>账号</h2><span class="ce-account-badge" data-node="membership">读取中</span></div><div class="ce-account-body">
           <p class="ce-account-identity" data-node="account"></p>
           <form data-node="service-config" hidden><p>填写或更正服务管理员提供的地址。保存后需重新打开软件；已有绑定不能更改。</p><label>账号服务地址<input data-node="service-issuer" name="issuer" type="url" required autocomplete="off" placeholder="https://example.test/realms/example"></label><label>设备服务地址<input data-node="service-hub" name="hub_origin" type="url" required autocomplete="off" placeholder="https://example.test"></label><button class="ce-account-primary" type="submit" data-action="configure">保存服务配置</button><p data-node="service-config-status" role="status" aria-live="polite"></p></form>
-          <p data-node="login" hidden><a class="ce-account-primary" href="/oauth2/start?rd=%2Fremote">登录账号</a></p>
+          <p data-node="login" hidden><a data-node="login-link" class="ce-account-primary" href="/oauth2/start?rd=%2Fremote" rel="noopener noreferrer">登录账号</a></p>
           <div data-node="local-account" hidden><button class="ce-account-primary" type="button" data-action="account-authorize">登录账号</button><div data-node="account-grant" hidden><p>登录授权码</p><output class="ce-account-code" data-node="account-code"></output><p><a data-node="account-verification" target="_blank" rel="noopener noreferrer">打开登录授权页面 ↗</a></p></div><p data-node="account-error" role="status"></p></div>
           <form data-node="activation" hidden><p>账号尚未开通，请联系管理员。自行部署的旧邀请制仍可填写邀请码。</p><label>小组邀请码<input name="invite" required autocomplete="off" placeholder="输入收到的邀请码"></label><button class="ce-account-primary" type="submit">激活小组接入</button></form>
           <button type="button" data-action="logout" hidden>退出账号</button>
@@ -78,6 +81,8 @@
     function clearAccount() {
       csrf = ''; account = device = null; admin = false; busy = false; pending.clear();
       clearMembers(); onPortal?.('');
+      $('member-create-fields').disabled = action('member-create').disabled = action('member-retry').disabled = false;
+      $('activation').reset?.();
       clearInvitation(); $('account').textContent = ''; $('membership').textContent = '未登录';
       $('membership').dataset.tone = $('device-state').dataset.tone = 'neutral';
       $('device-name').textContent = '电脑接入'; $('device-state').textContent = '未连接';
@@ -112,7 +117,16 @@
       if (remote && response.status === 401) {
         signedOut = true; recheckPending = false; scope.clearTimeout(timer);
         if (context) endSession('/remote');
-        else { retire(); notify(); $('login').hidden = false; $('status').textContent = '请登录账号后继续。'; }
+        else {
+          if (csrf) { sessionExpired = true; notify(); }
+          retire();
+          const link = $('login-link');
+          link.textContent = sessionExpired ? '重新登录' : '登录账号';
+          link.target = sessionExpired ? '_blank' : '_self';
+          $('login').hidden = false;
+          $('status').textContent = sessionExpired ? '登录已过期。重新登录后回到此页即可继续。' : '请登录账号后继续。';
+          $('status').dataset.tone = sessionExpired ? 'warning' : '';
+        }
         return null;
       }
       if (!remote && path.startsWith('/api/desktop/account/') && response.status === 401) {
@@ -234,27 +248,35 @@
       }
     }
     function renderRemote(value, readMembers) {
+      if (!context && !csrf && !sessionExpired) {
+        // Removing a pending login signals the original tab even if the Hub cookie did not rotate.
+        try { scope.localStorage.removeItem(reloginKey); } catch { /* Focus also rechecks the session. */ }
+      }
       if (value.session_changed === true || (account && account.sub !== value.account.sub)) {
         if (context) { endSession('/remote'); return; }
         retire(); notify();
       } else if (csrf && csrf !== value.csrf) { retire(); }
-      const roleChanged = admin !== (value.admin === true);
+      const active = value.membership === 'active';
+      const disabled = value.membership === 'disabled';
+      const nextAdmin = value.admin === true && active;
+      const roleChanged = admin !== nextAdmin;
       if (roleChanged) { adminViewEpoch++; clearMembers(); clearInvitation(); }
-      csrf = value.csrf; account = value.account; device = value.device; admin = value.admin === true;
+      csrf = value.csrf; account = value.account; device = value.device; admin = nextAdmin;
       if (signedOut) { signedOut = false; poll(); }
       if (onPortal && scope.location.origin) onPortal(scope.location.origin + '/remote');
       if (readMembers) clearInvitation(); $('login').hidden = true; action('logout').hidden = false;
       $('account').textContent = account.name || account.sub;
-      $('membership').textContent = value.membership === 'active' ? '已激活' : '待激活';
-      $('membership').dataset.tone = value.membership === 'active' ? 'success' : 'warning';
-      $('status').textContent = '';
-      $('activation').hidden = value.membership === 'active'; $('invitations').hidden = !admin || scope.document.hidden;
+      $('membership').textContent = membershipLabel(value.membership);
+      $('membership').dataset.tone = disabled ? 'danger' : active ? 'success' : 'warning';
+      $('status').textContent = sessionExpired ? '已重新登录。' : '';
+      sessionExpired = false;
+      $('activation').hidden = active || disabled; $('invitations').hidden = !admin || scope.document.hidden;
       if (!admin) clearMembers();
       $('device-name').textContent = device?.name || '电脑接入';
       $('device-state').textContent = device ? (remoteStates[device.state] || '状态未知') : '尚未绑定';
       $('device-state').dataset.tone = connectionTone(device?.state);
-      $('device-help').textContent = !device ? (value.membership === 'active' ? '请在电脑端登录账号并确认绑定。' : '请联系管理员开通账号，然后在电脑端登录并确认绑定。') : device.state === 'offline' ? '请确认电脑已联网、未休眠，并保持软件运行。连接恢复后，此页会自动更新。' : '';
-      $('open').hidden = device?.state !== 'online'; $('revoke-area').hidden = !device || device.state === 'revoked';
+      $('device-help').textContent = disabled ? '请联系管理员恢复接入。' : !device ? (active ? '请在电脑端登录账号并确认绑定。' : '请联系管理员开通账号，然后在电脑端登录并确认绑定。') : device.state === 'offline' ? '请确认电脑已联网、未休眠，并保持软件运行。连接恢复后，此页会自动更新。' : '';
+      $('open').hidden = !active || device?.state !== 'online'; $('revoke-area').hidden = !device || device.state === 'revoked';
       if (admin && (readMembers || roleChanged)) void loadMembers();
     }
     function renderLocal(value) {
@@ -297,15 +319,20 @@
       localMayConfigure = !remote && (!localAccountConfigured || (value.service_configurable === true && value.state === 'signed_out' && device?.state === 'unbound'));
       $('service-config').hidden = !localMayConfigure || configurationSaved;
       localAccountAuthorizing = value.state === 'authorizing';
-      account = value.account || null; admin = value.admin === true && Boolean(account);
+      const disabled = value.membership === 'disabled';
+      account = value.account || null; admin = value.admin === true && Boolean(account) && !disabled;
       $('account').textContent = account?.name || account?.sub || '';
-      $('membership').textContent = !localAccountConfigured ? '账号服务未配置' : account ? (value.membership === 'active' ? '已激活' : '待激活') : value.state === 'authorizing' ? '等待登录授权' : '未登录';
-      $('membership').dataset.tone = account && value.membership === 'active' ? 'success' : 'neutral';
+      $('membership').textContent = !localAccountConfigured ? '账号服务未配置' : account ? membershipLabel(value.membership) : value.state === 'authorizing' ? '等待登录授权' : '未登录';
+      $('membership').dataset.tone = disabled ? 'danger' : account && value.membership === 'active' ? 'success' : 'neutral';
       $('local-account').hidden = !localAccountConfigured || configurationSaved;
       action('account-authorize').hidden = Boolean(account);
       action('account-authorize').disabled = !localAccountConfigured || value.state === 'authorizing';
       action('logout').hidden = !account;
-      $('activation').hidden = !account || value.membership === 'active';
+      $('activation').hidden = !account || disabled || value.membership === 'active';
+      if (disabled) {
+        $('local-actions').hidden = true;
+        $('device-help').textContent = '请联系管理员恢复接入。';
+      }
       $('invitations').hidden = !admin || scope.document.hidden;
       $('account-grant').hidden = !value.verification_uri;
       $('account-code').textContent = value.user_code || '';
@@ -337,7 +364,9 @@
       finally {
         reading = false;
         if (!disposed && showFeedback) { $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = false; action('refresh').disabled = false; $('refreshing').hidden = true; }
-        if (recheckPending && !disposed) { recheckPending = false; if (!scope.document.hidden) void refresh(); }
+        const recheck = recheckPending || (loginReadyPending && sessionExpired);
+        recheckPending = loginReadyPending = false;
+        if (recheck && !disposed && !scope.document.hidden) void refresh();
       }
     }
     async function mutate(kind, body = {}) {
@@ -373,6 +402,18 @@
       return false;
     }
     on(action('refresh'), 'click', () => { void refresh(); });
+    if (remote && !context) {
+      on($('login-link'), 'click', () => {
+        if (sessionExpired) try { scope.localStorage.setItem(reloginKey, '1'); } catch { /* Storage is optional. */ }
+      });
+      on(scope, 'storage', event => {
+        if (!sessionExpired || scope.document.hidden) return;
+        const ready = event.key === reloginKey && event.oldValue === '1' && event.newValue === null;
+        if (!ready && !(event.key === 'ce.remote.session-change' && event.newValue)) return;
+        if (event.storageArea !== scope.localStorage) return;
+        if (reading) loginReadyPending = true; else void refresh();
+      });
+    }
     on(scope.document, 'visibilitychange', recheckAdminView);
     on(scope, 'focus', recheckAdminView);
     on(action('members-previous'), 'click', () => { if (!membersReading && membersOffset > 0) void loadMembers(membersOffset - membersLimit); });

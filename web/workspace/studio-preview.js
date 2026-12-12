@@ -57,6 +57,21 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   }
   function navigate(value) { if (location.hash === '#' + value) render(); else location.hash = value; }
   let previousRoute = route(), mobileReturnHash = '#home', disposeMobile = null, disposePets = null;
+  let disposeMembers = null, membersAdmin = false, memberProbe = null;
+  function setMembersAdmin(allowed) {
+    memberProbe?.abort();
+    if (disposed || allowed === membersAdmin || window.CERemoteContext?.active === false) return;
+    membersAdmin = allowed;
+    closeNavigation();
+    setHtml($('studio-rail'), renderNav(route()));
+  }
+  async function checkMembersAccess() {
+    memberProbe?.abort();
+    if (document.hidden || disposeMembers || !window.CERemoteContext?.context || !window.StudioMembersAdmin) return;
+    const probe = memberProbe = new AbortController();
+    const allowed = await window.StudioMembersAdmin.probe(probe.signal);
+    if (!probe.signal.aborted) setMembersAdmin(allowed);
+  }
   let acceptedHash = location.hash || '#home', navigationGeneration = 0;
   function requestProject() {
     const current = route();
@@ -259,7 +274,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   drawer.addEventListener('click', event => { if (event.target === drawer) closeNavigation(); });
   const resizeNavigation = () => { closeProjectMenu(); if (window.innerWidth > 1023) closeNavigation(); };
   window.addEventListener('resize', resizeNavigation);
-  function renderNav(current) { return window.StudioShell.renderNavigation({ current }); }
+  function renderNav(current) { return window.StudioShell.renderNavigation({ current, members: membersAdmin }); }
   function renderChrome(current) {
     setHtml($('studio-rail'), renderNav(current));
     const chosen = projects().find(p => p.id === current.id);
@@ -317,6 +332,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     renderStatus(current);
     if (current.view !== 'mobile' && !(current.view === 'settings' && current.tab === 'account') && disposeMobile) { disposeMobile(); disposeMobile = null; }
     if (!(current.view === 'settings' && current.tab === 'appearance') && disposePets) { disposePets(); disposePets = null; }
+    if (!(current.view === 'settings' && current.tab === 'members') && disposeMembers) { disposeMembers(); disposeMembers = null; }
     const chosen = projects().find(p => p.id === current.id);
     // The native surface takes over when ready; retain the previous page during preparation.
     if (root.dataset.unified === 'true' && (current.view === 'workbench' || current.view === 'project' && ['workspace', 'activity'].includes(current.tab) && (!state.workspace || chosen && !chosen.archived))) {
@@ -335,6 +351,16 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     }
     if (current.view === 'settings' && current.tab === 'appearance') {
       if (!disposePets) { renderedHtml.delete(content); disposePets = window.StudioPetSettings.mount(content); }
+      return;
+    }
+    if (current.view === 'settings' && current.tab === 'members') {
+      if (!window.CERemoteContext?.context || !window.StudioMembersAdmin) {
+        setHtml(content, window.StudioShell.renderStatePanel({title: '成员管理', message: '请通过远程工作台的管理员账号打开。'}));
+      } else if (!disposeMembers) {
+        memberProbe?.abort();
+        renderedHtml.delete(content);
+        disposeMembers = window.StudioMembersAdmin.mount(content, setMembersAdmin);
+      }
       return;
     }
     if (!state.workspace) {
@@ -595,9 +621,11 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     if (!document.hidden) render();
     if (visibleBusiness() && initialized && Date.now() - lastRead >= refreshInterval) void refresh(false);
     scheduleRefresh();
+    void checkMembersAccess();
   };
   document.addEventListener('visibilitychange', visibilityChanged);
-  render(); void refresh();
+  window.addEventListener('focus', checkMembersAccess);
+  render(); void refresh(); void checkMembersAccess();
   let mascotHost = null;
   if (window.StudioMascot && window.NewsPetPrefs && window.NewsPetDirector) {
     const options = {route, navigate: hash => { location.hash = hash; }};
@@ -612,7 +640,42 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
       shadow.append(style, surface); document.body.append(mascotHost);
     } else mascot = window.StudioMascot.mount(root, options);
   }
-  const dispose = () => { disposed = true; for (const controller of pendingArchives) controller.abort(); pendingArchives.clear(); mascot?.dispose(); mascotHost?.remove(); newsWorkspace?.destroy(); newsHost?.remove(); navigationGeneration++; unsubscribeAppearance?.(); unmountTheme?.(); standaloneTheme?.dispose(); closeProjectMenu(); closeNavigation(); restoreNavigation(); drawer.remove(); window.removeEventListener('resize', resizeNavigation); window.removeEventListener('scroll', closeProjectMenu, true); document.removeEventListener('pointerdown', dismissProjectMenu); request++; clearTimeout(refreshTimer); document.removeEventListener('visibilitychange', visibilityChanged); disposeMobile?.(); disposePets?.(); window.removeEventListener('hashchange', requestedNavigation); window.removeEventListener('platform-navigation-accepted', changed); window.removeEventListener('platform-add-project', requestProject); window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted); window.removeEventListener('platform-native-project-action', nativeProjectAction); nativeProjectWrites.clear(); projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close()); projectDialogHost?.remove(); };
+  const dispose = () => {
+    disposed = true;
+    memberProbe?.abort();
+    window.removeEventListener('focus', checkMembersAccess);
+    disposeMembers?.();
+    for (const controller of pendingArchives) controller.abort();
+    pendingArchives.clear();
+    mascot?.dispose();
+    mascotHost?.remove();
+    newsWorkspace?.destroy();
+    newsHost?.remove();
+    navigationGeneration++;
+    unsubscribeAppearance?.();
+    unmountTheme?.();
+    standaloneTheme?.dispose();
+    closeProjectMenu();
+    closeNavigation();
+    restoreNavigation();
+    drawer.remove();
+    window.removeEventListener('resize', resizeNavigation);
+    window.removeEventListener('scroll', closeProjectMenu, true);
+    document.removeEventListener('pointerdown', dismissProjectMenu);
+    request++;
+    clearTimeout(refreshTimer);
+    document.removeEventListener('visibilitychange', visibilityChanged);
+    disposeMobile?.();
+    disposePets?.();
+    window.removeEventListener('hashchange', requestedNavigation);
+    window.removeEventListener('platform-navigation-accepted', changed);
+    window.removeEventListener('platform-add-project', requestProject);
+    window.removeEventListener('platform-native-project-adopted', nativeProjectAdopted);
+    window.removeEventListener('platform-native-project-action', nativeProjectAction);
+    nativeProjectWrites.clear();
+    projectDialogTarget?.querySelectorAll('dialog').forEach(dialog => dialog.close());
+    projectDialogHost?.remove();
+  };
   const unsubscribeContext = window.CERemoteContext?.onInactive(dispose);
   const handle = () => { unsubscribeContext?.(); dispose(); };
   handle.setVisible = value => { studioVisible = !!value; showNews(route()); };

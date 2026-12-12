@@ -111,12 +111,12 @@ it('keeps native appearance reachable without taking the Studio appearance route
   expect(fixture.state.settingsNavigationTarget.pane).toBe('appearance')
 })
 
-it('closes native settings after navigation to Studio appearance is accepted', () => {
+it.each(['appearance', 'members'])('closes native settings after navigation to Studio %s is accepted', (tab) => {
   fixture.state.activeView = 'settings'
   render(<PlatformNavigation data={data} projects={projects} active selectionOnly
     settingsScope={{ kind: 'global', contextKey: 'trusted', entry: 'appearance' }} onSelection={vi.fn()} />)
   window.dispatchEvent(new CustomEvent('platform-navigation-accepted', {
-    detail: { from: '#settings/workbench-appearance', to: '#settings/appearance' }
+    detail: { from: '#settings/workbench-appearance', to: '#settings/' + tab }
   }))
   expect(fixture.state.closeSettingsPage).toHaveBeenCalledOnce()
 })

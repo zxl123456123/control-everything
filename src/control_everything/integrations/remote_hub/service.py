@@ -192,11 +192,15 @@ class RemoteHubService:
         self.limit((identity.issuer, identity.sub, "invitation"), 10)
         return {"invitation": self.store.create_invitation(), "expires_in": 86400}
 
+    @staticmethod
+    def _check_pagination(limit, offset):
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 2147483647:
+            raise HubError("invalid_pagination", 400)
+
     def admin_members(self, identity, limit=25, offset=0):
         if not self.is_admin(identity):
             raise HubError("admin_required", 403)
-        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 2147483647:
-            raise HubError("invalid_pagination", 400)
+        self._check_pagination(limit, offset)
         directory = self.user_directory
         # The identity-provider read stays outside the database transaction.
         listed = directory.page(limit, offset) if directory is not None else None
@@ -221,6 +225,46 @@ class RemoteHubService:
         if self.user_directory is None:
             result["source"] = "hub_members"
         return result
+
+    def _require_active_admin(self, db, identity):
+        if not self._admin_check(db, identity.issuer, identity.sub):
+            raise HubError("admin_required", 403)
+        self.store.require_member(db, identity)
+
+    def admin_roster(self, identity, limit=25, offset=0):
+        """List enrolled accounts in this issuer, even when their optional display names are unavailable."""
+        with self.store.transaction() as db:
+            self._require_active_admin(db, identity)
+            self._check_pagination(limit, offset)
+            items, total = self.store.roster_page(db, identity.issuer, limit, offset, self.admin_subjects)
+        directory = self.user_directory
+        names, names_available = {}, False
+        if directory is not None and directory.issuer == identity.issuer:
+            try:
+                # The hub roster is authoritative. Bound directory enrichment to one request.
+                names = {row["sub"]: row["name"] for row in directory.page(100, 0)[0]}
+                names_available = True
+            except HubError:
+                pass
+            with self.store.transaction() as db:
+                self._require_active_admin(db, identity)
+        for item in items:
+            item["name"] = names.get(item["sub"])
+        return {"items": items, "total": total, "limit": limit, "offset": offset, "names_available": names_available}
+
+    def set_member_status(self, identity, sub, status):
+        with self.store.transaction() as db:
+            self._require_active_admin(db, identity)
+            if not isinstance(sub, str) or not re.fullmatch(r"[^\x00-\x1f\ud800-\udfff]{1,256}", sub):
+                raise HubError("invalid_member", 400)
+            if status not in ("active", "disabled"):
+                raise HubError("invalid_member_status", 400)
+            self.limit((identity.issuer, identity.sub, "member-status"), 30)
+            if self._admin_check(db, identity.issuer, sub):
+                raise HubError("cannot_change_admin", 409)
+            account = self.store.lookup_account(db, identity.issuer, sub)
+            self.store.change_existing_membership(db, account, status)
+        return {"sub": sub, "membership": status}
 
     def _require_account_administrator(self, identity):
         if not self.is_admin(identity):
