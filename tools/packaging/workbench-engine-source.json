@@ -327354,7 +327354,8 @@
     "src/renderer/src/web/workflow-request.ts",
     "src/main/orcad/platform-candidate-chat-methods.ts",
     "src/main/orcad/platform-candidate-chat-methods.test.ts",
-    "src/shared/platform-candidate-chat-contract.ts"
+    "src/shared/platform-candidate-chat-contract.ts",
+    "mobile/src/transport/rpc-client-live-recovery.test-fixture.ts"
   ],
   "adapted_files": [
     {
@@ -339596,6 +339597,18 @@
       "upstream_sha256": "b1b4498cf40a48ffc84ff2a3903689edc4df89308468a11c500f78f986cf83d1",
       "current_sha256": "0a84fc34eb4c49370a7ed5ef2de9eef3ff78411c91a1eb04489ee521029330f0",
       "reason": "在页面探测契约中接受可选的工作台来源。"
+    },
+    {
+      "path": "mobile/src/transport/rpc-client-live-recovery.test.ts",
+      "upstream_sha256": "3d04f1eb03fc1242d174ebe69736c726513f3168ff30898619d35d9755814af6",
+      "current_sha256": "e3fda6edaa18c82ef003ee4610ddbae8ac1e1be9713c2028243390326a7536dd",
+      "reason": "用 v2 回环连接核验前台恢复、慢速重连及原终端输入的实际接收次数。"
+    },
+    {
+      "path": "src/renderer/src/store/slices/store-session-terminal-reconnect.test.ts",
+      "upstream_sha256": "d7d07ed43a23a8771ae34dc1cd47825efc9c8b1d4461753282993922da2ce897",
+      "current_sha256": "887d9239193ff2812a2e02bcaf25d592f82b19eecf8807e02b4c7676d3eeb5af",
+      "reason": "测试实例独立装配状态切片，避免测试收集时初始化全局工作台。"
     }
   ],
   "reviewed_findings": [
