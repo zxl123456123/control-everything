@@ -327355,7 +327355,8 @@
     "src/main/orcad/platform-candidate-chat-methods.ts",
     "src/main/orcad/platform-candidate-chat-methods.test.ts",
     "src/shared/platform-candidate-chat-contract.ts",
-    "mobile/src/transport/rpc-client-live-recovery.test-fixture.ts"
+    "mobile/src/transport/rpc-client-live-recovery.test-fixture.ts",
+    "src/main/ports/local-workspace-platform-port-scanner.test.ts"
   ],
   "adapted_files": [
     {
@@ -339609,6 +339610,12 @@
       "upstream_sha256": "d7d07ed43a23a8771ae34dc1cd47825efc9c8b1d4461753282993922da2ce897",
       "current_sha256": "887d9239193ff2812a2e02bcaf25d592f82b19eecf8807e02b4c7676d3eeb5af",
       "reason": "测试实例独立装配状态切片，避免测试收集时初始化全局工作台。"
+    },
+    {
+      "path": "src/main/ports/local-workspace-platform-port-scanner.ts",
+      "upstream_sha256": "76fcd7af0e1380c9386b6d56fa87befe9dca688035168274dde0c9f8bb99de5f",
+      "current_sha256": "8ec0cb49acc9734f9e24c8847c72a9bae53590ab0da92feac5f9238bc28e0cff",
+      "reason": "Windows 一次枚举 IPv4 和 IPv6 的 TCP 监听，保留现有解析与进程归属。"
     }
   ],
   "reviewed_findings": [
