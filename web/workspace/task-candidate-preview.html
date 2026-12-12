@@ -22,13 +22,14 @@
   <header>
     <strong>方案 $slot</strong><h1>$title</h1>
     <nav aria-label="预览操作">
+      <a $switch href="$list_path">切换服务</a>
       <a href="">刷新</a>
       <a $external href="$origin" target="_blank" rel="noopener noreferrer"
          title="页面禁止嵌入或显示空白时，可离开方案预览查看原页">在外部打开原页</a>
     </nav>
   </header>
   <iframe title="方案 $slot 页面" sandbox="allow-forms allow-scripts allow-same-origin" $frame></iframe>
-  <main $restricted><p>此页面禁止嵌入。可以在外部打开原页，或回到事项查看另一方案。</p></main>
+  <main $restricted><p>$reason 请使用「在外部打开原页」查看。</p></main>
   <main $chooser><h2>选择要预览的服务</h2><ul>$services</ul></main>
   <main $empty><p>尚未发现属于此方案的网页服务。请在该工作树中启动页面，再刷新。</p></main>
 </body>

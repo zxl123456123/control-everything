@@ -115,12 +115,16 @@ it('shows only verified previews and folds an unavailable composer without losin
   data.selected = 'B'
   for (const row of data.candidates) Object.assign(row, { state: 'running', worktree_id: 'tree-' + row.slot, detail: 'working' })
   fetch.mockImplementation(async input => {
-    if (String(input).endsWith('/preview-status')) return Response.json({ ready: String(input).endsWith('/A/preview-status') })
+    if (String(input).endsWith('/preview-status')) {
+      const ready = String(input).endsWith('/A/preview-status')
+      return Response.json({ ready, externalOnly: !ready })
+    }
     return reply(data)
   })
   renderTask()
   expect(await screen.findByRole('link', { name: '打开 A 预览' })).toBeTruthy()
   expect(screen.queryByRole('link', { name: '打开 B 预览' })).toBeNull()
+  expect(screen.getByRole('link', { name: '查看 B 外部打开入口' }).getAttribute('href')).toBe('/candidate-preview/' + taskId + '/B')
   expect(screen.queryByRole('textbox', { name: '给方案 B 提修改意见' })).toBeNull()
   expect(screen.getByText('执行中。会话可接收时，可在这里继续追改。')).toBeTruthy()
 })

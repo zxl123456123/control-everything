@@ -19,7 +19,7 @@ const candidateMethods = {
   'workspacePorts.scanHost': z.object({ worktree: z.string().startsWith('id:').min(4) }).strict(),
   'workspacePorts.probePage': z.object({
     host: z.enum(['localhost', '127.0.0.1', '::1']), port: z.number().int().min(1).max(65535),
-    protocol: z.enum(['http', 'https'])
+    protocol: z.enum(['http', 'https']), embeddingOrigin: z.string().optional()
   }).strict()
 }
 for (const method of Object.keys(candidateMethods)) METHODS.add(method)

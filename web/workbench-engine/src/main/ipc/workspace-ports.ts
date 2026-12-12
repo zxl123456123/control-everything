@@ -141,5 +141,7 @@ function parseProbePageRequest(value: unknown): WorkspacePortPageProbeRequest | 
     return null
   }
   const protocol = 'protocol' in value && value.protocol === 'https' ? 'https' : 'http'
-  return { host, port, protocol }
+  const embeddingOrigin = 'embeddingOrigin' in value && typeof value.embeddingOrigin === 'string'
+    ? value.embeddingOrigin : undefined
+  return { host, port, protocol, embeddingOrigin }
 }

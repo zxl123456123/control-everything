@@ -3,7 +3,7 @@
 from html import escape
 import re
 from string import Template
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from control_everything.http.workbench_remote import local_control_allowed
 from control_everything.input_validation import ProfileError
@@ -19,25 +19,42 @@ STATUS = re.compile(r'/api/workspace/tasks/([^/]+)/candidates/([AB])/preview-sta
 DOCUMENT = web_root() / 'workspace' / 'task-candidate-preview.html'
 
 
+def _external_reason(page):
+    if page.get('embeddingRestricted'):
+        return '此页面禁止嵌入当前工作台。'
+    # Browsers discard literal IPv6 hosts in frame-src. Keep the frame allowlist exact.
+    if urlsplit(page['origin']).hostname == '::1':
+        return '浏览器无法在此预览窗口内显示 IPv6 地址。'
+    return ''
+
+
 def _preview(handler, path, title, slot, pages):
     port = urlsplit(handler.server.local_origin).port
     pages = [page for page in pages if page['port'] != port]
     query = parse_qs(path.query, keep_blank_values=True)
-    if path.query and (set(query) != {'port'} or len(query['port']) != 1):
-        raise ValueError('invalid_query')
-    selected = next((page for page in pages if query.get('port') == [str(page['port'])]), None)
-    if not query and len(pages) == 1:
-        selected = pages[0]
-    links = ''.join(f'<li><a href="?port={page["port"]}">{escape(page["title"] or "页面")} · '
-                    f'{page["port"]}</a></li>' for page in pages)
+    matches = pages
+    if path.query:
+        if set(query) == {'service'} and len(query['service']) == 1:
+            matches = [page for page in pages if page['origin'] == query['service'][0]]
+        elif set(query) == {'port'} and len(query['port']) == 1:
+            matches = [page for page in pages if str(page['port']) == query['port'][0]]
+        else:
+            raise ValueError('invalid_query')
+    selected = matches[0] if len(matches) == 1 else None
+    links = ''.join(
+        f'<li><a href="?{urlencode({"service": page["origin"]})}">{escape(page["title"] or "页面")}'
+        f' · {escape(page["origin"])}</a>{" · 仅可外部打开" if _external_reason(page) else ""}</li>'
+        for page in pages)
     origin = selected['origin'] if selected else None
-    blocked = selected and selected.get('embeddingRestricted')
+    reason = _external_reason(selected) if selected else ''
+    embedded = origin if not reason else None
     body = Template(DOCUMENT.read_text(encoding='utf-8')).substitute(
         title=escape(title), slot=slot, origin=escape(origin or ''), external='' if selected else 'hidden',
-        frame=f'src="{escape(origin)}"' if selected and not blocked else 'hidden',
-        restricted='' if blocked else 'hidden', chooser='' if pages and not selected else 'hidden',
+        frame=f'src="{escape(embedded)}"' if embedded else 'hidden',
+        restricted='' if reason else 'hidden', reason=reason, chooser='' if pages and not selected else 'hidden',
+        switch='' if selected and len(pages) > 1 else 'hidden', list_path=escape(path.path),
         empty='hidden' if pages else '', services=links)
-    frame = origin or "'none'"
+    frame = embedded or "'none'"
     handler.reply(200, body.encode(), 'text/html; charset=utf-8',
                   csp=f"default-src 'none'; style-src 'unsafe-inline'; frame-src {frame}; "
                       "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -65,12 +82,13 @@ def handle(handler, path, *, write=False):
             title, directory, scope = service.preview_target(task_id, slot)
             if service.adapter is None:
                 raise WorkbenchUnavailable()
-            pages = service.adapter.candidate_pages(directory, scope, exclude_port=urlsplit(handler.server.local_origin).port)
+            pages = service.adapter.candidate_pages(directory, scope, studio_origin=handler.server.local_origin)
             title, current_dir, current_scope = service.preview_target(task_id, slot)
             if current_dir != directory or current_scope != scope:
                 raise WorkbenchUnavailable('candidate_binding_changed')
             if status:
-                handler.reply(200, {'ready': any(not page.get('embeddingRestricted') for page in pages)})
+                ready = any(not _external_reason(page) for page in pages)
+                handler.reply(200, {'ready': ready, 'externalOnly': bool(pages) and not ready})
             else:
                 _preview(handler, path, title, slot, pages)
         elif preview or status or not write and match[2]:

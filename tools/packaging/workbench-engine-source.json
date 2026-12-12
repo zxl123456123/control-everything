@@ -327366,14 +327366,14 @@
     {
       "path": "src/main/ports/workspace-port-page-probe.ts",
       "upstream_sha256": "1ab5b8a1dcd519553011d56aa59d47638a2666b53b9ac0905e788c89ada672a5",
-      "current_sha256": "88a79826ff430cf5668fdb82d93efd9f7c23c2c4a6e00b6dbec382c6800d981e",
-      "reason": "读取本机网页的嵌入限制，供候选方案预览显示可操作状态。"
+      "current_sha256": "35e24acbc4fd79780466831d782e265bf0346048febcd941bf316e841a69aec7",
+      "reason": "按工作台实际来源和页面强制策略判断预览能否嵌入。"
     },
     {
       "path": "src/shared/workspace-ports.ts",
       "upstream_sha256": "82faef98dc4cb5bd1f2bb1c1dc3fa9fde9c882376866442cb59968704823849f",
-      "current_sha256": "842418e359d2bb9d35a83b43130873bbc0d953ad1b6dfd92508b54e0672fd0c0",
-      "reason": "为页面探测结果可选记录跨源嵌入限制。"
+      "current_sha256": "61a6c489a72e12ae4db20dd5d9bbb86d731724ed0ca49196e4346b57d0463053",
+      "reason": "为页面探测声明可选工作台来源与受限嵌入结果。"
     },
     {
       "path": "config/scripts/orcad-prebuild-node-gyp.mjs",
@@ -339578,6 +339578,24 @@
       "upstream_sha256": "b33957e03a3cfd2bde9c0a9a42276175465119b5dd35bf5b54ceb6945bcec4a5",
       "current_sha256": "dcb1df03577cea27695b801b4d62c17928e5d967986988606d36644706b4e853",
       "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/main/ipc/workspace-ports.ts",
+      "upstream_sha256": "fa8a49b34984e15e1930d3cf7720f3562572d3736e184eb72448629c41412ad1",
+      "current_sha256": "a40a4b1bb1b4366e60dadb635a90d4e6b47aaff11c15be2119e299ea297605af",
+      "reason": "转交已校验的页面预览请求及可选工作台来源。"
+    },
+    {
+      "path": "src/main/ports/workspace-port-page-probe.test.ts",
+      "upstream_sha256": "2fac558b624f9bf2bab3140b26dd956c6fd34d2a1190b18810c8d641ad548b9d",
+      "current_sha256": "5a5fa6ea5dc11e4cda53f67249218ca3b6b5a56692d822a03e9a3bfc2046db75",
+      "reason": "验证不同工作台来源、最终响应和组合策略的嵌入结果。"
+    },
+    {
+      "path": "src/shared/rpc-contract/workspace-ports-params.ts",
+      "upstream_sha256": "b1b4498cf40a48ffc84ff2a3903689edc4df89308468a11c500f78f986cf83d1",
+      "current_sha256": "0a84fc34eb4c49370a7ed5ef2de9eef3ff78411c91a1eb04489ee521029330f0",
+      "reason": "在页面探测契约中接受可选的工作台来源。"
     }
   ],
   "reviewed_findings": [
