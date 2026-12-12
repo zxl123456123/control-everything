@@ -850,3 +850,100 @@ def _explicit_choice(text, choices):
     wanted = text[1:-1].strip()
     matches = [choice for choice in choices if choice == wanted]
     return matches[0] if len(matches) == 1 else None
+
+
+_DENIAL_TEXT = {
+    'not_authorized': '没有执行权限。只有本项目已确认的执行人可以发开发指令，且需要唯一的验收人。',
+    'task_already_active': '这个任务已经在执行，不能重复开始。',
+    'not_an_assignment': '没有识别成开发指令。新任务请发送「@机器人 开发：任务说明」，已有任务请回复「请做这个任务」。',
+    'command_failed': '这条指令没有执行，请核对后重试。',
+}
+_STAGE_REASONS = ('stage_timeout', 'cancel_unconfirmed')
+
+
+def command_denial_card(info):
+    """A stable card for one rejected command. The button does not start work."""
+    event_id = info.get('event_id')
+    project_id = info.get('project_id')
+    reason = info.get('reason') if info.get('reason') in _DENIAL_TEXT else 'command_failed'
+    task_id = info.get('task_id') if isinstance(info.get('task_id'), str) and info.get('task_id') else 'unassigned'
+    if not isinstance(event_id, str) or not event_id or len(event_id) > 256 or not isinstance(project_id, str):
+        raise ValueError('command_denial_unavailable')
+    text = _DENIAL_TEXT[reason]
+    code = info.get('code')
+    if reason == 'command_failed' and isinstance(code, str) and code and len(code) <= 64 and code.replace('_', '').isalnum():
+        text = text + '（' + code + '）'
+    return {'project_id': project_id, 'schema': '2.0',
+            'header': {'title': {'tag': 'plain_text', 'content': '指令未执行'}},
+            'body': {'elements': [
+                {'tag': 'markdown', 'content': text},
+                {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '知道了'},
+                 'value': {'namespace': 'control-everything.automation.v1', 'task_id': task_id,
+                           'flow_id': event_id, 'requirement_revision': 0, 'reason': 'command_rejected'}},
+            ]}}
+
+
+def stage_timeout_card(flow):
+    """Retry continues the same step. Cancel stops it. Neither accepts a new command."""
+    attention = (flow or {}).get('attention') or {}
+    task_id = (flow.get('context') or {}).get('input', {}).get('brief', {}).get('task_id') or flow.get('task_id')
+    revision = (flow.get('context') or {}).get('requirement_revision')
+    step_id = attention.get('step_id')
+    wait_revision = flow.get('revision')
+    if (flow.get('status') != 'waiting_external' or attention.get('reason') not in _STAGE_REASONS
+            or not task_id or not isinstance(step_id, str) or not step_id
+            or type(revision) is not int or revision < 0 or type(wait_revision) is not int or wait_revision < 1):
+        raise ValueError('stage_timeout_card_unavailable')
+    shared = {'namespace': 'control-everything.automation.v1', 'task_id': task_id, 'flow_id': flow['id'],
+              'requirement_revision': revision, 'step_id': step_id, 'wait_revision': wait_revision}
+    if attention['reason'] == 'cancel_unconfirmed':
+        text = '取消尚未确认。可以再试一次取消，或继续等待当前阶段。'
+    else:
+        text = '这个阶段超过了时限，仍停在原步骤。可以继续等待它完成，或取消并停止当前会话。'
+    return {'project_id': flow.get('project_id'), 'schema': '2.0',
+            'header': {'title': {'tag': 'plain_text', 'content': '阶段需要处理'}},
+            'body': {'elements': [
+                {'tag': 'markdown', 'content': text},
+                {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '继续'}, 'type': 'primary',
+                 'value': {**shared, 'action': 'retry'}},
+                {'tag': 'button', 'text': {'tag': 'plain_text', 'content': '取消'},
+                 'value': {**shared, 'action': 'cancel'}},
+            ]}}
+
+
+def apply_stage_actions(store, consumer, binding):
+    """Apply a stored retry or cancel. Replay against a moved flow does nothing."""
+    if any(not binding.get(key) for key in _INBOX_BINDING) or consumer is None:
+        return []
+    with store.connection() as db:
+        rows = db.execute('''WITH inbox AS (
+                SELECT CASE WHEN json_valid(payload_json) THEN payload_json END AS payload, received_at, message_id
+                FROM automation_remote_inbox WHERE hub_origin=? AND device_id=? AND generation=?
+                    AND ack_state IN ('pending','acknowledged'))
+            SELECT i.payload FROM inbox i JOIN automation_flows f ON f.id=json_extract(i.payload,'$.stage_action.flow_id')
+                AND f.status='waiting_external' AND f.revision=json_extract(i.payload,'$.stage_action.wait_revision')
+            WHERE json_extract(i.payload,'$.kind')='feishu_stage_action'
+            ORDER BY i.received_at,i.message_id''', tuple(binding[key] for key in _INBOX_BINDING)).fetchall()
+    applied = []
+    for row in rows:
+        payload = json.loads(row['payload'])
+        action = payload['stage_action']
+        if (action.get('namespace') != 'control-everything.automation.v1' or action.get('action') not in ('retry', 'cancel')
+                or not isinstance(action.get('flow_id'), str) or not isinstance(action.get('step_id'), str)
+                or not isinstance(action.get('task_id'), str) or type(action.get('requirement_revision')) is not int
+                or type(action.get('wait_revision')) is not int or action['wait_revision'] < 1
+                or not isinstance(payload.get('actor_open_id'), str)):
+            continue
+        authority = (payload['actor_open_id'], trusted_context(payload), binding)
+        try:
+            if action['action'] == 'retry':
+                result = consumer.retry_stage(action, authority)
+            else:
+                result = consumer.cancel_stage(action, authority)
+        except ProfileError as error:
+            if str(error) == 'automation_owner_lost':
+                raise
+            continue
+        if result is not None:
+            applied.append(result)
+    return applied

@@ -237,6 +237,18 @@ class GatewayTests(unittest.TestCase):
         self.assertEqual(self.request("/../requirements.txt")[0], 404)
         self.service.list_sessions.assert_not_called()
 
+    def test_automation_status_reports_consumer_health(self):
+        from types import SimpleNamespace
+        status, _, result = self.request("/api/automation/status")
+        self.assertEqual(status, 200)
+        self.assertEqual(result, {"running": False, "healthy": False, "last_error": None,
+                                  "consecutive_failures": 0, "alert": False})
+        self.server.automation_consumer_service = SimpleNamespace(status=lambda: {
+            "running": True, "healthy": False, "last_error": "RuntimeError",
+            "consecutive_failures": 3, "alert": True}, close=lambda: None)
+        self.assertEqual(self.request("/api/automation/status")[2]["alert"], True)
+        self.assertEqual(self.request("/api/automation/status")[2]["last_error"], "RuntimeError")
+
     def test_business_static_routes_preserve_bytes_mime_and_security_headers(self):
         routes = ["app.js", "style.css"]
         for filename in routes:

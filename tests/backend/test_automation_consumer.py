@@ -67,6 +67,253 @@ class ConsumerTests(AutomationQueueFixture):
                 flow_id = connection.execute('SELECT id FROM automation_flows').fetchone()[0]
             return self.queue._view(connection, flow_id)
 
+    def _running_stage(self, kind='plan'):
+        for _ in range(20):
+            self.consumer.run_once()
+            with self.profile.store.connection() as db:
+                row = db.execute("SELECT id FROM automation_steps WHERE kind=? AND status='running'", (kind,)).fetchone()
+            if row:
+                return self.queue.get_step(row['id'])
+        self.fail(f'{kind} stage did not start')
+
+    def _age_stage(self, step):
+        from datetime import datetime, timedelta, timezone
+        old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET updated_at=? WHERE id=?', (old, step['id']))
+
+    def _hold_stage(self, step):
+        self._age_stage(step)
+        view = self.consumer.run_once()
+        self.assertEqual(view['flow']['attention']['reason'], 'stage_timeout')
+        return view
+
+    def _stage_authority(self):
+        from tests.backend.test_automation_queue import bind_actor, designate_actor
+        binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
+                   'credential_revision': 1}
+        bind_actor(self.profile.store, self.project['id'], 'ou-owner')
+        designate_actor(self.profile.store, self.item['id'], 'ou-owner')
+        return 'ou-owner', {'project_id': self.project['id'], 'app_id': 'app'}, binding
+
+    def test_one_stored_click_only_resumes_one_wait_on_the_same_step(self):
+        from control_everything.workspace.automation_human_decisions import apply_stage_actions
+        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
+
+        step = self._running_stage()
+        cards = []
+        self.consumer.on_wait = cards.append
+        first = self._hold_stage(step)
+        retry, cancel = [element['value'] for element in cards[-1]['body']['elements'] if element.get('tag') == 'button']
+        self.assertEqual([retry['action'], cancel['action']], ['retry', 'cancel'])
+        self.assertNotIn('argv', retry)
+        authority = self._stage_authority()
+        actor, trusted, binding = authority
+        inbox = RemoteAutomationInbox(self.profile.store)
+        envelope = {'id': 'message', 'source': 'feishu:test', 'event_id': 'click', 'lease_id': 'lease',
+                    'lease_expires_at': 10, 'payload': {'kind': 'feishu_stage_action', **trusted,
+                    'actor_open_id': actor, 'stage_action': retry}}
+        inbox.receive(binding, {**envelope, 'id': 'wrong-actor', 'event_id': 'wrong-click',
+                                'payload': {**envelope['payload'], 'actor_open_id': 'ou-other'}})
+        self.assertEqual(apply_stage_actions(self.profile.store, self.consumer, binding), [])
+        inbox.receive(binding, envelope)
+        inbox.receive(binding, envelope)
+        inbox.acknowledge(binding, envelope['id'], envelope['lease_id'])
+        resumed, = apply_stage_actions(self.profile.store, self.consumer, binding)
+        self.assertEqual(resumed['flow']['status'], 'running')
+        self.assertEqual(resumed['step']['id'], step['id'])
+        second = self._hold_stage(step)
+        inbox.receive(binding, {**envelope, 'id': 'redelivery', 'event_id': 'second-receipt'})
+        self.assertEqual(apply_stage_actions(self.profile.store, self.consumer, binding), [])
+        self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.assertEqual(retry['wait_revision'], first['flow']['revision'])
+        self.assertEqual(cards[-1]['body']['elements'][1]['value']['wait_revision'], second['flow']['revision'])
+
+    def test_unconfirmed_stop_holds_writer_until_positive_receipt_for_its_binding(self):
+        authority = self._stage_authority()
+        step = self._running_stage('implement')
+        self.assertEqual(step['writes_project'], 1)
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(step)
+        other = self.profile.store.save_item({'title': 'Next task', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'next'})
+        other_binding = {**step['binding'], 'processIncarnation': 'other'}
+        for stopped, binding in ((False, step['binding']), (True, other_binding)):
+            self.host.stop = lambda _: {'contractVersion': 1, 'stopped': stopped, 'binding': binding}
+            cancel = cards[-1]['body']['elements'][2]['value']
+            result = self.consumer.cancel_stage(cancel, authority)
+            self.assertEqual(result['flow']['attention']['reason'], 'cancel_unconfirmed')
+            self.assertIsNone(self.queue.claim(self.consumer.lease, event['id']))
+            self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        cancel = cards[-1]['body']['elements'][2]['value']
+        confirmed = self.consumer.cancel_stage(cancel, authority)
+        self.assertEqual(confirmed['flow']['status'], 'cancelled')
+        self.assertEqual(confirmed['step']['status'], 'cancelled')
+        self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.assertIsNotNone(self.queue.claim(self.consumer.lease, event['id']))
+
+    def test_stage_click_must_match_both_original_flow_and_current_task_project(self):
+        from tests.backend.test_automation_queue import bind_actor
+        from tests.backend.test_project_management import project_body
+        stage = self._running_stage('implement')
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(stage)
+        value = cards[-1]['body']['elements'][2]['value']
+        actor, original, device = self._stage_authority()
+        moved = self.profile.store.save_project(project_body(self.root / 'moved-repo'))
+        bind_actor(self.profile.store, moved['id'], actor)
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE task_items SET project_id=? WHERE id=?', (moved['id'], self.item['id']))
+        self.host.stop = lambda binding: self.fail('a moved task cannot stop the original project process')
+        for project in (original, {**original, 'project_id': moved['id']}):
+            self.assertIsNone(self.consumer.cancel_stage(value, (actor, project, device)))
+
+    def test_cancel_before_create_receipt_keeps_stage_held(self):
+        self._recover_unbound_cancel(legacy=False)
+
+    def test_resume_pre_upgrade_unbound_cancel_reconciles_original_operation(self):
+        self._recover_unbound_cancel(legacy=True)
+
+    def _recover_unbound_cancel(self, *, legacy):
+        authority = self._stage_authority()
+        writer = self._running_stage('implement')
+        original_request = self.host.calls[-1]
+        with self.profile.store.connection() as db:
+            db.execute("UPDATE automation_steps SET status='dispatching',binding_json='{}' WHERE id=?", (writer['id'],))
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(writer)
+        self.host.stop = lambda binding: self.fail('no known target')
+        result = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(result['flow']['attention']['reason'], 'cancel_unconfirmed')
+        self.assertEqual(result['step']['status'], 'dispatching')
+        self.assertEqual(result['step']['writes_project'], 1)
+        if legacy:
+            with self.profile.store.connection() as db:
+                db.execute("UPDATE automation_steps SET status='running' WHERE id=?", (writer['id'],))
+        resumed = self.consumer.retry_stage(cards[-1]['body']['elements'][1]['value'], authority)
+        self.assertEqual(resumed['step']['id'], writer['id'])
+
+        def replay(params, **kwargs):
+            self.assertEqual(params, original_request)
+            return {'contractVersion': 1, 'binding': writer['binding'], 'disposition': 'replayed'}
+        self.host.create = replay
+        reconciled = self.consumer.run_once()
+        self.assertEqual(reconciled['status'], 'running')
+        self.assertEqual(reconciled['binding'], writer['binding'])
+        self._hold_stage(reconciled)
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        stopped = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(stopped['step']['status'], 'cancelled')
+
+    def test_recovered_observation_keeps_stage_deadline(self):
+        from unittest.mock import patch
+        step = self._running_stage()
+        self.consumer.stage_timeout = 4 * 3600
+        self._age_stage(step)
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        facts = {**self.host.reply, 'binding': step['binding']}
+        self.host.observe = lambda *a, **kw: facts
+        self.assertEqual(self.consumer.run_once()['status'], 'running')
+        self.consumer.stage_timeout = 3600
+        self.assertEqual(self.consumer.run_once()['flow']['attention']['reason'], 'stage_timeout')
+
+    def _disconnected_writer(self):
+        from unittest.mock import patch
+        from datetime import datetime, timedelta, timezone
+        step = self._running_stage('implement')
+        facts = self.host.observe(step['binding'])
+        self.consumer.stage_timeout = 5 * 3600
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET updated_at=? WHERE id=?',
+                       ((datetime.now(timezone.utc) - timedelta(hours=4)).isoformat(), step['id']))
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        self.host.observe = lambda *a, **kw: facts
+        return step, facts
+
+    def test_done_without_text_after_disconnection_can_resume_or_cancel_writer(self):
+        from unittest.mock import patch
+        authority = self._stage_authority()
+        step, facts = self._disconnected_writer()
+        del facts['status']['lastAssistantMessage']
+        cards = []
+        self.consumer.on_wait = cards.append
+        self.consumer.stage_timeout = 1800
+        held = self.pump(3, flow_id=step['flow_id'])
+        self.assertEqual(held['flow']['status'], 'waiting_external')
+        self.assertEqual(held['flow']['attention']['reason'], 'stage_timeout')
+        retry, cancel = [element['value'] for element in cards[-1]['body']['elements'] if element['tag'] == 'button']
+        self.assertEqual((retry['action'], cancel['action']), ('retry', 'cancel'))
+        resumed = self.consumer.retry_stage(retry, authority)
+        self.assertEqual(resumed['step']['id'], step['id'])
+        self.assertEqual(resumed['step']['binding'], step['binding'])
+        self.assertNotEqual(self.consumer.run_once()['status'], 'completed')
+        self.consumer.stage_timeout = 0
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['flow']['attention']['reason'], 'stage_timeout')
+        other = self.profile.store.save_item({'title': 'Another writer', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'after-incomplete'})
+        self.assertIsNone(self.queue.claim(self.consumer.lease, event['id']))
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        stopped = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(stopped['step']['status'], 'cancelled')
+        self.assertIsNotNone(self.queue.claim(self.consumer.lease, event['id']))
+
+    def test_late_final_text_is_checked_at_the_deadline_for_recovered_writer(self):
+        self.configure_verification()
+        observe = self.host.observe
+        step, facts = self._disconnected_writer()
+        text = facts['status'].pop('lastAssistantMessage')
+        self.consumer.run_once()
+        facts['status']['lastAssistantMessage'] = text
+        self.consumer.stage_timeout = 1800
+        completed = self.consumer.run_once()
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(completed['id'], step['id'])
+        self.assertEqual(completed['result']['text'], text)
+        self.host.observe = observe
+        delivered = self.pump(flow_id=step['flow_id'])
+        self.assertEqual(delivered['flow']['status'], 'awaiting_acceptance')
+        self.assertEqual(delivered['step']['result']['receipt']['exit_code'], 0)
+
+    def test_disconnected_writer_rejects_untrusted_or_replayed_done_text(self):
+        step, facts = self._disconnected_writer()
+        facts['binding']['generation'] += 1
+        self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        facts['binding'] = copy.deepcopy(step['binding'])
+        for flag in ('isReplay', 'restoredUnconfirmed', 'lastAssistantMessageIsToolOutput'):
+            facts['status'][flag] = True
+            self.assertNotEqual(self.consumer.run_once()['status'], 'completed')
+            del facts['status'][flag]
+        completed = self.consumer.run_once()
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(completed['result']['text'], facts['status']['lastAssistantMessage'])
+
+    def test_republish_pre_upgrade_wait_after_previous_card_acknowledgement(self):
+        step = self._running_stage()
+        self._hold_stage(step)
+        with self.profile.store.connection() as db:
+            db.execute("""UPDATE automation_flows SET attention_json=json_remove(attention_json,
+                '$.wait_revision','$.card_retry_at') WHERE id=?""", (step['flow_id'],))
+        cards = []
+        def publish(card):
+            cards.append(card)
+            return {'id': 'new', 'state': 'sent'}
+        self.consumer.on_wait = publish
+        self.pump(2)
+        self.assertEqual(len(cards), 1)
+        value = cards[0]['body']['elements'][1]['value']
+        authority = self._stage_authority()
+        self.assertIsNone(self.consumer.retry_stage({k: v for k, v in value.items() if k != 'wait_revision'}, authority))
+        self.assertEqual(self.consumer.retry_stage(value, authority)['flow']['status'], 'running')
+
     def test_small_implementation_is_unverified_and_restart_does_not_call(self):
         cards = []
         self.consumer.on_wait = cards.append
