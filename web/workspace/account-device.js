@@ -5,11 +5,47 @@
     account: '<circle cx="12" cy="8" r="3"/><path d="M5 21v-2a7 7 0 0 1 14 0v2"/>',
     computer: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/>',
     members: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.87"/><circle cx="9" cy="7" r="4"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+    'hourglass': '<path d="M5 22h14M5 2h14M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
+    'link': '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+    'loader': '<path d="M21 12a9 9 0 1 1-6.219-8.56"/>',
+    'wifi': '<path d="M12 20h.01M2 8.82a15 15 0 0 1 20 0M5 12.859a10 10 0 0 1 14 0M8.5 16.429a5 5 0 0 1 7 0"/>',
+    'wifi-off': '<path d="M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20"/>',
+    'shield-off': '<path d="m2 2 20 20M5 5a1 1 0 0 0-1 1v7c0 5 3.5 7.5 7.67 8.94a1 1 0 0 0 .67.01c2.35-.82 4.48-1.97 5.9-3.71M9.309 3.652A12.252 12.252 0 0 0 11.24 2.28a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1v7a9.784 9.784 0 0 1-.08 1.264"/>',
+    'ban': '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+    'help': '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+    'user-check': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="m16 11 2 2 4-4"/>',
+    'log-in': '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
     shield: '<path d="M12 3 4 6v6c0 5 8 9 8 9s8-4 8-9V6Z"/><path d="m9 12 2 2 4-4"/>'
   };
   const icon = name => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${symbols[name]}</svg>`;
-  const connectionTone = state => state === 'online' ? 'success' : ['pending','enrolling','connecting','authorizing','awaiting_local_confirmation'].includes(state) ? 'warning' : ['revoking','revoked'].includes(state) ? 'danger' : 'neutral';
-  const membershipLabel = status => status === 'disabled' ? '接入已停用' : status === 'active' ? '已激活' : '待激活';
+  // Presentation table mirrors the mobile ce-ui device-status model (tone + icon + pulse); labels stay Chinese.
+  const statePresentation = {
+    pending: {label: '等待绑定', tone: 'warning', icon: 'hourglass', pulse: 'none'},
+    provisioned: {label: '正在准备连接', tone: 'neutral', icon: 'link', pulse: 'slow'},
+    enrolling: {label: '绑定中', tone: 'warning', icon: 'link', pulse: 'fast'},
+    connecting: {label: '连接中', tone: 'warning', icon: 'loader', pulse: 'fast'},
+    online: {label: '在线', tone: 'success', icon: 'wifi', pulse: 'slow'},
+    offline: {label: '离线', tone: 'neutral', icon: 'wifi-off', pulse: 'none'},
+    revoking: {label: '正在撤销连接', tone: 'danger', icon: 'shield-off', pulse: 'fast'},
+    revoked: {label: '连接已撤销', tone: 'danger', icon: 'ban', pulse: 'none'},
+    unbound: {label: '尚未绑定', tone: 'neutral', icon: 'link', pulse: 'none'},
+    authorizing: {label: '授权中', tone: 'warning', icon: 'loader', pulse: 'fast'},
+    awaiting_local_confirmation: {label: '等待确认', tone: 'warning', icon: 'hourglass', pulse: 'fast'}
+  };
+  const unknownPresentation = {label: '状态未知', tone: 'neutral', icon: 'help', pulse: 'none'};
+  const presentState = state => Object.hasOwn(statePresentation, state) ? statePresentation[state] : unknownPresentation;
+  // List rows enter one after another (same step and cap as the mobile ce-ui motion constants).
+  const staggerDelay = (index, step = 55, maxItems = 8) => Math.min(Math.max(Math.trunc(index) || 0, 0), maxItems - 1) * step;
+  const memberPresentation = {
+    active: {label: '已激活', tone: 'success', icon: 'user-check'},
+    inactive: {label: '待激活', tone: 'warning', icon: 'hourglass'},
+    disabled: {label: '接入已停用', tone: 'danger', icon: 'ban'},
+    authorizing: {label: '等待登录授权', tone: 'neutral', icon: 'loader', pulse: 'fast'},
+    signedOut: {label: '未登录', tone: 'neutral', icon: 'log-in'},
+    unconfigured: {label: '账号服务未配置', tone: 'neutral', icon: 'help'}
+  };
+  const presentMembership = status => status === 'disabled' ? memberPresentation.disabled
+    : status === 'active' ? memberPresentation.active : memberPresentation.inactive;
   const reloginKey = 'ce.remote.relogin-pending';
   function mount(container, {mode, returnHash, onPortal} = {}) {
     if (!['remote', 'local'].includes(mode)) throw new Error('account_mode_required');
@@ -59,6 +95,20 @@
     const $ = name => container.querySelector(`[data-node="${name}"]`);
     const action = name => container.querySelector(`[data-action="${name}"]`);
     const dialog = $('revoke-dialog');
+    function setBadge(node, view, text = view.label) {
+      const pulse = view.pulse || 'none';
+      if (node.dataset.icon === view.icon && node.dataset.tone === view.tone &&
+          node.dataset.pulse === pulse && node.textContent === text) return;
+      const symbol = scope.document.createElement('span');
+      symbol.className = 'ce-account-state-icon';
+      symbol.innerHTML = icon(view.icon);
+      const label = scope.document.createElement('span');
+      label.textContent = text;
+      node.replaceChildren(symbol, label);
+      node.dataset.tone = view.tone;
+      node.dataset.icon = view.icon;
+      node.dataset.pulse = pulse;
+    }
     function on(node, event, handler) { node.addEventListener(event, handler); listeners.push(() => node.removeEventListener(event, handler)); }
     function clearInvitation() { $('invitation-code').textContent = ''; $('invitation-result').hidden = true; }
     function clearCreation() {
@@ -83,9 +133,8 @@
       clearMembers(); onPortal?.('');
       $('member-create-fields').disabled = action('member-create').disabled = action('member-retry').disabled = false;
       $('activation').reset?.();
-      clearInvitation(); $('account').textContent = ''; $('membership').textContent = '未登录';
-      $('membership').dataset.tone = $('device-state').dataset.tone = 'neutral';
-      $('device-name').textContent = '电脑接入'; $('device-state').textContent = '未连接';
+      clearInvitation(); $('account').textContent = ''; setBadge($('membership'), memberPresentation.signedOut);
+      $('device-name').textContent = '电脑接入'; setBadge($('device-state'), presentState('offline'), '未连接');
       $('device-help').textContent = '';
       $('device-error').textContent = '';
       for (const name of ['activation','invitations','revoke-area','open','binding']) $(name).hidden = true;
@@ -147,7 +196,6 @@
       }
       return value;
     }
-    const remoteStates = {pending:'等待绑定', provisioned:'正在准备连接', enrolling:'绑定中', connecting:'连接中', online:'在线', offline:'离线', revoking:'正在撤销连接', revoked:'连接已撤销'};
     async function loadMembers(offset = membersOffset) {
       if (disposed || !admin || !csrf || scope.document.hidden) return;
       const epoch = ++membersEpoch, mine = generation, requestCsrf = csrf;
@@ -159,13 +207,17 @@
         if (!Array.isArray(value.items) || !Number.isSafeInteger(value.total) || value.total < 0 || value.offset !== offset || value.limit !== membersLimit || value.items.length !== Math.min(membersLimit, Math.max(0, value.total - offset)))
           throw new Error('成员列表未完整读取，请刷新重试。');
         if (offset && offset >= value.total) { void loadMembers(0); return; }
-        const rows = value.items.map(member => {
+        const rows = value.items.map((member, rowIndex) => {
           const row = scope.document.createElement('tr'); row.setAttribute('role', 'row');
-          const joined = member.account?.enabled === false ? '账号停用' : ({active:'已激活',disabled:'接入停用',inactive:'待激活'})[member.membership] || '状态未知';
+          row.style?.setProperty('--ce-account-delay', staggerDelay(rowIndex) + 'ms');
+          const membership = member.account?.enabled === false ? {...memberPresentation.disabled, label:'账号停用'}
+            : member.membership === 'disabled' ? {...memberPresentation.disabled, label:'接入停用'}
+              : ['active','inactive'].includes(member.membership) ? presentMembership(member.membership) : unknownPresentation;
+          const connection = presentState(member.device ? member.device.state : 'unbound');
           const registered = typeof member.account?.registered_at === 'number' && Number.isFinite(member.account.registered_at)
             ? new Date(member.account.registered_at * 1000).toLocaleString('zh-CN', {hour12:false}) : '—';
-          const values = [member.account?.name || '未命名成员', member.admin === true ? '管理员' : '成员', joined,
-            member.device ? `${member.device.name || '电脑'} · ${remoteStates[member.device.state] || '状态未知'}` : '未绑定', registered];
+          const values = [member.account?.name || '未命名成员', member.admin === true ? '管理员' : '成员',
+            membership.label, member.device ? connection.label : '未绑定', registered];
           for (const [index, text] of values.entries()) {
             const cell = scope.document.createElement('td'); cell.setAttribute('role', 'cell');
             const content = scope.document.createElement('span'); content.textContent = text;
@@ -175,14 +227,14 @@
               const label = scope.document.createElement('span'); label.textContent = text; content.append(symbol, label);
             } else if (index === 2) {
               content.className = 'ce-account-badge';
-              content.dataset.tone = member.account?.enabled === false || member.membership === 'disabled' ? 'danger' : member.membership === 'active' ? 'success' : member.membership === 'inactive' ? 'warning' : 'neutral';
+              setBadge(content, membership);
             } else if (index === 3 && member.device) {
               content.className = 'ce-account-computer'; content.textContent = '';
               const name = scope.document.createElement('span'); name.textContent = (member.device.name || '电脑') + ' · ';
-              const state = scope.document.createElement('span'); state.className = 'ce-account-badge'; state.textContent = remoteStates[member.device.state] || '状态未知'; state.dataset.tone = connectionTone(member.device.state);
+              const state = scope.document.createElement('span'); state.className = 'ce-account-badge'; setBadge(state, connection);
               content.append(name, state);
             } else if (index === 3) {
-              content.className = 'ce-account-badge'; content.dataset.tone = 'neutral';
+              content.className = 'ce-account-badge'; setBadge(content, connection, text);
             }
             cell.append(content);
             if (index === 2 && value.account_creation_available === true && member.account?.enabled === true && member.membership === 'inactive' && member.admin !== true) {
@@ -266,15 +318,14 @@
       if (onPortal && scope.location.origin) onPortal(scope.location.origin + '/remote');
       if (readMembers) clearInvitation(); $('login').hidden = true; action('logout').hidden = false;
       $('account').textContent = account.name || account.sub;
-      $('membership').textContent = membershipLabel(value.membership);
-      $('membership').dataset.tone = disabled ? 'danger' : active ? 'success' : 'warning';
+      setBadge($('membership'), presentMembership(value.membership));
       $('status').textContent = sessionExpired ? '已重新登录。' : '';
+      $('status').dataset.tone = sessionExpired ? 'success' : '';
       sessionExpired = false;
       $('activation').hidden = active || disabled; $('invitations').hidden = !admin || scope.document.hidden;
       if (!admin) clearMembers();
       $('device-name').textContent = device?.name || '电脑接入';
-      $('device-state').textContent = device ? (remoteStates[device.state] || '状态未知') : '尚未绑定';
-      $('device-state').dataset.tone = connectionTone(device?.state);
+      setBadge($('device-state'), presentState(device ? device.state : 'unbound'));
       $('device-help').textContent = disabled ? '请联系管理员恢复接入。' : !device ? (active ? '请在电脑端登录账号并确认绑定。' : '请联系管理员开通账号，然后在电脑端登录并确认绑定。') : device.state === 'offline' ? '请确认电脑已联网、未休眠，并保持软件运行。连接恢复后，此页会自动更新。' : '';
       $('open').hidden = !active || device?.state !== 'online'; $('revoke-area').hidden = !device || device.state === 'revoked';
       if (admin && (readMembers || roleChanged)) void loadMembers();
@@ -295,8 +346,8 @@
       $('local-actions').hidden = !configured || configurationSaved;
       $('status').textContent = configurationSaved ? '服务配置已保存，请先结束正在运行的工作，再重新打开软件。' : value.runtime_restart_required ? '绑定配置已保存，重新打开软件后启用远程连接；正在运行的工作请先正常结束。' : '';
       $('local-help').textContent = value.state === 'awaiting_local_confirmation' ? '请核对账号 ' + (value.account?.name || value.account?.sub || '') + ' 后确认绑定。' : '';
-      $('device-state').textContent = remoteStates[value.state] || ({unbound:'尚未绑定',authorizing:'授权中',awaiting_local_confirmation:'等待确认'}[value.state] || '未连接');
-      $('device-state').dataset.tone = connectionTone(value.state);
+      const state = presentState(value.state);
+      setBadge($('device-state'), state, state === unknownPresentation ? '未连接' : state.label);
       $('device-help').textContent = configured ? '' : configurationSaved ? '服务配置已保存，重新打开软件后连接电脑。' : '请先填写账号和设备服务地址，再连接这台电脑。';
       $('device-error').textContent = deviceErrors[value.code] || '';
       action('authorize').disabled = !configured || value.state === 'authorizing';
@@ -322,8 +373,8 @@
       const disabled = value.membership === 'disabled';
       account = value.account || null; admin = value.admin === true && Boolean(account) && !disabled;
       $('account').textContent = account?.name || account?.sub || '';
-      $('membership').textContent = !localAccountConfigured ? '账号服务未配置' : account ? membershipLabel(value.membership) : value.state === 'authorizing' ? '等待登录授权' : '未登录';
-      $('membership').dataset.tone = disabled ? 'danger' : account && value.membership === 'active' ? 'success' : 'neutral';
+      setBadge($('membership'), !localAccountConfigured ? memberPresentation.unconfigured
+        : account ? presentMembership(value.membership) : localAccountAuthorizing ? memberPresentation.authorizing : memberPresentation.signedOut);
       $('local-account').hidden = !localAccountConfigured || configurationSaved;
       action('account-authorize').hidden = Boolean(account);
       action('account-authorize').disabled = !localAccountConfigured || value.state === 'authorizing';
@@ -360,7 +411,14 @@
           const identity = await request('/api/desktop/account/status');
           if (identity && !disposed && mine === generation) renderLocalAccount(identity, readMembers);
         }
-      } catch (failure) { if (mine === generation) error(failure); }
+      } catch (failure) {
+        if (!disposed && mine === generation) {
+          error(failure);
+          for (const node of [$('membership'), $('device-state')]) {
+            if (!node.dataset.icon) setBadge(node, unknownPresentation, '未读取到');
+          }
+        }
+      }
       finally {
         reading = false;
         if (!disposed && showFeedback) { $('refresh-controls').disabled = $('revoke-refresh-controls').disabled = false; action('refresh').disabled = false; $('refreshing').hidden = true; }
@@ -480,5 +538,5 @@
     if (!disposed) { void refresh(); poll(); }
     return dispose;
   }
-  scope.StudioAccountDevice = Object.freeze({mount});
+  scope.StudioAccountDevice = Object.freeze({mount, presentState, staggerDelay});
 })(window);

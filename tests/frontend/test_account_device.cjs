@@ -36,6 +36,54 @@ test('raw independent 401 never parses JSON and exposes only login',async()=>{
   for(const name of ['activation','invitations','revoke-area','open'])assert.equal(f.get(name).hidden,true);
   assert.match(f.get('status').textContent,/请登录/);assert.equal(f.navigations.length,0);f.dispose();
 });
+test('local account badges settle after reading an already active ordinary member', async t => {
+  const f = fixture(path => response(path === '/api/bootstrap' ? {csrf_token:'local'} : {configured:true,state:'unbound'}), {
+    mode:'local', accountSession:() => ({configured:true,state:'signed_in',membership:'active',admin:false,account:{sub:'ordinary',name:'普通成员'}})
+  });
+  t.after(f.dispose);
+  await settle();
+  assert.equal(f.get('membership').textContent, '已激活');
+  assert.equal(f.get('membership').dataset.icon, 'user-check');
+  assert.equal(f.get('membership').dataset.pulse, 'none');
+  assert.equal(f.get('activation').hidden, true);
+  assert.equal(f.get('invitations').hidden, true);
+});
+
+test('device state changes render only static SVG symbols and leave unknown values as text', async t => {
+  let state = 'pending';
+  const f = fixture(() => response(session({device:{state}})));
+  t.after(f.dispose);
+  await settle();
+  const badge = f.get('device-state');
+  for (state of ['pending','provisioned','enrolling','connecting','online','offline','revoking','revoked','unbound','authorizing','awaiting_local_confirmation','<img src=x>']) {
+    f.click('refresh');
+    await settle();
+    const view = f.window.StudioAccountDevice.presentState(state);
+    assert.equal(badge.textContent, view.label);
+    assert.equal(badge.dataset.icon, view.icon);
+    assert.equal(badge.dataset.pulse, view.pulse);
+    assert.match(badge.children[0].innerHTML, /^<svg .*aria-hidden="true"><(?:path|circle) /);
+    assert.doesNotMatch(badge.children[0].innerHTML, /<img|data:image|undefined/);
+  }
+  assert.equal(badge.textContent, '状态未知');
+});
+
+test('a failed first read retires the loading labels until a successful retry', async t => {
+  let fail = true;
+  const f = fixture(() => fail ? response({},503) : response(session()));
+  t.after(f.dispose);
+  await settle();
+  for (const key of ['membership','device-state']) {
+    assert.equal(f.get(key).textContent,'未读取到');
+    assert.equal(f.get(key).dataset.icon,'help');
+  }
+  fail = false;
+  f.click('refresh');
+  await settle();
+  assert.equal(f.get('membership').textContent,'已激活');
+  assert.equal(f.get('device-state').textContent,'尚未绑定');
+});
+
 test('standalone login stays in the original tab until a signed-in session expires',async t=>{
   let current = null;
   const f = fixture(() => current ? response(current) : response({},401));
@@ -83,6 +131,7 @@ test('standalone focus recovery adopts the new account and ignores the old admin
   f.click('refresh');
   await settle();
   assert.match(f.get('status').textContent,/登录已过期/);
+  assert.equal(f.get('status').dataset.tone,'warning');
   assert.equal(f.get('member-username').value,'');
   assert.equal(f.get('member-password').value,'');
   assert.equal(f.get('member-create-status').textContent,'');
@@ -95,6 +144,8 @@ test('standalone focus recovery adopts the new account and ignores the old admin
   await settle();
   assert.equal(f.get('login').hidden,true);
   assert.equal(f.get('account').textContent,'新成员');
+  assert.equal(f.get('status').textContent,'已重新登录。');
+  assert.equal(f.get('status').dataset.tone,'success');
   assert.equal(f.get('member-create').hidden,true);
   assert.equal(f.get('invitations').hidden,true);
   assert.equal(f.get('members-list').children.length,0);
@@ -119,6 +170,8 @@ test('member access disabled on an online remote device keeps only the available
   f.click('refresh');
   await settle();
   assert.equal(f.get('membership').textContent,'接入已停用');
+  assert.equal(f.get('membership').dataset.tone,'danger');
+  assert.equal(f.get('membership').dataset.icon,'ban');
   assert.equal(f.get('activation').hidden,true);
   assert.equal(f.get('open').hidden,true);
   assert.equal(f.get('revoke-area').hidden,false);
@@ -473,6 +526,12 @@ test('real account DOM keeps members private to admins and uses the full respons
   assert.equal(root.querySelectorAll('table tbody tr').length,3);assert.equal(root.querySelectorAll('img').length,0);assert.equal(root.querySelector('td').textContent,'<img src=x onerror=alert(1)>');
   assert.equal(w.getComputedStyle(root.querySelector('td')).fontSize,'15px');assert.equal(w.getComputedStyle(root.querySelector('h2')).fontSize,'16px');assert.equal(w.getComputedStyle(root.querySelector('tbody tr')).display,width===390?'grid':'table-row');
   const rows=[...root.querySelectorAll('tbody tr')];
+  assert.equal(rows[1].style.getPropertyValue('--ce-account-delay'),'55ms');
+  for (const badge of root.querySelectorAll('.ce-account-badge')) {
+    assert.equal(badge.querySelectorAll('svg').length,1);
+    assert.equal(badge.querySelector('svg').getAttribute('aria-hidden'),'true');
+    assert.ok(badge.querySelector('svg path'));
+  }
   assert.equal(rows[0].cells[2].textContent,'已激活');assert.equal(rows[0].cells[2].querySelector('.ce-account-badge').dataset.tone,'success');
   assert.equal(rows[0].cells[3].textContent,'工作电脑 · 离线');assert.equal(rows[0].cells[3].querySelector('.ce-account-badge').dataset.tone,'neutral');
   assert.equal(rows[1].cells[2].textContent,'待激活');assert.equal(rows[1].cells[2].querySelector('.ce-account-badge').dataset.tone,'warning');
