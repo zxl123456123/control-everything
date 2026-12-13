@@ -898,6 +898,86 @@ class RemoteConnector:
             return None
         return self.peer.request('POST', '/remote/desktop/automation/card', card, credential['control_token'])
 
+    def _selected_mailbox_request(self, binding, path, body=None):
+        fields = ('device_id', 'generation', 'credential_revision')
+        if (not isinstance(binding, dict) or not binding.get('hub_origin')
+                or type(binding.get('device_id')) is not str or not 1 <= len(binding['device_id']) <= 256
+                or any(type(binding.get(k)) is not int or binding[k] < 1 for k in fields[1:])):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        expected = {key: binding[key] for key in fields}
+        origin = binding['hub_origin']
+
+        def matches(value):
+            return isinstance(value, dict) and all(
+                type(value.get(k)) is type(v) and value[k] == v for k, v in expected.items())
+
+        def authority():
+            with self._lock, self.store.locked():
+                credential = self._identity_credential()
+                if (self.config.hub_origin != origin or binding.get('hub_origin') != origin
+                        or not matches(binding) or not matches(credential)):
+                    raise ConnectorError('remote_mailbox_binding_changed', 409)
+                return self.config, self.peer, credential
+
+        config, peer, credential = authority()
+
+        def request(method, endpoint, content=None):
+            # Keep network waits outside both locks, including when recovering a pending ACK.
+            try:
+                return peer.request(method, endpoint, content, credential['control_token'])
+            finally:
+                if authority() != (config, peer, credential):
+                    raise ConnectorError('remote_mailbox_binding_changed', 409)
+
+        if path.endswith('/ack'):
+            return request('POST', path, body)
+        remote = request('GET', '/remote/desktop/config')
+        if not matches(remote):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        version = remote.get('automation_claim_selected_version')
+        supported = type(version) is int and version == 2
+        if path.endswith('/config'):
+            return supported
+        if not supported:
+            raise ConnectorError('remote_mailbox_selection_unsupported', 404)
+        if authority() != (config, peer, credential):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        try:
+            return request('POST', path, dict(body, **expected, selection_version=2))
+        except ConnectorError as error:
+            # A legacy route rejects the additional version field. Never retry without it.
+            if error.status in (404, 405) or (error.status == 400 and error.code == 'invalid_request_fields'):
+                raise ConnectorError('remote_mailbox_selection_unsupported', error.status) from None
+            raise
+
+    def supports_selected_claim(self, binding):
+        """Check the current Hub before inspecting the ordered inbox."""
+        return self._selected_mailbox_request(binding, '/remote/desktop/config')
+
+    def claim_selected(self, binding, expected_message_id, event_id):
+        """Request only the inspected event under the ordered selection protocol."""
+        if any(type(v) is not str or not 1 <= len(v) <= 256 for v in (expected_message_id, event_id)):
+            raise ConnectorError('invalid_mailbox_selection', 400)
+        reply = self._selected_mailbox_request(binding, '/remote/desktop/automation/claim-selected', {
+            'expected_message_id': expected_message_id, 'event_id': event_id})
+        if not isinstance(reply, dict) or set(reply) != {'message'}:
+            raise ConnectorError('remote_mailbox_response_invalid')
+        message = reply['message']
+        if message is not None and (not isinstance(message, dict) or message.get('id') != expected_message_id
+                                    or message.get('event_id') != event_id):
+            raise ConnectorError('remote_mailbox_response_invalid')
+        return message
+
+    def acknowledge_selected(self, binding, message_id, lease_id):
+        """Confirm one persisted lease even if the Hub no longer advertises selection."""
+        if any(type(v) is not str or not 1 <= len(v) <= 128 for v in (message_id, lease_id)):
+            raise ConnectorError('invalid_mailbox_ack', 400)
+        reply = self._selected_mailbox_request(binding, '/remote/desktop/automation/ack',
+                                               {'message_id': message_id, 'lease_id': lease_id})
+        if reply != {'id': message_id, 'state': 'acknowledged'}:
+            raise ConnectorError('remote_mailbox_response_invalid')
+        return reply
+
     def _poll_mailbox(self, credential, stop_event):
         if self.mailbox_sink is None:
             return
