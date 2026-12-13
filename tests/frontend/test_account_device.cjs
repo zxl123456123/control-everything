@@ -336,8 +336,8 @@ test('unconfigured local account can save service addresses with CSRF and asks f
   const writes=f.calls.filter(call=>call.options.method==='POST'); assert.equal(writes.length,1);
   assert.equal(writes[0].path,'/api/desktop/account/configure'); assert.equal(writes[0].options.headers['X-Session-CSRF'],'local');
   assert.deepEqual(JSON.parse(writes[0].options.body),{issuer:'https://identity.example.test/realms/team',hub_origin:'https://hub.example.test'});
-  assert.equal(f.get('service-config').hidden,true); assert.match(f.get('status').textContent,/重新打开软件/); assert.match(f.get('device-help').textContent,/已保存.*重新打开软件/);
-  f.click('refresh'); await settle(); assert.match(f.get('status').textContent,/重新打开软件/); assert.match(f.get('device-help').textContent,/已保存.*重新打开软件/); f.dispose();
+  assert.equal(f.get('service-config').hidden,true); assert.match(f.get('status').textContent,/重新打开软件/); assert.equal(f.get('membership').textContent,'待重开');
+  f.click('refresh'); await settle(); assert.match(f.get('status').textContent,/重新打开软件/); assert.equal(f.get('device-body').hidden,true); f.dispose();
 });
 test('remote and configured accounts do not expose or submit service configuration',async()=>{
   for(const mode of ['remote','local']){const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:mode==='remote'?session():{configured:true,state:'unbound'}),{mode});await settle();
@@ -346,9 +346,11 @@ test('remote and configured accounts do not expose or submit service configurati
 });
 test('an unbound signed-out account can correct a service address',async()=>{
   const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:path==='/api/desktop/remote/status'?{configured:true,state:'unbound'}:{saved:true,restart_required:true}),{mode:'local',accountSession:()=>({configured:true,state:'signed_out',service_configurable:true})});
-  await settle(); assert.equal(f.get('service-config').hidden,false);
+  await settle(); assert.equal(f.get('service-config').hidden,true); assert.equal(f.button('edit-services').hidden,false);
+  f.click('edit-services'); assert.equal(f.get('service-config').hidden,false); assert.equal(f.focused,'service-issuer');
   f.get('service-issuer').value='https://identity.example.test/realm';f.get('service-hub').value='https://hub.example.test';f.get('service-config').emit('submit');await settle();
-  assert.equal(f.calls.filter(call=>call.path==='/api/desktop/account/configure').length,1);assert.match(f.get('status').textContent,/重新打开软件/);assert.equal(f.get('local-account').hidden,true);assert.equal(f.get('local-actions').hidden,true);f.dispose();
+  assert.equal(f.calls.filter(call=>call.path==='/api/desktop/account/configure').length,1);assert.match(f.get('status').textContent,/重新打开软件/);assert.equal(f.get('local-account').hidden,true);assert.equal(f.get('local-actions').hidden,true);
+  await f.tick(); assert.equal(f.get('membership').textContent,'待重开'); assert.equal(f.button('edit-services').hidden,true); f.dispose();
 });
 test('failed service configuration gives an actionable message and allows retry',async()=>{
   const f=fixture((path)=>response(path==='/api/bootstrap'?{csrf_token:'local'}:path==='/api/desktop/account/configure'?{error:'remote_configuration_locked'}:{configured:false,state:'unbound'},path==='/api/desktop/account/configure'?409:200),{mode:'local'}); await settle();
@@ -404,7 +406,7 @@ test('local rows show identity only when supplied and keep stable states out of 
     assert.equal(f.get('status').textContent,''); assert.equal(f.get('device-help').textContent,'');
     assert.equal(f.get('device-state').textContent,({unbound:'尚未绑定',authorizing:'授权中',revoked:'连接已撤销',online:'在线',offline:'离线',connecting:'连接中',enrolling:'绑定中'})[state]); f.dispose();
   }
-  const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:{state:'unbound',configured:false}),{mode:'local'});await settle();assert.equal(f.get('membership').textContent,'账号服务未配置');assert.equal(f.get('local-actions').hidden,true);assert.equal(f.button('authorize').disabled,true);assert.equal(f.button('authorize').hidden,true);assert.match(f.get('device-help').textContent,/先填写账号和设备服务地址/);f.dispose();
+  const f=fixture(path=>response(path==='/api/bootstrap'?{csrf_token:'local'}:{state:'unbound',configured:false}),{mode:'local'});await settle();assert.equal(f.get('membership').textContent,'待配置');assert.equal(f.get('local-actions').hidden,true);assert.equal(f.button('authorize').disabled,true);assert.equal(f.button('authorize').hidden,true);assert.equal(f.get('device-body').hidden,true);f.dispose();
 });
 test('local polling is serial, visibility-aware and disposal clears timers/listeners/late responses',async()=>{
   let release,reads=0;const f=fixture(path=>path==='/api/bootstrap'?response({csrf_token:'local'}):++reads===1?response({state:'online',configured:true}):new Promise(resolve=>release=resolve),{mode:'local'});await settle();assert.equal(f.get('device-state').textContent,'在线');assert.equal(f.timers.size,1);f.window.document.hidden=true;await f.tick();assert.equal(reads,1);f.window.document.hidden=false;await f.tick();await f.tick();assert.equal(reads,2);const signal=f.calls.at(-1).options.signal;f.dispose();assert.equal(signal.aborted,true);assert.equal(f.timers.size,0);assert.equal(f.button('authorize').listenerCount,0);release(response({state:'offline',account:{sub:'late'}}));await settle();assert.notEqual(f.get('account').textContent,'late');
@@ -562,7 +564,7 @@ test('real account DOM keeps members private to admins and uses the full respons
   assert.equal(rows[0].cells[1].querySelector('svg').getAttribute('aria-hidden'),'true');
   const icons=[...root.querySelectorAll('.ce-account-setting .ce-account-media svg')];assert.equal(icons.length,2);assert.notEqual(icons[0].innerHTML,icons[1].innerHTML);assert.ok(icons.every(icon=>icon.getAttribute('aria-hidden')==='true'));
   assert.equal(root.querySelector('.ce-account-grid').contains(root.querySelector('[data-node="invitations"]')),false);assert.equal(root.querySelectorAll('th').length,5);assert.equal(root.querySelector('input[type="checkbox"]'),null);
-  assert.equal(w.getComputedStyle(root.querySelector('.ce-account-media')).width,'32px');assert.equal(w.getComputedStyle(root.querySelector('.ce-account-members-wrap')).borderRadius,'8px');
+  assert.equal(w.getComputedStyle(root.querySelector('.ce-account-media')).width,'22px');assert.equal(w.getComputedStyle(root.querySelector('.ce-account-card')).borderTopWidth,'0px');
   const refreshStyle=w.getComputedStyle(root.querySelector('[data-action="refresh"]'));assert.equal(refreshStyle.minHeight,width===390?'44px':'36px');assert.match(refreshStyle.transition,/transform 180ms/);
   const themeButton=brand.querySelector('[data-theme-toggle]');assert.equal(themeButton.closest('.ce-account'),null);
   assert.equal(w.getComputedStyle(themeButton).minHeight,width===390?'44px':'36px');assert.match(w.getComputedStyle(themeButton).transition,/transform 180ms/);

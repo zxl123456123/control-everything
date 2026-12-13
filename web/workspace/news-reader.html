@@ -36,24 +36,37 @@
       <button data-view="saved" aria-pressed="false">收藏 <span data-count="saved">0</span></button>
       <button data-view="archived" aria-pressed="false">归档 <span data-count="archived">0</span></button>
     </nav>
+    <button id="news-filter-toggle" class="filter-toggle" type="button" aria-expanded="false" aria-controls="news-filters">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M3 7h10m5 0h3M3 17h3m5 0h10"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg>
+      <span>筛选与管理</span><span id="news-filter-count" hidden></span><span id="news-update-warning" hidden aria-hidden="true">!</span>
+    </button>
     <div class="section-bar">
       <div id="stream" class="section-tabs" role="tablist" aria-label="新闻专栏" aria-orientation="horizontal"></div>
-      <button id="section-edit" class="icon-button section-edit" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="编辑当前专栏" data-tip="编辑当前专栏" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg></button>
-      <button id="section-add" class="icon-button section-add" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="新建专栏" data-tip="新建专栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <div id="section-management" role="group" aria-label="专栏管理">
+        <button id="section-edit" class="icon-button section-edit" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="编辑当前专栏" data-tip="编辑当前专栏" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4Z"/><path d="m13.5 6.5 4 4"/></svg><span>编辑当前专栏</span></button>
+        <button id="section-add" class="icon-button section-add" type="button" aria-haspopup="dialog" aria-expanded="false" aria-label="新建专栏" data-tip="新建专栏"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>新建专栏</span></button>
+      </div>
     </div>
     <div class="actions">
       <button id="pet-dial" type="button" aria-haspopup="menu" aria-expanded="false" hidden>宠物转盘</button>
       <button id="refresh-feeds" class="icon-button" type="button" aria-label="更新新闻" data-tip="更新新闻" aria-busy="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M20 12a8 8 0 1 1-2.3-5.7"/></svg></button>
-      <button id="refresh" class="primary" type="button"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c1.2 6 3.8 8.8 10 10-6.2 1.2-8.8 4-10 10-1.2-6-3.8-8.8-10-10C8.2 10.8 10.8 8 12 2Z"/></svg><span id="refresh-label">采集新闻</span></button>
+      <button id="refresh" class="primary" type="button" title="采集新闻"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2c1.2 6 3.8 8.8 10 10-6.2 1.2-8.8 4-10 10-1.2-6-3.8-8.8-10-10C8.2 10.8 10.8 8 12 2Z"/></svg><span id="refresh-label">采集新闻</span></button>
     </div>
   </div>
   <p id="storage-warning" role="alert" hidden>当前浏览器无法保存阅读记录；重新打开后可能丢失。</p>
-  <div class="news-source-controls"><button id="source-settings" type="button">来源与更新</button><label><span class="sr-only">来源筛选</span><select id="source-filter"><option value="">全部来源</option></select></label><label><span class="sr-only">分组筛选</span><select id="group-filter"><option value="">全部分组</option></select></label><span id="schedule-status" role="status">正在读取更新设置…</span></div>
+  <div id="news-filters" class="news-source-controls" hidden>
+    <div id="section-management-slot"></div>
+    <label>默认来源<select id="source-filter"><option value="">全部来源</option></select></label>
+    <label>默认分组<select id="group-filter"><option value="">全部分组</option></select></label>
+    <div class="subscription-tools"><button id="source-settings" type="button">来源与更新</button><span id="schedule-status" role="status">正在读取更新设置…</span></div>
+  </div>
   <section id="animation-stage" data-reading-view="list" aria-label="新闻阅读室">
     <canvas id="spider-canvas" aria-hidden="true"></canvas>
     <aside id="directory" aria-label="新闻标题目录">
-      <div class="directory-head"><span id="directory-title">今日新闻</span><span id="list-total">0 条</span><label class="date-filter"><span class="sr-only">时间范围</span><select id="date-range"><option value="today">今天</option><option value="all">全部日期</option></select></label><button id="directory-summary" type="button" aria-pressed="false" aria-label="显示目录预览" hidden>预览</button><button id="close-directory" type="button" aria-label="收起标题目录">×</button></div>
-      <div class="search-wrap"><label class="sr-only" for="search">搜索新闻</label><input id="search" type="search" placeholder="搜索标题、来源或内容" enterkeyhint="search"></div>
+      <div class="directory-tools">
+        <div class="directory-head"><span id="directory-title">今日新闻</span><span id="list-total">0 条</span><label class="date-filter"><span class="sr-only">时间范围</span><select id="date-range"><option value="today">今天</option><option value="all">全部日期</option></select></label><button id="directory-summary" type="button" aria-pressed="false" aria-label="显示目录预览" hidden>预览</button><button id="close-directory" type="button" aria-label="收起标题目录">×</button></div>
+        <div class="search-wrap"><label class="sr-only" for="search">搜索新闻</label><input id="search" type="search" placeholder="搜索新闻" enterkeyhint="search"></div>
+      </div>
       <div id="list-tools" class="list-tools" hidden><span id="list-tools-text"></span><button id="bulk-archive" type="button"></button></div>
       <div id="title-list" tabindex="-1" aria-label="选择新闻"></div>
       <div id="list-empty" hidden><p id="list-empty-message">暂无新闻</p><button id="clear-search" type="button">清除搜索</button><button id="show-history" type="button">查看历史</button></div>
@@ -122,8 +135,10 @@
       <li data-stage="extract"><span class="stage-dot" aria-hidden="true"></span><span>整理</span><span class="sr-only"></span></li>
       <li data-stage="merge"><span class="stage-dot" aria-hidden="true"></span><span>保存</span><span class="sr-only"></span></li>
     </ol>
-    <dl class="research-metrics"><div><dt>篇内容</dt><dd id="research-article-count">0</dd></div><div><dt>张图片</dt><dd id="research-image-count">0</dd></div><div><dt>个来源</dt><dd id="research-source-count">0</dd></div></dl>
-    <ul id="research-source-list" class="source-list" aria-label="访问来源"><li id="research-source-empty" class="source-empty">来源会随采集出现</li></ul>
+    <details class="research-facts"><summary>采集详情</summary>
+      <dl class="research-metrics"><div><dt>篇内容</dt><dd id="research-article-count">0</dd></div><div><dt>张图片</dt><dd id="research-image-count">0</dd></div><div><dt>个来源</dt><dd id="research-source-count">0</dd></div></dl>
+      <ul id="research-source-list" class="source-list" aria-label="访问来源"><li id="research-source-empty" class="source-empty">来源会随采集出现</li></ul>
+    </details>
     <p id="research-outcome" role="status"></p>
     <p id="research-reason" role="status" hidden></p>
   </section>

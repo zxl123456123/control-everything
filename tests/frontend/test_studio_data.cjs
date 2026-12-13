@@ -303,6 +303,10 @@ test('overview filters default to normal and explicit all and archive remain in 
   await f.route('home');
   let reads = 0; const read = f.client.snapshot; f.client.snapshot = async () => { reads++; return read(); };
   const html = () => f.nodes.get('studio-content').innerHTML;
+  assert.match(html(), /id="studio-display-options" class="ce-display-options" hidden/);
+  f.click('project-options');
+  assert.match(html(), /data-action="project-options" aria-expanded="true"/);
+  assert.doesNotMatch(html(), /id="studio-display-options" class="ce-display-options" hidden/);
   assert.ok(html().indexOf('data-project-card="zeta"') < html().indexOf('data-project-card="alpha"'));
   assert.doesNotMatch(html(), /data-project-card="old"|attention-projects/);
   f.sort('name'); assert.ok(html().indexOf('data-project-card="alpha"') < html().indexOf('data-project-card="zeta"'));
@@ -314,6 +318,8 @@ test('overview filters default to normal and explicit all and archive remain in 
   assert.match(html(), /data-project-card="old"/); assert.doesNotMatch(html(), /data-project-card="alpha"/);
   assert.match(html(), /href="#project\/old\/workspace"/);
   f.click('active-projects'); assert.doesNotMatch(html(), /data-project-card="old"/);
+  f.click('project-options');
+  assert.match(html(), /data-action="project-options" aria-expanded="false"/);
   assert.equal(reads, 0);
 });
 

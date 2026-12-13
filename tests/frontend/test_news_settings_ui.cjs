@@ -22,6 +22,35 @@ class Node {
   showModal(){this.open=true;} close(){this.open=false;} remove(){}
   get all(){return this.children.flatMap(node=>[node,...node.all]);}
 }
+test('turning the plan off saves source edits using the last valid schedule', async () => {
+  const root = new Node('root');
+  root.ownerDocument = {createElement: tag => new Node(tag)};
+  const current = {...settings(), revision: 3};
+  current.schedule = {...current.schedule, enabled: true, interval_minutes: 60};
+  let sent;
+  const handle = ui.mount(root, {request: async (_url, options) => {
+    sent = JSON.parse(options.body);
+    return {ok: true, status: 200, json: async () => ({settings: {...current, ...sent}, runtime: {state:'idle'}})};
+  }});
+  handle.setSnapshot({settings: current, runtime: {state: 'idle'}});
+  handle.open();
+  const edit = (label, value) => {
+    const field = root.all.find(node => node.tagName === 'label' && node.textContent === label).children[0];
+    if (field.type === 'checkbox') field.checked = value;
+    else field.value = value;
+    field.listeners.input();
+  };
+  edit('名称', 'Edited source');
+  edit('时区', 'Invalid/Zone');
+  edit('将公开浏览采集纳入计划', true);
+  edit('启用定时更新', false);
+  await root.all.find(node => node.tagName === 'button' && node.textContent === '保存设置').onclick();
+  assert.equal(sent.expected_revision, 3);
+  assert.equal(sent.sources[0].name, 'Edited source');
+  assert.deepEqual(sent.schedule, {...current.schedule, enabled: false});
+  handle.destroy();
+});
+
 test('conflict keeps draft and original revision and saving never triggers collection',async()=>{
   const root=new Node('root');root.ownerDocument={createElement:tag=>new Node(tag)};const calls=[];
   const handle=ui.mount(root,{request:async(url,options)=>{calls.push({url,body:JSON.parse(options.body)});return{ok:false,status:409,json:async()=>({settings:{...settings(),revision:2,sources:[{...settings().sources[0],name:'Server version'}]},runtime:{state:'idle'}})};}});

@@ -45,7 +45,7 @@ test('local phone access waits for its configured account portal without exposin
   assert.ok(f.input.readOnly);
   f.portal('https://portal.example.test/remote');
   assert.equal(guide.hidden,false);assert.equal(f.input.value,'https://portal.example.test/remote');
-  const open=f.elements.find(n=>n.textContent==='网页登录 / 注册');assert.equal(open.href,f.input.value);assert.equal(open.target,'_blank');assert.equal(open.rel,'noopener noreferrer');
+  const open=f.elements.find(n=>n.textContent==='打开账号网页');assert.equal(open.href,f.input.value);assert.equal(open.target,'_blank');assert.equal(open.rel,'noopener noreferrer');
 });
 for (const host of ['localhost', 'app.localhost', '127.0.0.1', '127.0.0.2', '[::1]']) {
   test('does not offer loopback as a phone portal: ' + host, () => {
@@ -103,7 +103,7 @@ test('portal removal or replacement rejects old copy feedback and does not discl
   assert.equal(f.status.textContent,'');assert.equal(f.input.value,'https://second.example.test/remote');
   for(const invalid of ['javascript:alert(1)','https://name:synthetic@portal.example.test/remote','https://portal.example.test/remote?token=synthetic','https://portal.example.test/remote#token','https://portal.example.test/studio','']){
     f.portal(invalid);assert.equal(f.input.value,'');assert.equal(f.elements.find(n=>n.tagName==='details').hidden,true);
-    assert.equal(f.elements.find(n=>n.textContent==='网页登录 / 注册').href,undefined);
+    assert.equal(f.elements.find(n=>n.textContent==='打开账号网页').href,undefined);
   }
   f.dispose();f.portal('https://late.example.test/remote');assert.equal(f.input.value,'');
 });

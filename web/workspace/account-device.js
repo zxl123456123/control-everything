@@ -55,7 +55,7 @@
     let disposed = false, generation = 0, csrf = '', account = null, device = null, signedOut = false, recheckPending = false;
     let sessionExpired = false, loginReadyPending = false;
     let admin = false, busy = false, reading = false, timer, configured = false, revokeTarget = null, composing = false;
-    let localIdentity = '', localAccountConfigured = false, localAccountAuthorizing = false, localMayConfigure = false, configurationSaved = false;
+    let localIdentity = '', localAccountConfigured = false, localAccountAuthorizing = false, localMayConfigure = false, configurationSaved = false, editingServices = false;
     let membersOffset = 0, membersTotal = 0, membersEpoch = 0, membersReading = false, adminViewEpoch = 0;
     let accountCreationAvailable = false, activationSubject = null;
     const membersLimit = 25;
@@ -68,27 +68,28 @@
       <p class="ce-account-notice" data-node="status" role="status" aria-live="polite">正在读取连接状态…</p>
       <fieldset class="ce-account-refresh-controls" data-node="refresh-controls">
       <div class="ce-account-grid">
-        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('account')}</span><h2>账号</h2><span class="ce-account-badge" data-node="membership">读取中</span></div><div class="ce-account-body">
+        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('account')}</span><h2 data-node="account-title">账号</h2><span class="ce-account-badge" data-node="membership">读取中</span></div><div class="ce-account-body">
           <p class="ce-account-identity" data-node="account"></p>
-          <form data-node="service-config" hidden><p>填写或更正服务管理员提供的地址。保存后需重新打开软件；已有绑定不能更改。</p><label>账号服务地址<input data-node="service-issuer" name="issuer" type="url" required autocomplete="off" placeholder="https://example.test/realms/example"></label><label>设备服务地址<input data-node="service-hub" name="hub_origin" type="url" required autocomplete="off" placeholder="https://example.test"></label><button class="ce-account-primary" type="submit" data-action="configure">保存服务配置</button><p data-node="service-config-status" role="status" aria-live="polite"></p></form>
+          <button class="ce-account-inline" type="button" data-action="edit-services" aria-expanded="false" aria-controls="ce-service-config" hidden>更改服务地址</button>
+          <form id="ce-service-config" data-node="service-config" hidden><p class="ce-account-help">填写管理员提供的两个服务地址。</p><label>账号服务地址<input data-node="service-issuer" name="issuer" type="url" required autocomplete="off" placeholder="https://example.test/realms/example"></label><label>设备服务地址<input data-node="service-hub" name="hub_origin" type="url" required autocomplete="off" placeholder="https://example.test"></label><button class="ce-account-primary" type="submit" data-action="configure">保存地址</button><p data-node="service-config-status" role="status" aria-live="polite"></p></form>
           <p data-node="login" hidden><a data-node="login-link" class="ce-account-primary" href="/oauth2/start?rd=%2Fremote" rel="noopener noreferrer">登录账号</a></p>
           <div data-node="local-account" hidden><button class="ce-account-primary" type="button" data-action="account-authorize">登录账号</button><div data-node="account-grant" hidden><p>登录授权码</p><output class="ce-account-code" data-node="account-code"></output><p><a data-node="account-verification" target="_blank" rel="noopener noreferrer">打开登录授权页面 ↗</a></p></div><p data-node="account-error" role="status"></p></div>
           <form data-node="activation" hidden><p>账号尚未开通，请联系管理员。自行部署的旧邀请制仍可填写邀请码。</p><label>小组邀请码<input name="invite" required autocomplete="off" placeholder="输入收到的邀请码"></label><button class="ce-account-primary" type="submit">激活小组接入</button></form>
           <button type="button" data-action="logout" hidden>退出账号</button>
         </div></section>
-        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('computer')}</span><h2 data-node="device-name">电脑接入</h2><span class="ce-account-badge" data-node="device-state">读取中</span></div><div class="ce-account-body"><p data-node="device-help"></p><p data-node="device-error" role="status"></p><div data-node="local-actions" hidden><p data-node="local-help"></p><button class="ce-account-primary" type="button" data-action="authorize">连接这台电脑</button><a class="ce-account-primary" data-node="binding" target="_blank" rel="noopener noreferrer" hidden>查看绑定</a><div data-node="grant" hidden><p>电脑授权码</p><output class="ce-account-code" data-node="code"></output><p><a data-node="verification" target="_blank" rel="noopener noreferrer">打开电脑授权页面 ↗</a></p></div><button class="ce-account-primary" type="button" data-action="confirm" hidden>确认绑定这台电脑</button></div><p><a class="${desktop ? 'ce-account-secondary' : 'ce-account-primary'}" data-node="open" href="/studio" hidden>进入工作台 →</a></p><div class="ce-account-danger-zone" data-node="revoke-area" hidden><button class="ce-account-danger" type="button" data-action="revoke">撤销电脑连接</button></div></div></section>
+        <section class="ce-account-card ce-account-setting"><div class="ce-account-card-title"><span class="ce-account-media">${icon('computer')}</span><h2 data-node="device-name">电脑接入</h2><span class="ce-account-badge" data-node="device-state">读取中</span></div><div class="ce-account-body" data-node="device-body"><p data-node="device-help"></p><p data-node="device-error" role="status"></p><div data-node="local-actions" hidden><p data-node="local-help"></p><button class="ce-account-primary" type="button" data-action="authorize">连接这台电脑</button><a class="ce-account-primary" data-node="binding" target="_blank" rel="noopener noreferrer" hidden>查看绑定</a><div data-node="grant" hidden><p>电脑授权码</p><output class="ce-account-code" data-node="code"></output><p><a data-node="verification" target="_blank" rel="noopener noreferrer">打开电脑授权页面 ↗</a></p></div><button class="ce-account-primary" type="button" data-action="confirm" hidden>确认绑定这台电脑</button></div><p><a class="${desktop ? 'ce-account-secondary' : 'ce-account-primary'}" data-node="open" href="/studio" hidden>进入工作台 →</a></p><div class="ce-account-danger-zone" data-node="revoke-area" hidden><button class="ce-account-danger" type="button" data-action="revoke">撤销电脑连接</button></div></div></section>
       </div>
-      <${desktop ? 'details' : 'section'} class="ce-account-card ce-account-members" data-node="invitations" hidden>${desktop ? '<summary>成员管理</summary>' : ''}
+      <details class="ce-account-card ce-account-members" data-node="invitations" hidden><summary>成员管理</summary>
         <div class="ce-account-card-title"><span class="ce-account-media">${icon('members')}</span><h2 data-node="members-title">成员</h2><button type="button" data-action="invitation">邀请成员</button></div>
         <form class="ce-account-member-create" data-node="member-create" hidden>
           <h3>创建普通账号</h3><p>${desktop ? '账号和密码请私下交付本人。' : '创建后将账号和密码私下交给本人；不会授予管理员权限，也不会发送邮件。'}</p>
-          <fieldset data-node="member-create-fields"><div class="ce-account-member-fields"><label>用户名<input data-node="member-username" name="username" type="text" required minlength="3" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,63}" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>初始密码（至少 12 个字符）<input data-node="member-password" name="password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label></div><button class="ce-account-primary" type="submit" data-action="member-create">创建并开通账号</button></fieldset>
+          <fieldset data-node="member-create-fields"><div class="ce-account-member-fields"><label>用户名<input data-node="member-username" name="username" type="text" required minlength="3" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{2,63}" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>初始密码（至少 12 个字符）<input data-node="member-password" name="password" type="password" required minlength="12" maxlength="1024" autocomplete="new-password"></label></div><button class="ce-account-secondary" type="submit" data-action="member-create">创建并开通账号</button></fieldset>
           <p data-node="member-create-status" role="status" aria-live="polite"></p><button type="button" data-action="member-retry" hidden>重试开通账号</button>
         </form>
         <p data-node="invitation-result" hidden><output class="ce-account-code" data-node="invitation-code"></output><br>24 小时内有效，仅可使用一次。</p><p data-node="members-status" role="status" aria-live="polite"></p>
         <div class="ce-account-members-wrap" data-node="members-table" hidden><table class="ce-account-members-table"><thead><tr><th scope="col">成员</th><th scope="col">角色</th><th scope="col">成员状态</th><th scope="col">电脑</th><th scope="col">注册时间</th></tr></thead><tbody data-node="members-list"></tbody></table></div>
         <nav class="ce-account-pagination" data-node="members-pages" aria-label="成员分页" hidden><button type="button" data-action="members-previous" aria-label="上一页" title="上一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg></button><span data-node="members-page"></span><button type="button" data-action="members-next" aria-label="下一页" title="下一页"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg></button></nav>
-      </${desktop ? 'details' : 'section'}>
+      </details>
       </fieldset>
       <dialog class="ce-account-dialog" data-node="revoke-dialog" aria-label="撤销电脑连接"><h2>撤销电脑连接？</h2><p>这台电脑的远程连接将断开，不会删除本机项目。需要重新授权后才能恢复远程访问。</p><p data-node="revoke-error" class="ce-account-dialog-error" role="alert" tabindex="-1" hidden></p><div class="ce-account-dialog-actions"><button type="button" data-action="cancel-revoke" autofocus>取消</button><fieldset class="ce-account-refresh-controls" data-node="revoke-refresh-controls"><button class="ce-account-danger" type="button" data-action="confirm-revoke">确认撤销连接</button></fieldset></div></dialog>
     </section>`;
@@ -349,11 +350,12 @@
       if (bindingPortal) $('binding').href = bindingPortal; else $('binding').removeAttribute?.('href');
       onPortal?.(configured && typeof value.portal_url === 'string' ? value.portal_url : '');
       $('local-actions').hidden = !configured || configurationSaved;
+      $('device-body').hidden = (!configured || configurationSaved) && !deviceErrors[value.code];
       $('status').textContent = configurationSaved ? '服务配置已保存，请先结束正在运行的工作，再重新打开软件。' : value.runtime_restart_required ? '绑定配置已保存，重新打开软件后启用远程连接；正在运行的工作请先正常结束。' : '';
       $('local-help').textContent = value.state === 'awaiting_local_confirmation' ? '请核对账号 ' + (value.account?.name || value.account?.sub || '') + ' 后确认绑定。' : '';
       const state = presentState(value.state);
       setBadge($('device-state'), state, state === unknownPresentation ? '未连接' : state.label);
-      $('device-help').textContent = configured ? '' : configurationSaved ? '服务配置已保存，重新打开软件后连接电脑。' : '请先填写账号和设备服务地址，再连接这台电脑。';
+      $('device-help').textContent = '';
       $('device-error').textContent = deviceErrors[value.code] || '';
       action('authorize').disabled = !configured || value.state === 'authorizing';
       action('authorize').hidden = !configured || value.state === 'awaiting_local_confirmation' || !!bindingPortal;
@@ -374,12 +376,15 @@
       if (changed) { adminViewEpoch++; clearMembers(); clearInvitation(); }
       localIdentity = identity; localAccountConfigured = value.configured === true;
       localMayConfigure = !remote && (!localAccountConfigured || (value.service_configurable === true && value.state === 'signed_out' && device?.state === 'unbound'));
-      $('service-config').hidden = !localMayConfigure || configurationSaved;
+      if (!localMayConfigure || configurationSaved) editingServices = false;
+      showServiceFields();
       localAccountAuthorizing = value.state === 'authorizing';
       const disabled = value.membership === 'disabled';
       account = value.account || null; admin = value.admin === true && Boolean(account) && !disabled;
       $('account').textContent = account?.name || account?.sub || '';
-      setBadge($('membership'), !localAccountConfigured ? memberPresentation.unconfigured
+      $('account-title').textContent = !localAccountConfigured && !configurationSaved ? '配置远程访问' : '账号';
+      setBadge($('membership'), configurationSaved ? {...memberPresentation.unconfigured, label:'待重开'}
+        : !localAccountConfigured ? {...memberPresentation.unconfigured, label:'待配置'}
         : account ? presentMembership(value.membership) : localAccountAuthorizing ? memberPresentation.authorizing : memberPresentation.signedOut);
       $('local-account').hidden = !localAccountConfigured || configurationSaved;
       action('account-authorize').hidden = Boolean(account);
@@ -397,7 +402,17 @@
       $('account-error').textContent = value.code ? ({expired_token:'登录授权已过期，请重新登录。',access_denied:'登录授权已取消。',remote_network_unavailable:'账号服务暂时无法连接，请刷新重试。'})[value.code] || '账号登录已失效，请重新登录。' : '';
       // Computer enrollment remains an explicit, separate action.
       action('authorize').textContent = device?.state === 'authorizing' ? '授权中' : ['online','offline'].includes(device?.state) ? '重新连接电脑' : '连接这台电脑';
+      action('authorize').dataset.secondary = String(!account || value.membership !== 'active' || ['online','offline'].includes(device?.state));
+      action('account-authorize').dataset.secondary = String(!$('binding').hidden || device?.state === 'awaiting_local_confirmation' || !!device?.verification_uri || editingServices);
       if (admin && (changed || readMembers)) void loadMembers();
+    }
+    function showServiceFields() {
+      const canEdit = localMayConfigure && !configurationSaved;
+      const toggle = action('edit-services');
+      toggle.hidden = !canEdit || !localAccountConfigured;
+      toggle.setAttribute('aria-expanded', String(editingServices));
+      toggle.textContent = editingServices ? '收起服务地址' : '更改服务地址';
+      $('service-config').hidden = !canEdit || (localAccountConfigured && !editingServices);
     }
     async function refresh(readMembers = true, showFeedback = true) {
       if (disposed || (!remote && busy) || reading) return;
@@ -485,9 +500,16 @@
     on($('member-create'), 'submit', event => { event.preventDefault(); void writeMember(); });
     on(action('member-retry'), 'click', () => { if (activationSubject) void writeMember(activationSubject); });
     on($('activation'), 'submit', event => { event.preventDefault(); void mutate('activate', {invite: new FormData(event.currentTarget).get('invite')}); });
+    on(action('edit-services'), 'click', () => {
+      if (!localMayConfigure || !localAccountConfigured || configurationSaved || busy || reading) return;
+      editingServices = !editingServices;
+      showServiceFields();
+      action('account-authorize').dataset.secondary = String(editingServices);
+      if (editingServices) $('service-issuer').focus();
+    });
     on($('service-config'), 'submit', async event => {
       event.preventDefault();
-      if (remote || disposed || busy || reading || !csrf || !localMayConfigure || configurationSaved) return;
+      if (remote || disposed || busy || reading || !csrf || !localMayConfigure || configurationSaved || $('service-config').hidden) return;
       const issuer = $('service-issuer').value.trim(), hub_origin = $('service-hub').value.trim();
       if (!issuer || !hub_origin) { $('service-config-status').textContent = '请填写两个服务地址。'; return; }
       busy = true; action('configure').disabled = true;
@@ -495,11 +517,13 @@
         const result = await request('/api/desktop/account/configure', {issuer, hub_origin});
         if (!result || disposed) return;
         if (result.saved !== true || result.restart_required !== true) throw new Error('保存未确认，请重试。');
-        configurationSaved = true; $('service-config').hidden = true;
+        configurationSaved = true; editingServices = false; showServiceFields();
+        $('account-title').textContent = '账号'; $('membership').textContent = '待重开';
+        $('device-body').hidden = true;
         $('local-account').hidden = true; $('local-actions').hidden = true;
         $('service-issuer').value = ''; $('service-hub').value = '';
         $('status').textContent = '服务配置已保存，请先结束正在运行的工作，再重新打开软件。';
-        $('device-help').textContent = '服务配置已保存，重新打开软件后连接电脑。';
+        $('device-help').textContent = '';
       } catch (failure) { if (!disposed && failure.name !== 'AbortError') $('service-config-status').textContent = '保存失败，请核对地址及已有连接后重试。'; }
       finally { if (!disposed) { busy = false; action('configure').disabled = false; } }
     });

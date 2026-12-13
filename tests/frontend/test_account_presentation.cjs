@@ -46,7 +46,11 @@ test('staggerDelay steps by 55ms, caps at the eighth row and ignores invalid ind
 test('the stylesheet respects reduced motion and keeps type and touch targets at the accessible floor', () => {
   assert.match(css, /@media \(prefers-reduced-motion: ?reduce\)/);
   assert.match(css, /@media \(prefers-reduced-motion:no-preference\)[^{]*\{[^@]*ce-account-pulse[^@]*ce-account-enter/);
-  assert.match(css, /@media \(pointer:coarse\),\(max-width:760px\).*min-height:44px;min-width:44px/);
+  for (const query of ['(pointer:coarse)', '(max-width:760px)']) {
+    const block = css.split('@media ' + query + ' {')[1]?.split('\n}')[0];
+    assert.ok(block, query);
+    assert.match(block, /\.ce-account :is\(input,button,a\[href\],summary\)[^{]*\{\s*min-height:\s*44px;\s*min-width:\s*44px;/);
+  }
   const sizes = [...css.matchAll(/font-size: ?(\d+(?:\.\d+)?)px/g)].map(match => Number(match[1]));
   assert.ok(sizes.length > 5);
   assert.ok(Math.min(...sizes) >= 13, 'no text below 13px');

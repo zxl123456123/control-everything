@@ -1,13 +1,12 @@
 import type { ReactNode } from 'react'
-import { View } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { ChevronRight } from 'lucide-react-native'
 import { PressableScale } from '../motion/PressableScale'
 import { useCeTheme } from '../theme/theme'
-import { ceRadii, ceSpace, withAlpha } from '../theme/tokens'
-import { GlassLayer, glassBox } from './Glass'
+import { ceSpace } from '../theme/tokens'
 import { CeText } from './CeText'
 
-/** Tappable row: icon tile, title, one-line hint, chevron. 64 high, so well past the 44 target. */
+/** A full-width touch target with a quiet separator and a single directional cue. */
 export function NavRow({
   icon,
   title,
@@ -23,7 +22,7 @@ export function NavRow({
   disabled?: boolean
   testID?: string
 }) {
-  const { c, scheme } = useCeTheme()
+  const { c } = useCeTheme()
   return (
     <PressableScale
       testID={testID}
@@ -32,24 +31,21 @@ export function NavRow({
       disabled={disabled}
       onPress={onPress}
       style={{
-        minHeight: 64,
+        minHeight: 56,
         flexDirection: 'row',
         alignItems: 'center',
         gap: ceSpace.md,
-        padding: ceSpace.md,
-        ...glassBox(c, scheme, ceRadii.card),
+        paddingHorizontal: ceSpace.sm,
+        paddingVertical: ceSpace.sm,
+        borderBottomWidth: StyleSheet.hairlineWidth,
+        borderBottomColor: c.line,
         opacity: disabled ? 0.5 : 1
       }}
     >
-      <GlassLayer radius={ceRadii.card} />
       <View
         style={{
-          width: 44,
-          height: 44,
-          borderRadius: ceRadii.button,
-          backgroundColor: withAlpha(c.accent, scheme === 'dark' ? 0.2 : 0.1),
-          borderWidth: 1,
-          borderColor: withAlpha(c.accent, 0.28),
+          width: 28,
+          height: 28,
           alignItems: 'center',
           justifyContent: 'center'
         }}

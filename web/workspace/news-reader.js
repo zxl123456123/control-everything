@@ -60,9 +60,30 @@
   const canPoll = () => active && !destroyed && !suspended && !document.hidden && window.CERemoteContext?.active !== false;
   let settings = null, settingsTimer = null, settingsReading = false, statusKey = '';
   const settingsUI = window.NewsSettings?.mount(root, {request:readerFetch, onSettings:acceptSettings});
+  function showFilters(open) {
+    $('news-filter-toggle').setAttribute('aria-expanded', String(open));
+    $('news-filters').hidden = !open;
+  }
+  listen($('news-filter-toggle'), 'click', () => showFilters($('news-filters').hidden));
+  listen($('news-filters'), 'keydown', event => {
+    if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
+      showFilters(false);
+      $('news-filter-toggle').focus();
+    }
+  });
+  function showUpdateStatus(text, attention) {
+    $('schedule-status').textContent = text;
+    $('news-update-warning').hidden = !attention;
+    $('news-filter-toggle').title = attention ? text : '筛选与管理';
+    if (attention) $('news-filter-toggle').setAttribute('aria-description', text);
+    else $('news-filter-toggle').removeAttribute('aria-description');
+  }
   function acceptSettings(value) {
     settings = value.settings;
-    $('schedule-status').textContent = window.NewsSettings.runtimeText(value.runtime, settings);
+    const runtime = value.runtime;
+    const attention = !runtime || ['blocked', 'owner_elsewhere'].includes(runtime.owner) || runtime.state === 'blocked' ||
+      (settings.schedule.enabled && ['failed', 'partial', 'interrupted'].includes(runtime.result));
+    showUpdateStatus(window.NewsSettings.runtimeText(runtime, settings), attention);
     if (value.reader_id && !storeKey) restoreStorage(value.reader_id);
     if (canPoll()) { renderFilters(); render(); }
   }
@@ -73,6 +94,10 @@
       for (const [value,title] of [['', id === 'source-filter' ? '全部来源' : '全部分组'], ...values]) { const option=make('option','',title); option.value=value; select.append(option); }
       select.value=settings.view[key] || '';
     }
+    const count = Number(Boolean(settings.view.source_id)) + Number(Boolean(settings.view.group));
+    $('news-filter-count').hidden = count === 0;
+    $('news-filter-count').textContent = String(count);
+    $('news-filter-toggle').setAttribute('aria-label', count ? `筛选与管理，已启用 ${count} 个筛选` : '筛选与管理');
   }
   async function readSettings() {
     if (!settingsUI || !canPoll() || settingsReading) return;
@@ -84,7 +109,7 @@
       const key=JSON.stringify([value.settings.revision,value.runtime?.run_id,value.runtime?.state,value.runtime?.result]);
       settingsUI.setSnapshot(value);
       if(statusKey && statusKey!==key) { if(feedReading) feedQueued=true; else void readFeeds(); } statusKey=key;
-    } catch(error) { if(!destroyed) $('schedule-status').textContent=error.message; }
+    } catch(error) { if(!destroyed) showUpdateStatus(error.message, true); }
     finally { settingsReading=false; if(canPoll()) settingsTimer=setTimeout(readSettings,15000); }
   }
   listen($('source-settings'), 'click', () => { if(settings) settingsUI?.open(); else void readSettings().then(()=>{if(canPoll())settingsUI?.open();}); });
@@ -163,6 +188,7 @@
   function setReadingView(view) {
     if (readingView === 'list' && view === 'article') listScroll = $('title-list').scrollTop;
     readingView = view; $('animation-stage').dataset.readingView = view;
+    if (view === 'article') showFilters(false);
     $('reader').inert = view !== 'article';
     $('directory-title').textContent = view === 'list' ? $('date-range').value === 'all' ? '全部新闻' : '今日新闻' : '标题目录';
     setDirectory(view === 'article' && !matchMedia('(max-width:720px)').matches && desktopDirectoryOpen); syncHomeLayout();
@@ -780,6 +806,7 @@
     collecting = active; researchBusy = active; engine?.setCollecting?.(active);
     researchEngine?.setCollecting(active);
     $('refresh-label').textContent = active ? '查看采集进度' : '采集新闻'; $('refresh').dataset.running = String(active);
+    $('refresh').title = $('refresh-label').textContent;
     $('research-panel').dataset.running = String(active);
     $('research-start').disabled = active; $('research-start').textContent = active ? '采集中…' : '开始采集';
     $('research-query').disabled = active; root.querySelectorAll('[data-topic]').forEach(button => { button.disabled = active; });
@@ -1046,6 +1073,18 @@
     narrowLayout = mobile;
     if (mobile) { if (home.parentElement !== $('reader')) $('reader').insertBefore(home, root.querySelector('.reader-footer')); }
     else { if (home.parentElement !== $('directory')) $('directory').append(home); }
+    const collectSlot = root.querySelector(mobile ? '.reader-nav' : '.actions');
+    if ($('refresh').parentElement !== collectSlot) collectSlot.append($('refresh'));
+    const compactSections = matchMedia('(max-width:560px)').matches;
+    const management = $('section-management');
+    const slot = compactSections ? $('section-management-slot') : root.querySelector('.section-bar');
+    if (management.parentElement !== slot) {
+      const focused = root.getRootNode?.().activeElement || document.activeElement;
+      const restore = focused && management.contains(focused);
+      if (compactSections && management.querySelector('[aria-expanded="true"]')) showFilters(true);
+      slot.append(management);
+      if (restore) (compactSections && $('news-filters').hidden ? $('news-filter-toggle') : focused).focus();
+    }
     $('directory').inert = mobile && $('animation-stage').dataset.directory !== 'open';
   }
   let scrollFrame = 0;

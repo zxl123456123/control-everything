@@ -57,13 +57,23 @@ main{padding-inline:24px;gap:24px}
 #integration-notice{grid-column:1/-1;margin:0}
 .panel{padding:24px;border-radius:16px}
 .header-actions{display:flex;align-items:center;gap:16px;min-width:0}
-button{font-size:14px;line-height:22px;font-weight:500;min-height:40px;border-radius:12px;border-color:var(--ce-input-border,#858585);white-space:normal}
+button{font-size:14px;line-height:22px;font-weight:500;min-height:40px;border-radius:8px;border-color:var(--ce-input-border,#858585);white-space:normal}
 button:hover:enabled{background:var(--ce-hover);color:var(--text)}
 .primary:hover:enabled{background:var(--ce-primary);color:var(--ce-on-primary)}
 #sessions-theme{width:40px;min-width:40px;height:40px;padding:8px;display:grid;place-items:center}
 #sessions-theme svg{width:20px;height:20px}
 .theme-error{max-width:1100px;margin:0 auto 16px;padding-inline:24px;color:var(--ce-red,#ad2424);font-size:14px;line-height:22px;overflow-wrap:anywhere}
-body :focus-visible{outline:2px solid var(--ce-ring,#626262);outline-offset:3px}
+body :is(button,summary,a):focus-visible { outline:2px solid var(--ce-ring,#626262); outline-offset:-2px; box-shadow:none; }
+.session-list,.session-group { gap:0; }
+.session-group-heading { padding:8px 0; }
+button.session { border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; padding:12px 10px; }
+.session-list .session[aria-pressed=true] { background:var(--ce-hover); }
+.session-list .session:hover { background:var(--ce-soft); }
+.message { border:0; border-top:1px solid var(--line); border-radius:0; padding:14px 0; }
+@media (prefers-reduced-motion:no-preference) {
+  :is(button,summary) { transition:background-color 140ms, transform 170ms cubic-bezier(.2,.8,.25,1); }
+  :is(button:not(:disabled),summary):active { transform:translateY(1px); transition-duration:65ms; }
+}
 .evidence-panel{margin:0}
 summary{min-height:40px;padding:8px 0;cursor:pointer;font-size:14px;line-height:22px}
 .evidence-panel>summary{font-size:18px;line-height:26px;font-weight:600}
@@ -73,7 +83,7 @@ summary{min-height:40px;padding:8px 0;cursor:pointer;font-size:14px;line-height:
 .facts dt,.facts dd,.small{font-size:14px;line-height:22px}
 .session-title{font-size:15px;line-height:24px}
 .badge{font-size:13px;line-height:20px}
-.facts div,#codex-detail,.message{background:var(--ce-soft);border-color:var(--line)}
+.facts div,#codex-detail{background:var(--ce-soft);border-color:var(--line)}.message{background:transparent}
 .session[aria-pressed=true]{background:var(--ce-hover);border-color:var(--ce-ring)}
 .mapping-links a{display:inline-flex;align-items:center;min-height:40px}
 .notice:not(:empty){background:var(--ce-soft);border-color:var(--line)}
