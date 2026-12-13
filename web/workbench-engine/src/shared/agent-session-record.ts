@@ -1,5 +1,10 @@
 import { isAgentSessionRewindRecord, type AgentSessionRewindRecord } from './agent-session-rewind'
 import { isAgentSessionLaunchArgs } from './agent-session-launch-args'
+import type { AgentChatHandoffState } from './agent-chat-handoff'
+import {
+  isAgentChatPermissionMode,
+  type AgentChatPermissionMode
+} from './agent-chat-permission-mode'
 import { isAgentSessionConversationName } from './agent-session-conversation-name'
 import {
   isPersistedAgentSessionHandoffStage,
@@ -156,6 +161,10 @@ export type AgentSessionRecord = {
   options?: Record<string, string>
   /** The permission mode the user chose; Orca's, so a provider's options answer never replaces it. */
   permissionMode?: string
+  /** One outgoing segment link. The host freezes its create intent before touching the target. */
+  chatHandoff?: StoredAgentChatHandoff
+  /** For a target segment, the source that holds its immutable opening-message receipt. */
+  chatHandoffSourceId?: string
   rewind?: AgentSessionRewindRecord
   conversationCommand?: AgentSessionConversationCommandRecord
   /** The name Orca gave this conversation, so a later acquisition need not name it again. */
@@ -185,6 +194,47 @@ const SESSION_ID_PATTERN = /^[A-Za-z0-9_-]{8,128}$/
 
 function isBoundedString(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= max
+}
+
+export type StoredAgentChatHandoff = Exclude<AgentChatHandoffState, { state: 'none' }> & {
+  callerKey: string
+  expectedRuntimeFence: number
+  sourceClearId?: string
+  frozen?: {
+    worktree: string
+    permissionMode: AgentChatPermissionMode
+    prompt: string
+    createId: string
+    firstMessageId: string
+  }
+}
+
+function isStoredAgentChatHandoff(value: unknown): value is StoredAgentChatHandoff {
+  if (!value || typeof value !== 'object') return false
+  const row = value as Partial<StoredAgentChatHandoff>
+  const id = (v: unknown): boolean => typeof v === 'string' && /^\d{13}-[a-f0-9]{32}$/.test(v)
+  const frozen = row.frozen
+  return (
+    (row.state === 'waiting' || row.state === 'failed' || row.state === 'delivered') &&
+    id(row.operationId) &&
+    isStructuredAgentId(row.targetAgent) &&
+    isAgentSessionId(row.targetSessionId) &&
+    row.targetSessionId.startsWith(row.targetAgent + '_') &&
+    isBoundedString(row.callerKey, 4096) &&
+    (row.sourceClearId === undefined || isBoundedString(row.sourceClearId, MAX_ID_LENGTH)) &&
+    isBoundedString(row.text, 256 * 1024) &&
+    Number.isSafeInteger(row.expectedRuntimeFence) &&
+    (row.expectedRuntimeFence ?? 0) > 0 &&
+    (row.reason === undefined || isBoundedString(row.reason, 2048)) &&
+    (frozen === undefined ||
+      (frozen !== null &&
+        typeof frozen === 'object' &&
+        id(frozen.createId) &&
+        id(frozen.firstMessageId) &&
+        isAgentChatPermissionMode(frozen.permissionMode) &&
+        isBoundedString(frozen.worktree, MAX_PATH_LENGTH + 3) &&
+        isBoundedString(frozen.prompt, 256 * 1024)))
+  )
 }
 
 export function isAgentSessionId(value: unknown): value is string {
@@ -349,6 +399,8 @@ export function isPersistedAgentSessionRecord(
     (record.options === undefined || isAgentSessionOptions(record.options)) &&
     (record.permissionMode === undefined ||
       isBoundedString(record.permissionMode, MAX_ID_LENGTH)) &&
+    (record.chatHandoff === undefined || isStoredAgentChatHandoff(record.chatHandoff)) &&
+    (record.chatHandoffSourceId === undefined || isAgentSessionId(record.chatHandoffSourceId)) &&
     (record.rewind === undefined || isAgentSessionRewindRecord(record.rewind)) &&
     (record.providerContextBoundary === undefined ||
       isAgentSessionProviderContextBoundary(record.providerContextBoundary)) &&

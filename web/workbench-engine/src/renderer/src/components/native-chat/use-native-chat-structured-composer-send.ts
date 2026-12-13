@@ -71,7 +71,9 @@ export function useNativeChatStructuredComposerSend({
       if (!structuredTransport || attachments.some((attachment) => attachment.pending)) {
         return
       }
-      const hostCommand = isNativeChatStructuredHostCommand(text, agent, structuredTransport)
+      const hostCommand =
+        !structuredTransport.sendHandoff &&
+        isNativeChatStructuredHostCommand(text, agent, structuredTransport)
       // A held host takes no turn, and its notice says why; an option command only changes what
       // the next turn runs with.
       if (
@@ -111,7 +113,9 @@ export function useNativeChatStructuredComposerSend({
           if (!accepted) {
             return
           }
-          completeNativeChatStructuredUserAction(agent, structuredTransport, revealsTranscript)
+          if (!structuredTransport.sendHandoff) {
+            completeNativeChatStructuredUserAction(agent, structuredTransport, revealsTranscript)
+          }
           // Why: the send settles after a round trip, while this or another composer of the same
           // conversation may have changed the draft; only what was sent leaves it.
           const left = nativeChatComposerDraftLeftAfterSend(

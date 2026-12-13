@@ -62,6 +62,17 @@ export const WORK_METHODS = [
   { method: 'agentSession.ensure', params: attachParams() },
   { method: 'agentSession.send', params: sendParams() },
   {
+    method: 'agentSession.handoff',
+    params: {
+      sessionId: SESSION,
+      operationId: '1700000000000-00000000000000000000000000000001',
+      targetAgent: 'claude',
+      text: 'Review the last change.',
+      expectedRuntimeFence: 1
+    }
+  },
+  { method: 'agentSession.handoffState', params: { sessionId: SESSION } },
+  {
     method: 'agentSession.queuedMessageSend',
     params: { envelope: envelope(), messageId: 'queued-1' }
   },

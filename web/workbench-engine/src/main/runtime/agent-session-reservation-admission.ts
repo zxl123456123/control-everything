@@ -52,6 +52,8 @@ import { agentSessionRecordIdentityFields } from './agent-session-record-foundin
 import { agentSessionAccountHomesEqual } from '../../shared/agent-session-account-home'
 
 export type AgentSessionReserveRequest = {
+  /** This conversation is displayed inside its source chat's tab. */
+  embeddedHandoff?: string
   /** Host-resolved floating directory committed with the first owner reservation. */
   launchDirectory?: string
   sessionId: string

@@ -209,6 +209,8 @@ describe('mobile RPC allowlist', () => {
       'agentSession.ensure',
       'agentSession.reveal',
       'agentSession.send',
+      'agentSession.handoff',
+      'agentSession.handoffState',
       'agentSession.cancel',
       'agentSession.queuedMessageSend',
       'agentSession.queuedMessageDelete',

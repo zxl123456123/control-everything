@@ -46,10 +46,16 @@ import { withNativeChatCutTurnNotices } from '../../../../shared/native-chat-cut
 import { useNativeChatContextClearFloor } from './use-native-chat-context-clear-floor'
 import { useStructuredAgentSessionRewind } from './use-structured-agent-session-rewind'
 import type { NativeChatRewindHost } from './use-native-chat-rewind'
+import {
+  chatHandoffTranscript,
+  chatHandoffOutline,
+  type ChatHandoffFirstMessage
+} from './chat-handoff-transcript'
 
 export type { StructuredPromptItem } from './structured-agent-session-message-projection'
 
 export function useStructuredAgentSession(args: {
+  firstMessage?: ChatHandoffFirstMessage
   sessionId: string
   target: RuntimeClientTarget
   agent: AgentType
@@ -224,8 +230,15 @@ export function useStructuredAgentSession(args: {
   // What the transcript reads: the journal since the latest /clear, plus the one notice a cut turn
   // with no row gets.
   const transcriptItems = useMemo(
-    () => withNativeChatCutTurnNotices(contextClear.rows, { agentName }),
-    [agentName, contextClear.rows]
+    () =>
+      withNativeChatCutTurnNotices(chatHandoffTranscript(contextClear.rows, args.firstMessage), {
+        agentName
+      }),
+    [agentName, contextClear.rows, args.firstMessage]
+  )
+  const visibleRailOutline = useMemo(
+    () => chatHandoffOutline(railOutline, args.firstMessage),
+    [railOutline, args.firstMessage]
   )
   const messages = useStructuredAgentSessionMessages(
     transcriptItems,
@@ -252,6 +265,7 @@ export function useStructuredAgentSession(args: {
   })
   return {
     epoch: state.epoch,
+    runtimeFence: transportState.fence,
     /** Whether a live `/clear` is fading the old transcript out, and how many this view drew. */
     contextClear,
     /** The transcript has caught up with the host since this pane last started reading. */
@@ -285,7 +299,7 @@ export function useStructuredAgentSession(args: {
     /** The refusal the failed read met, while `status` is `error`. */
     readRefusal: transportEnabled ? state.readRefusal : undefined,
     hasOlder: transportEnabled && state.hasOlder,
-    railOutline: transportEnabled ? railOutline : null,
+    railOutline: transportEnabled ? visibleRailOutline : null,
     loadingOlder: transportEnabled && loadingOlder,
     olderHistoryGeneration,
     loadOlder,

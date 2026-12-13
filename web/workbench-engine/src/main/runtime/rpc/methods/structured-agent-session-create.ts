@@ -44,6 +44,8 @@ export type PreparedStructuredAgentSessionCreate = {
   tab: { workspaceId: string; agent: StructuredAgentId } | null
   /** Absent for older clients and provider-dependent in-process callers. */
   atRest?: { firstMessage?: StructuredAgentSessionFirstMessage }
+  /** A handoff uses its source tab even after restarting the workbench. */
+  embeddedHandoff?: string
 }
 
 /** New creates keep the immutable client intent in the ledger; legacy creates keep attach identity. */
@@ -204,6 +206,7 @@ export async function commitStructuredAgentSessionCreate(args: {
   if (prepared.atRest) {
     return prepared.host.create(args.caller, prepared.attachParams, {
       ...prepared.atRest,
+      ...(prepared.embeddedHandoff ? { embeddedHandoff: prepared.embeddedHandoff } : {}),
       ...(prepared.catalogModels ? { catalogModels: prepared.catalogModels } : {}),
       ...(prepared.hostLaunchDirectory
         ? { hostLaunchDirectory: prepared.hostLaunchDirectory }

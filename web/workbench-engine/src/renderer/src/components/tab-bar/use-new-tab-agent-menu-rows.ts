@@ -97,7 +97,7 @@ export function useNewTabAgentMenuRows(
   target: string | AgentMenuRowsTarget,
   open: boolean,
   detectionTarget: AgentDetectionTarget | undefined,
-  mode?: 'project'
+  mode?: 'project' | 'handoff'
 ): NewTabAgentMenuModel {
   return useAgentMenuObservation(target, open, detectionTarget, mode).model
 }
@@ -106,7 +106,7 @@ export function useAgentMenuObservation(
   target: string | AgentMenuRowsTarget | null,
   open: boolean,
   detectionTarget: AgentDetectionTarget | undefined,
-  mode?: 'project'
+  mode?: 'project' | 'handoff'
 ) {
   const worktreeId = typeof target === 'string' ? target : target?.workspace.worktreeId
   const launchCwd = typeof target === 'string' ? undefined : target?.launchCwd
@@ -138,7 +138,8 @@ export function useAgentMenuObservation(
     typeof target === 'string'
       ? { kind: workspaceKindForWorktreeId(target), worktreeId: target }
       : (target?.workspace ?? { kind: 'floating' as const })
-  const projectMenu = mode === 'project' && workspace.kind !== 'floating'
+  const existingChat = mode === 'handoff' && workspace.kind !== 'floating'
+  const projectMenu = (mode === 'project' || existingChat) && workspace.kind !== 'floating'
   const facts = useAppStore(
     useShallow((state) => {
       const input = buildAgentLaunchRouteInput(state, { agent: 'claude', workspace })
@@ -179,7 +180,8 @@ export function useAgentMenuObservation(
   const state = useAppStore.getState()
   const input = buildAgentLaunchRouteInput(state, { agent: 'claude', workspace })
   const chatEnabled = isNativeChatEnabled(settings)
-  const plain = !chatEnabled || hostChatAnswer(input) === 'no-chats'
+  const plain =
+    (!existingChat && !chatEnabled) || hostChatAnswer(input, existingChat) === 'no-chats'
   const local = facts.executionHostId === LOCAL_EXECUTION_HOST_ID
   // Why a branch: a host publishing availability answers every agent from its one health snapshot;
   // an older host shows this client's facts, and the click's admission states the host's refusal.
@@ -282,7 +284,10 @@ export function useAgentMenuObservation(
       workspace,
       ...(launchCwd ? { tuiCustomization: { cwd: launchCwd } } : {})
     })
-    const preliminary = hostChatAnswer(roster ? { ...route, hostStructuredAgents: roster } : route)
+    const preliminary = hostChatAnswer(
+      roster ? { ...route, hostStructuredAgents: roster } : route,
+      existingChat
+    )
     const verdict =
       availability?.state === 'received' ? availability.byAgent.get(agent)?.state : undefined
     if (projectMenu && published && preliminary === 'yes' && (!roster || verdict === 'unknown')) {
@@ -298,6 +303,7 @@ export function useAgentMenuObservation(
     ? undefined
     : parseExecutionHostId(facts.executionHostId)?.id
   const rows = buildNewTabAgentMenuRows({
+    existingChat,
     settings: hostSettings
       ? { ...settings, disabledTuiAgents: hostSettings.disabledTuiAgents }
       : settings,
