@@ -915,6 +915,12 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-members [data-node="notice"]{margin:0;padding:10px 14px;background:var(--ce-soft);color:var(--ce-sub);border-radius:8px}
 #ce-studio .ce-members [data-node="notice"][data-tone="error"]{color:var(--ce-red);background:var(--ce-red-bg)}
 #ce-studio .ce-members [data-node="notice"][data-tone="success"]{color:var(--ce-green);background:var(--ce-green-bg)}
+#ce-studio .ce-mem-toolbar,#ce-studio .ce-mem-control>div,#ce-studio .ce-mem-detail li{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#ce-studio .ce-mem-toolbar .ce-search{flex:1 1 210px;min-width:0;order:0}
+#ce-studio .ce-mem-toolbar small,#ce-studio .ce-mem-detail small{display:block;flex-basis:100%;color:var(--ce-sub);font-size:13px}
+#ce-studio .ce-mem-detail td{background:var(--ce-soft)}
+#ce-studio .ce-mem-detail ul{list-style:none;padding:0;margin:0}
+#ce-studio .ce-mem-detail li{justify-content:space-between;margin-top:10px}
 #ce-studio .ce-members table{width:100%;border-collapse:separate;border-spacing:0;table-layout:fixed;border:1px solid var(--ce-line);border-radius:12px;background:var(--ce-panel);overflow:hidden}
 #ce-studio .ce-members td,#ce-studio .ce-members th{padding:12px 16px;text-align:start;overflow-wrap:anywhere;font-size:14px;vertical-align:middle}
 #ce-studio .ce-members thead th{color:var(--ce-sub);background:var(--ce-soft);font-weight:500}
@@ -933,7 +939,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
  #ce-studio .ce-members tbody tr+tr>*{border:0}
  #ce-studio .ce-members tbody th,#ce-studio .ce-members td{display:block;padding:4px 0}
  #ce-studio .ce-members td[data-label]::before{content:attr(data-label);display:inline-block;margin-inline-end:10px;color:var(--ce-sub)}
- #ce-studio .ce-members .ce-mem-control:empty{display:none}
- #ce-studio .ce-members .ce-button{min-height:44px}
+ #ce-studio .ce-mem-toolbar .ce-search{flex-basis:100%}
+ #ce-studio .ce-members :is(.ce-button,.ce-segment button,.ce-search){min-height:44px}
  #ce-studio .ce-mem-pager{flex-wrap:wrap;justify-content:space-between}
 }
