@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Columns2, Send } from 'lucide-react'
+import { ArrowUpRight, Check, Columns2, History } from 'lucide-react'
 import { z } from 'zod'
 import { readPlatformTaskBrief } from './platform-agent-launch'
 import { contextFetch, remoteContext } from './remote-context'
+import { CandidateFeedback, FeedbackDrafts } from './CandidateFeedback'
 import { postWorkflow } from './workflow-request'
 
 const slots = ['A', 'B'] as const
@@ -26,7 +27,6 @@ type Agent = z.infer<typeof agentSchema>
 type Comparison = z.infer<typeof comparisonSchema>
 type Direction = { agent: Agent; direction: string }
 type CreateRequest = { A: Direction; B: Direction; expected_revision: number; brief_revision: number; client_token: string }
-type FeedbackRequest = { slot: Slot; expected_version: number; text: string; client_token: string }
 const agentName = { codex: 'Codex', claude: 'Claude Code' }
 const runState = { pending: '待启动', starting: '正在启动', running: '已启动', failed: '启动失败', unknown: '启动结果待核实' }
 const details: Record<string, string> = {
@@ -149,7 +149,7 @@ function CandidatePanel({ row, taskId, baseline, chosen, onChoose, selecting, on
   const status = details[row.detail] || runState[state]
   return <article aria-label={'方案 ' + slot} className="candidate-panel" data-chosen={chosen}>
     <header><span className="candidate-letter">{slot}</span><span>{agentName[row.agent]}</span>
-      <span className="candidate-status" data-state={state}><i aria-hidden="true" />{status}</span></header>
+      <span className="candidate-status" data-state={state} data-activity={row.detail}><i aria-hidden="true" />{status}</span></header>
     <h4>{short.length > 48 ? short.slice(0, 47) + '…' : short}</h4>
     <div className="candidate-actions">
       {state === 'running' && (preview === 'ready' || preview === 'external'
@@ -169,49 +169,13 @@ function CandidatePanel({ row, taskId, baseline, chosen, onChoose, selecting, on
   </article>
 }
 
-function FeedbackForm({ path, taskId, slot, version, canSend, reason, refresh }: {
-  path: string; taskId: string; slot: Slot; version: number; canSend: boolean; reason: string; refresh: () => void
-}): React.JSX.Element {
-  const [text, setText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
-  const pending = useRef<FeedbackRequest | null>(null)
-  async function send(): Promise<void> {
-    if (busy || !text.trim() || (!pending.current && !canSend)) return
-    const body = pending.current ?? { slot, expected_version: version, text: text.trim(), client_token: crypto.randomUUID() }
-    pending.current = body
-    setBusy(true)
-    setMessage('')
-    try {
-      await write(path + '/feedback', body, taskId, 45000)
-      pending.current = null
-      setText('')
-    } catch (error) {
-      if (error instanceof WriteRefused) pending.current = null
-      setMessage(error instanceof WriteRefused ? error.message : '送达结果待核实，可重试同一请求。')
-    } finally {
-      refresh()
-      setBusy(false)
-    }
-  }
-  if (!canSend && !pending.current && !busy) return <div className="candidate-feedback"><h4>已选方案 {slot}</h4>
-    <p role="status">{reason}。会话可接收时，可在这里继续追改。</p></div>
-  return <form className="candidate-feedback" onSubmit={(event) => { event.preventDefault(); void send() }}>
-    <label className="font-medium">{'下一条意见将发送给方案 ' + slot}
-      <textarea className={fieldClass} aria-label={'给方案 ' + slot + ' 提修改意见'} placeholder="希望这版如何调整？" rows={2} maxLength={10000} required value={text} disabled={busy || Boolean(pending.current)}
-        onChange={(event) => setText(event.target.value)} />
-    </label>
-    <button className="candidate-send" type="submit" disabled={busy || !text.trim() || (!canSend && !pending.current)}><Send size={14} />
-      {busy ? '正在发送…' : pending.current ? '重试原发送请求' : '发送给方案 ' + slot}
-    </button>
-    {!canSend && <p className="text-sm text-muted-foreground">此方案的会话暂不可接收意见。</p>}
-    {message && <p role="status">{message}</p>}
-  </form>
-}
-
-export default function TaskCandidateComparison({ taskId, projectId, onComparison }: {
+export default function TaskCandidateComparison({ taskId, projectId, onComparison, feedbackDrafts, secondary, onUnauthorized }: {
   taskId: string; projectId: string; onComparison?: (id: string) => void
+  feedbackDrafts?: FeedbackDrafts; secondary?: boolean; onUnauthorized?: () => void
 }): React.JSX.Element {
+  const [localDrafts] = useState(() => new FeedbackDrafts())
+  const [comparing, setComparing] = useState(false)
+  const [revealed, setRevealed] = useState(false)
   const path = '/api/workspace/tasks/' + encodeURIComponent(taskId) + '/candidates'
   const [comparison, setComparison] = useState<Comparison | null>()
   const [readError, setReadError] = useState(false)
@@ -230,6 +194,7 @@ export default function TaskCandidateComparison({ taskId, projectId, onCompariso
         credentials: 'same-origin', headers: { 'X-Session-Client': 'panel' },
         signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
       })
+      if (response.status === 401 || response.status === 403) onUnauthorized?.()
       if (!response.ok) throw new Error()
       const result = resultSchema.parse(await response.json())
       if (result.task_id !== taskId) throw new Error()
@@ -241,7 +206,7 @@ export default function TaskCandidateComparison({ taskId, projectId, onCompariso
     } catch {
       if (!signal.aborted && ticket === generation.current) setReadError(true)
     }
-  }, [path, taskId, onComparison])
+  }, [path, taskId, onComparison, onUnauthorized])
 
   useEffect(() => {
     const active = new AbortController()
@@ -272,6 +237,7 @@ export default function TaskCandidateComparison({ taskId, projectId, onCompariso
     setActionError('')
     try {
       await write(path + '/selection', { slot, expected_version: comparison.version }, taskId)
+      setComparing(false)
     } catch (error) {
       setActionError(error instanceof WriteRefused ? error.message : '选择结果待核实，请查看当前偏好。')
     } finally {
@@ -283,29 +249,56 @@ export default function TaskCandidateComparison({ taskId, projectId, onCompariso
     {readError ? '无法读取事项方案。' : '正在读取事项方案…'} {readError && <button className={quietClass} onClick={() => void refresh()}>重试</button>}
   </p>
   const selected = comparison?.candidates.find((row) => row.slot === comparison.selected)
+  const latest = comparison?.feedback.filter((entry) => entry.slot === selected?.slot).at(-1)
+  const collapsed = Boolean(secondary && !revealed)
+  const compact = Boolean(selected && !comparing)
+  const name = (row: Comparison['candidates'][number]) => {
+    const first = row.direction.trim().split(/[。！？\n：]/u)[0]?.replace(/^本候选是(?=.)/u, '') || row.direction
+    return first.length > 48 ? first.slice(0, 47) + '…' : first
+  }
+  const summary = selected ? '已选 ' + selected.slot + ' · ' + name(selected) : '方案对比'
   return <section aria-label="事项方案" className={comparison ? 'candidate-comparison' : 'grid gap-3'}>
     {readError && <p role="status">刷新失败，显示上次读取的方案。</p>}
     {!comparison ? <CreateComparison taskId={taskId} projectId={projectId} path={path} onCreated={() => {
       void refresh()
       for (const slot of slots) void start(slot)
     }} /> : <>
-      <header className="candidate-heading"><Columns2 size={18} aria-hidden="true" /><h3>方案对比</h3></header>
-      <div className="candidate-pair">{comparison.candidates.map(row =>
-        <CandidatePanel key={row.slot} row={row} taskId={taskId} baseline={comparison.baseline}
-          chosen={comparison.selected === row.slot} onChoose={() => void choose(row.slot)}
-          selecting={selecting || readError} onStart={() => void start(row.slot)} starting={startStatus[row.slot]} />
-      )}</div>
-      {actionError && <p role="status">{actionError}</p>}
-      {selected && <FeedbackForm key={selected.slot} path={path} taskId={taskId} slot={selected.slot}
-        version={comparison.version} canSend={selected.can_send && !readError && !selecting}
-        reason={readError ? '暂时无法读取会话' : details[selected.detail] || runState[selected.state]} refresh={() => void refresh()} />}
-      {comparison.feedback.length > 0 && <div className="grid gap-2">
-        <h4 className="font-medium">修改意见</h4>
-        <ul className="grid gap-2">{comparison.feedback.map((row) => <li key={row.request_id} className="break-words text-sm">
-          <span className="font-medium">{'方案 ' + row.slot + ' · ' + (receipts[row.state] ?? '送达待核实')}</span>
-          <p className="whitespace-pre-wrap">{row.text}</p>
-        </li>)}</ul>
-      </div>}
+      <header className="candidate-heading workflow-row">
+        <h3>{summary}</h3>
+        {secondary && <button type="button" className="workflow-link" aria-expanded={!collapsed}
+          onClick={() => setRevealed(!revealed)}>{collapsed ? '查看方案' : '收起方案'}</button>}
+        {selected && !collapsed && <button type="button" className="workflow-link"
+          aria-expanded={comparing} onClick={() => setComparing(!comparing)}>
+          <Columns2 size={16} />{comparing ? '收起对比' : '重新对比'}
+        </button>}
+      </header>
+      {!collapsed && <>
+        {selected && latest && <p className="candidate-result" role="status">
+          {latest.state === 'input_accepted' ? selected.slot + ' 已收到上条意见，修改结果待确认。'
+            : selected.slot + ' · ' + (receipts[latest.state] ?? '送达待核实')}
+        </p>}
+        <div className={compact ? 'candidate-compact' : 'candidate-pair'}>
+          {comparison.candidates.map(row => <div key={row.slot} hidden={compact && row.slot !== selected?.slot}>
+            <CandidatePanel row={row} taskId={taskId} baseline={comparison.baseline}
+              chosen={comparison.selected === row.slot} onChoose={() => void choose(row.slot)}
+              selecting={selecting || readError} onStart={() => void start(row.slot)} starting={startStatus[row.slot]} />
+          </div>)}
+        </div>
+        {actionError && <p role="status">{actionError}</p>}
+        {selected && <CandidateFeedback key={selected.slot} path={path} slot={selected.slot}
+          binding={JSON.stringify([selected.worktree_id, selected.session_id])}
+          version={comparison.version} canSend={selected.can_send && !readError && !selecting}
+          reason={readError ? '暂时无法读取会话' : details[selected.detail] || runState[selected.state]}
+          drafts={feedbackDrafts ?? localDrafts} history={comparison.feedback}
+          refresh={() => void refresh()} onUnauthorized={onUnauthorized} />}
+        {comparison.feedback.length > 0 && <details className="workflow-history">
+          <summary><History size={16} />之前的意见（{comparison.feedback.length}）</summary>
+          <ul>{[...comparison.feedback].reverse().map((row) => <li key={row.request_id}>
+            <strong>{'方案 ' + row.slot + ' · ' + (receipts[row.state] ?? '送达待核实')}</strong>
+            <p>{row.text}</p>
+          </li>)}</ul>
+        </details>}
+      </>}
     </>}
   </section>
 }

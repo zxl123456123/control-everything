@@ -386,6 +386,11 @@ window.WorkspaceTaskDispatch = (() => {
       try { await fn(); }
       catch (error) {
         if (!isCurrent()) return;
+        if (error.reason === 'automation_managed_item') {
+          clearPreview();
+          message('这件事正在任务流水线中处理。输入已保留，请回到原事项查看进度。');
+          return;
+        }
         if (mutation && !error.local) { unknownWrite = true; clearPreview(); }
         const reason = { brief_changed: '事项说明已被另一处修改。草稿保留，请核对后重新读取。', dispatch_preview_changed: '标题、目录或交接材料已变化，尚未保存快照；请重新读取并预览。', run_conflict: 'Agent 已领取事项，当前不能再交接。', dispatch_state_conflict: '交接状态已变化，请重新读取历史。', project_required: '请先将事项归属到项目。' }[error.reason] || error.message;
         message(`${reason}${mutation && !error.local ? ' 不会自动重试，请重新读取记录核对结果。' : ''}`);
@@ -588,6 +593,7 @@ window.WorkspaceAgentBoard = (() => {
     const field = (text, control) => { const node = el('label', 'field', text); node.append(control); return node; };
     const when = value => { const time = Date.parse(value); return Number.isFinite(time) ? new Date(time).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }) : '未上报'; };
     const failureReason = error => ({ item_changed: '事项已被其他窗口更新', agent_run_conflict: 'Agent 已领取或正在等待审核，不能改派', review_already_submitted: 'Agent 已提交审核，请读取最新材料', run_not_found: '本次运行已结束或不可用，请读取最新状态',
+      automation_managed_item: '这件事正在任务流水线中处理，请回到原事项查看进度',
       execution_managed_run: '执行仍在运行或清理尚未核验，请先在运行页核对；只有结果未知且清理已核验的执行可人工释放', execution_link_conflict: '执行关联不一致，无法释放；请核对最新运行记录',
       project_busy: '同一项目目录还有任务运行或等待审批，请处理完后再点击执行', capacity_busy: '运行名额已满，请等其他任务结束后再点击执行',
       project_required: '请先为待办选择项目，Agent 需要明确的执行目录', execution_unavailable: '执行服务尚未就绪，请核对服务状态' }[error.reason] || error.message);
@@ -1225,7 +1231,13 @@ window.WorkspaceAgentBoard = (() => {
             catch (error) { await load(); await open(saved.item, true); feedback(`驳回理由已保存，后续执行尚未确认：${failureReason(error)}。请核对交接历史与进度，不要重复提交审核。`, true); return; }
           }
           await load(); detail.close();
-        } catch (error) { feedback(`审核结果未确认：${failureReason(error)}。草稿已保留；请核对最新状态后重新打开详情，不会自动重发。`, true); }
+        } catch (error) {
+          if (error.reason === 'automation_managed_item') {
+            feedback('未提交验收。请在任务流水线核对本版交付。当前事项和草稿已保留。', true);
+          } else {
+            feedback(`审核结果未确认，${failureReason(error)}。草稿已保留，请核对最新状态后重新打开详情。不会自动重发。`, true);
+          }
+        }
         finally { setWriting(false); fields.disabled = false; }
       }); detailBody.append(form);
     }

@@ -146,6 +146,7 @@ class ProjectProgressQuickCreateTests(unittest.TestCase):
         self.assertEqual(started['native_run']['brief_snapshot']['brief']['request_text'], 'Existing full requirement')
 
     def test_explicit_automation_intake_commits_before_ack_even_when_executor_is_offline(self):
+        import json
         import sys
         project = self.profile.store.save_project(project_body(self.root / 'repo'))
         _, created = self.request('/api/workspace/items', 'POST', {'title': 'Run this task', 'project_id': project['id']})
@@ -160,7 +161,9 @@ class ProjectProgressQuickCreateTests(unittest.TestCase):
             self.assertEqual(status, 202, receipt)
             repeated_status, repeated = self.request(path, 'POST', body)
             self.assertEqual((repeated_status, repeated['id']), (202, receipt['id']))
-            self.assertEqual(receipt['payload']['request']['verification'], body['verification'])
+            for response in (receipt, repeated):
+                self.assertEqual(response['source_event_id'], body['client_token'])
+                self.assertEqual(set(response), {'id', 'task_id', 'project_id', 'source_event_id', 'received_at', 'flow_id'})
             changed_status, _ = self.request(path, 'POST', {**body, 'verification': {**body['verification'], 'timeout': 19}})
             self.assertEqual(changed_status, 409)
             rejected_status, _ = self.request(path, 'POST', {**body, 'command': 'external command'})
@@ -168,6 +171,8 @@ class ProjectProgressQuickCreateTests(unittest.TestCase):
         with self.profile.store.connection() as connection:
             self.assertEqual(connection.execute('SELECT COUNT(*) FROM automation_events').fetchone()[0], 1)
             self.assertEqual(connection.execute('SELECT id FROM automation_events').fetchone()[0], receipt['id'])
+            payload = json.loads(connection.execute('SELECT payload_json FROM automation_events').fetchone()[0])
+            self.assertEqual(payload['request']['verification'], body['verification'])
         self.assertEqual(self.workspace.native_progress.adapter.create_calls, 0)
 
 

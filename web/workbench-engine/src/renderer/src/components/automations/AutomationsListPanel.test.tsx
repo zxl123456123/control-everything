@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { AutomationsListPanel } from './AutomationsListPanel'
+import type { AutomationTemplate } from './automation-templates'
 import {
   buildAutomationListViewItems,
   EMPTY_AUTOMATION_LIST_FILTER,
@@ -77,6 +78,7 @@ function renderPanel(
     selectedRowKey?: string | null
     selectedExternalKey?: string | null
     onOpenDetail?: () => void
+    openCreateDialog?: (template?: AutomationTemplate) => void
     selectAutomationRow?: (key: string | null) => void
     selectExternalKey?: (key: string | null) => void
     externalEntries?: readonly ExternalAutomationListEntry[]
@@ -134,7 +136,7 @@ function renderPanel(
           toggleAutomation={() => undefined}
           requestDeleteAutomation={() => undefined}
           requestExternalAction={() => undefined}
-          openCreateDialog={() => undefined}
+          openCreateDialog={options.openCreateDialog ?? (() => undefined)}
           onOpenDetail={options.onOpenDetail ?? (() => undefined)}
           onRefresh={() => undefined}
           isRefreshing={false}
@@ -192,6 +194,30 @@ describe('AutomationsListPanel unchecked hosts', () => {
 })
 
 describe('AutomationsListPanel flat table layout', () => {
+  it('offers a template and custom setup before creating a second rule', async () => {
+    const selected: string[] = []
+    renderPanel([makeAutomationListRow()], '', undefined, null, {
+      openCreateDialog: (template) => selected.push(template?.id ?? 'custom')
+    })
+    const open = container.querySelector<HTMLButtonElement>('[data-contextual-tour-target="automations-create"]')!
+    await act(async () => open.click())
+    expect(selected).toEqual([])
+    const button = (text: string) => [...document.querySelectorAll('button')].find((node) => node.textContent?.includes(text))!
+    await act(async () => button('Weekday repo audit').click())
+    await act(async () => open.click())
+    await act(async () => button('Custom automation').click())
+    expect(selected).toEqual(['repo-health-weekday', 'custom'])
+  })
+
+  it('does not promise a time when the host is unavailable, and never treats an old timestamp as success', () => {
+    const item = makeAutomationListRow({ automation: makeAutomation({ enabled: true, lastRunAt: 1234 }) })
+    renderPanel([item], '')
+    expect(container.textContent).toContain('Unconfirmed')
+    expect(container.textContent).toContain('Result unknown')
+    renderPanel([{ ...item, automation: { ...item.automation, enabled: false } }], '')
+    expect(container.textContent).toContain('Paused')
+    expect(container.textContent).not.toContain('Unconfirmed')
+  })
   it('renders table headers including Host column and displays row with host cell', () => {
     const row = makeAutomationListRow({
       hostLabel: 'Remote Linux',

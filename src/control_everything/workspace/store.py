@@ -10,6 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from control_everything.input_validation import ProfileError, absolute_path
+from control_everything.workspace.automation_boundaries import automation_control_state
 from control_everything.workspace.validation import (
     project_id_valid, path_key, validate_project, validate_codex_project, finite_number, observation_owner,
     imported_id_valid, validate_candidate_project,
@@ -533,7 +534,13 @@ class WorkspaceStore:
     def _check_public_item_update(connection, current, fields):
         # Internal execution projection and human review use their own guarded transactions.
         protected = {'project_id', 'provider_id', 'state', 'session_key', 'assigned_agent_id'}
-        if any(key in protected and fields[key] != current[key] for key in fields):
+        changed = {key for key in fields if fields[key] != current[key]}
+        if not changed:
+            return
+        control = automation_control_state(connection, current['id'])
+        if control['frozen'] or control['managed'] and changed & protected:
+            raise ProfileError('automation_managed_item', status=409)
+        if changed & protected:
             if connection.execute("SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1",
                                   (current['id'],)).fetchone():
                 raise ProfileError('native_managed_item', status=409)

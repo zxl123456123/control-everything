@@ -3,6 +3,7 @@
 import json
 import secrets
 import uuid
+from contextlib import nullcontext
 
 from .identity import HubError
 from .store import token_hash
@@ -12,7 +13,7 @@ class AutomationMailbox:
     def __init__(self, store):
         self.store = store
 
-    def receive(self, device_id, generation, source, event_id, payload):
+    def receive(self, device_id, generation, source, event_id, payload, *, connection=None):
         """For trusted ingress after source verification, never a public write endpoint."""
         if (any(not isinstance(value, str) or not value or len(value) > 256
                 for value in (device_id, source, event_id))
@@ -24,7 +25,7 @@ class AutomationMailbox:
                 raise ValueError('payload_too_large')
         except (TypeError, ValueError, UnicodeError, RecursionError):
             raise HubError('invalid_mailbox_message', 400) from None
-        with self.store.transaction() as db:
+        with self.store.transaction() if connection is None else nullcontext(connection) as db:
             device = db.execute("SELECT * FROM devices WHERE device_id=? AND generation=? "
                                 "AND state IN ('provisioned','online','offline')", (device_id, generation)).fetchone()
             if device is None:

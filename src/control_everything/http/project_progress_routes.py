@@ -3,6 +3,9 @@
 import re
 
 from control_everything.http.workbench_remote import local_control_allowed
+from control_everything.http import automation_decision_routes
+from control_everything.workspace.automation_boundaries import public_result
+from control_everything.workspace import automation_delivery_reviews
 from control_everything.input_validation import ProfileError
 from control_everything.integrations.remote_connector import ConnectorError
 from control_everything.sessions.source import canonical_uuid
@@ -14,6 +17,8 @@ VERIFICATION_ROUTE = re.compile(r'/api/workspace/projects/([^/]+)/automation-ver
 
 
 def handle(handler, path, *, write=False):
+    if automation_decision_routes.handle(handler, path, write=write):
+        return True
     match = ROUTE.fullmatch(path.path)
     verification = VERIFICATION_ROUTE.fullmatch(path.path)
     if not match and not verification:
@@ -48,20 +53,23 @@ def handle(handler, path, *, write=False):
             if action == 'automation-enable':
                 result = workspace.enable_task_automation(task_id, body)
             elif action == 'automation-integration-target':
-                result = workspace.register_task_integration_target(task_id, body)
+                result = automation_delivery_reviews.register_target(workspace, task_id, body, local_request=True)
             elif action == 'automation-integration-card':
                 connector = getattr(handler.server, 'remote_connector', None)
                 if connector is None:
                     raise ConnectorError('remote_not_configured', 409)
-                project_id, card = workspace.prepare_task_integration_card(task_id, body)
-                contexts = connector.list_identity_contexts()
-                if len(contexts) != 1 or contexts[0]['project_id'] != project_id:
-                    raise ConnectorError('remote_identity_context_unavailable', 409)
+                windows = getattr(handler.server, 'decision_windows', None)
+                project_id, card = automation_delivery_reviews.prepare_integration_card(
+                    workspace, task_id, body, bridge=windows.bridge if windows else None)
+                if not windows:
+                    contexts = connector.list_identity_contexts()
+                    if len(contexts) != 1 or contexts[0]['project_id'] != project_id:
+                        raise ConnectorError('remote_identity_context_unavailable', 409)
                 result = connector.publish_waiting_card(card)
                 if result is None:
                     raise ConnectorError('remote_not_configured', 409)
             elif action == 'automation-resume':
-                result = workspace.resume_task_automation(task_id, body)
+                result = automation_delivery_reviews.resume_capability(workspace, task_id, body, local_request=True)
             elif action == 'native-start':
                 result = service.start(task_id, body)
             elif action == 'native-resume':
@@ -73,12 +81,14 @@ def handle(handler, path, *, write=False):
             elif action == 'native-feedback':
                 result = service.save_feedback(task_id, body)
             elif action == 'delivery-review':
-                result = workspace.review_task_delivery(task_id, body)
+                result = workspace.review_task_delivery(task_id, body, local_request=True)
             else:
                 if body != {}:
                     raise ValueError('invalid_body')
                 result = service.send_feedback(task_id, canonical_uuid(match[3]))
         pending = action in ('automation-enable','automation-resume') or action == 'native-start' and (result.get('native_run') or {}).get('launch_state') in ('reserved', 'unknown')
+        if action.startswith('automation-') or action == 'delivery-review':
+            result = public_result(result)
         handler.reply(202 if pending else 200, result)
     except (ProfileError, WorkspaceError) as error:
         handler.profile_error(error)

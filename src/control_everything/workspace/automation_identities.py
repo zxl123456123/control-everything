@@ -156,6 +156,8 @@ class IdentityService:
             self._challenge(db,project_id,fact['challenge_id'],binding)
             db.execute("UPDATE automation_identity_bindings SET state='revoked',revoked_at=COALESCE(revoked_at,?) WHERE id=?",(now_utc(),binding_id))
             db.execute("UPDATE automation_identity_challenges SET state='revoked' WHERE id=?",(fact['challenge_id'],))
+            from control_everything.workspace.automation_decision_grants import rotate
+            rotate(db, binding_id=binding_id, revoked=True)
             return dict(db.execute('SELECT * FROM automation_identity_bindings WHERE id=?',(binding_id,)).fetchone())
 
     def designate(self, project_id, task_id, binding_id):
@@ -175,9 +177,15 @@ class IdentityService:
             task = db.execute('SELECT project_id FROM task_items WHERE id=?', (task_id,)).fetchone()
             if not task or task['project_id'] != project_id:
                 raise ValueError('acceptor_task_missing')
+            previous = db.execute('SELECT set_at FROM automation_task_acceptors WHERE task_id=?', (task_id,)).fetchone()
+            assigned_at = datetime.fromisoformat(now_utc())
+            if previous:
+                assigned_at = max(assigned_at, datetime.fromisoformat(previous['set_at']) + timedelta(microseconds=1))
             db.execute('''INSERT INTO automation_task_acceptors(task_id, app_id, open_id, set_at) VALUES(?,?,?,?)
                 ON CONFLICT(task_id) DO UPDATE SET app_id=excluded.app_id, open_id=excluded.open_id, set_at=excluded.set_at''',
-                (task_id, fact['app_id'], fact['open_id'], now_utc()))
+                (task_id, fact['app_id'], fact['open_id'], assigned_at.isoformat()))
+            from control_everything.workspace.automation_decision_grants import rotate
+            rotate(db, task_id=task_id, binding_id=binding_id)
             return {'task_id': task_id, 'app_id': fact['app_id'], 'open_id': fact['open_id']}
 
     def set_assignment_grant(self, project_id, binding_id, reviewer_binding_id, directory_id, enabled):

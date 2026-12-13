@@ -30,6 +30,28 @@ function fixture(fetcher, {mode='remote',embedded=false,desktop=false,members=as
   const dispose=window.StudioAccountDevice.mount(container,{mode,returnHash:desktop?undefined:'#projects',onPortal:value=>portals.push(value)});
   return {calls,navigations,notices,portals,timers,context,dispose,window,windowEvents,visibility(hidden){document.hidden=hidden;document.emit('visibilitychange');},focusWindow(){windowEvents.emit('focus');},get:name=>nodes.get('node:'+name),button:name=>nodes.get('action:'+name),click(name){nodes.get('action:'+name).emit('click');},get focused(){return focused;},get unmounted(){return unmounted;},async tick(){const [id,fn]=timers.entries().next().value;timers.delete(id);fn();await settle();}};
 }
+test('local account changes notify this window and peers without broadcasting user details or ordinary reads',async t=>{
+  let current={configured:true,state:'signed_in',account:{sub:'member-a'},membership:'active'};
+  const f=fixture(path=>{
+    if(path.endsWith('/account/logout'))current={configured:true,state:'signed_out'};
+    return response(path==='/api/bootstrap'?{csrf_token:'fixture'}:{state:'unbound',configured:true});
+  },{mode:'local',accountSession:()=>current});
+  t.after(f.dispose);
+  const events=[];
+  f.window.Event=Event;
+  f.window.dispatchEvent=event=>events.push(event.type);
+  await settle();
+  f.click('refresh');await settle();
+  assert.deepEqual(events,[]);assert.deepEqual(f.notices,[]);
+  current={...current,account:{sub:'member-b'}};
+  f.click('refresh');await settle();
+  f.click('refresh');await settle();
+  assert.deepEqual(events,['ce-account-changed']);
+  f.click('logout');await settle();
+  assert.deepEqual(events,['ce-account-changed','ce-account-changed']);
+  assert.deepEqual(f.notices.map(([key])=>key),['ce.remote.session-change','ce.remote.session-change']);
+  assert.doesNotMatch(JSON.stringify(f.notices),/member-/);
+});
 test('raw independent 401 never parses JSON and exposes only login',async()=>{
   let parsed=false;const f=fixture(async()=>({status:401,ok:false,json(){parsed=true;throw Error('unexpected');}}));await settle();
   assert.equal(parsed,false);assert.equal(f.get('login').hidden,false);assert.equal(f.get('account').textContent,'');

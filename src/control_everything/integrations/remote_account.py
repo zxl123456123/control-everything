@@ -33,6 +33,15 @@ class RemoteAccount:
                         "refresh_token": refresh, "expires_at": self.clock() + expires}
         self.store.write("account-oauth.json", self._tokens, protected=True)
 
+    def decision_context(self):
+        """Return only the current login epoch. Never refresh OAuth inside a workflow transaction."""
+        epoch, identity, tokens = self._epoch, self._identity, self._tokens
+        if (self._stop.is_set() or self._grant or not identity or not tokens
+                or identity.get("membership") != "active" or tokens["expires_at"] <= self.clock()
+                or epoch is not self._epoch or identity is not self._identity):
+            return None
+        return epoch
+
     def _access(self):
         if not self._tokens:
             raise ConnectorError("account_login_required", 401)
@@ -52,6 +61,8 @@ class RemoteAccount:
             raise ConnectorError("remote_identity_invalid")
         if self._identity and self._identity["account"]["sub"] != account["sub"]:
             raise ConnectorError("remote_identity_changed", 401)
+        if value.get("membership") != "active":
+            self._epoch = object()
         self._identity = {"account": account, "admin": value["admin"],
                           "membership": value.get("membership", "inactive")}
         self._checked = self.clock()
@@ -87,6 +98,7 @@ class RemoteAccount:
                     self._error = ""
                 except ConnectorError as error:
                     self._identity = None
+                    self._epoch = object()
                     self._error = error.code
                     if error.status in (400, 401, 403):
                         self._epoch = object()
@@ -169,6 +181,7 @@ class RemoteAccount:
                 self._read_identity()
             except ConnectorError as error:
                 self._identity = None
+                self._epoch = object()
                 self._checked = 0
                 if error.status in (400, 401, 403):
                     self._epoch = object()
@@ -198,6 +211,7 @@ class RemoteAccount:
                 access = self._read_identity()
             except ConnectorError as error:
                 self._identity = None
+                self._epoch = object()
                 self._checked = 0
                 if error.status in (400, 401, 403):
                     self._epoch = object()

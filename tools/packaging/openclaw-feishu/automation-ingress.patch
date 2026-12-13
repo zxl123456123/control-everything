@@ -643,14 +643,21 @@ index 00000000..49ccec56
 +});
 diff --git a/extensions/feishu/src/automation-card-ingress.ts b/extensions/feishu/src/automation-card-ingress.ts
 new file mode 100644
-index 00000000..bbab6387
+index 00000000..f081c8d7
 --- /dev/null
 +++ b/extensions/feishu/src/automation-card-ingress.ts
-@@ -0,0 +1,468 @@
+@@ -0,0 +1,501 @@
 +import { isRecord } from "openclaw/plugin-sdk/channel-secret-basic-runtime";
 +import type { ResolvedFeishuAccount } from "./types.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
 +
++const DECISION_PROTOCOL = "control-everything.decision.v2";
++
++export function decisionRoute(config: Ingress): Record<string, string> {
++  return config.decisionRoute
++    ? { protocol: DECISION_PROTOCOL, chat_id: config.chatId, ...config.decisionRoute }
++    : {};
++}
 +
 +export function hubOriginAllowed(value: string): boolean {
 +  const url = URL.parse(value);
@@ -668,6 +675,7 @@ index 00000000..bbab6387
 +export function isAutomationCard(data: unknown): boolean {
 +  const namespace = automationCardNamespace(data);
 +  return namespace === "control-everything.automation.v1" ||
++    namespace === DECISION_PROTOCOL ||
 +    namespace === "control-everything.identity.v1";
 +}
 +
@@ -766,7 +774,12 @@ index 00000000..bbab6387
 +    "verdict",
 +  ];
 +  let posted: Record<string, unknown> | undefined;
-+  if (
++  if (decision.namespace === DECISION_PROTOCOL) {
++    if (!config.decisionRoute || !exact(["namespace", "button_ref"]) ||
++        typeof decision.button_ref !== "string" || !/^[0-9a-f]{64}$/.test(decision.button_ref) ||
++        eventId === message) return fail();
++    posted = { decision_v2: decision };
++  } else if (
 +    decision.namespace === "control-everything.identity.v1" &&
 +    exact(["namespace", "challenge_id", "nonce"]) &&
 +    ["challenge_id", "nonce"].every(bounded)
@@ -850,16 +863,17 @@ index 00000000..bbab6387
 +    posted = {};
 +  if (!posted || !eventId || !message || !actor || chat !== config.chatId) return fail();
 +  if (Object.keys(posted).length === 0) return;
-+  await postAutomationEvent(config, active, signal, {
++  const receipt = await postAutomationEvent(config, active, signal, {
 +    event_id: eventId, chat_id: chat, message_id: message, actor_open_id: actor, ...posted,
 +  });
++  if (receipt === "closed") return;
 +  return true;
 +}
 +
 +type Ingress = NonNullable<ResolvedFeishuAccount["automationIngress"]>;
 +
 +async function postAutomationEvent(config: Ingress, active: () => boolean,
-+  signal: AbortSignal | undefined, event: Record<string, unknown>): Promise<void> {
++  signal: AbortSignal | undefined, event: Record<string, unknown>): Promise<"closed" | undefined> {
 +  if (!hubOriginAllowed(config.hubOrigin)) throw new Error("Invalid automation Hub origin");
 +  if (!active() || signal?.aborted) throw new Error("Automation ingress account stopped");
 +  let response: Response;
@@ -877,6 +891,10 @@ index 00000000..bbab6387
 +    throw new Error("Automation ingress transport failed");
 +  }
 +  if (!active() || signal?.aborted) throw new Error("Automation ingress account stopped");
++  if (response.status === 409 && ("decision_v2" in event || "reply_v2" in event)) {
++    const error: unknown = await response.json();
++    if (isRecord(error) && error.error === "decision_card_closed" && active() && !signal?.aborted) return "closed";
++  }
 +  if (response.status !== 200) throw new Error(`Automation ingress HTTP ${response.status}`);
 +  let receipt: unknown;
 +  try {
@@ -891,6 +909,8 @@ index 00000000..bbab6387
 +    !["pending", "acknowledged"].includes(receipt.state)
 +  )
 +    throw new Error("Invalid automation card ingress");
++  if (!active() || signal?.aborted) throw new Error("Automation ingress account stopped");
++  return undefined;
 +}
 +
 +function assignmentHint(command: string): string | undefined {
@@ -1073,7 +1093,7 @@ index 00000000..bbab6387
 +      redirect: "error",
 +      signal: params.signal ? AbortSignal.any([params.signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
 +      headers: { Authorization: `Bearer ${params.config.token}`, "Content-Type": "application/json" },
-+      body: JSON.stringify({ producer_id: params.config.producerId, message_id: parent }),
++      body: JSON.stringify({ producer_id: params.config.producerId, message_id: parent, ...decisionRoute(params.config) }),
 +    });
 +  } catch {
 +    throw new Error("Automation reply lookup transport failed");
@@ -1086,6 +1106,19 @@ index 00000000..bbab6387
 +    throw new Error("Invalid automation reply lookup");
 +  }
 +  if (!isRecord(payload)) throw new Error("Invalid automation reply lookup");
++  if (payload.protocol === DECISION_PROTOCOL) {
++    if (!params.config.decisionRoute || typeof payload.closed !== "boolean" ||
++        typeof payload.purpose !== "string") throw new Error("Invalid automation reply lookup");
++    const other = /^其他\s*[+＋]\s*(.+)$/su.exec(text)?.[1]?.trim();
++    const choice = payload.purpose === "plan_choice" || payload.purpose === "implement_choice";
++    if (payload.purpose !== "clarify" && !(choice && other)) return false;
++    if (payload.closed) return true;
++    await postAutomationEvent(params.config, params.active, params.signal, {
++      event_id: message.message_id, message_id: message.message_id, actor_open_id: actor, chat_id: message.chat_id,
++      reply_v2: { parent_message_id: parent, text },
++    });
++    return true;
++  }
 +  const card = payload.card;
 +  if (card === null) return false;
 +  if (!isRecord(card) || !isRecord(card.body) || !Array.isArray(card.body.elements)) {
@@ -1106,7 +1139,7 @@ index 00000000..bbab6387
 +    data: {
 +      event_id: message.message_id,
 +      operator: { open_id: actor },
-+      context: { open_chat_id: message.chat_id, open_message_id: message.message_id },
++      context: { open_chat_id: message.chat_id, open_message_id: parent },
 +      action: { value },
 +    },
 +    config: params.config,
@@ -1512,10 +1545,10 @@ new file mode 100644
 +}
 diff --git a/extensions/feishu/src/automation-outbound-sender.test.ts b/extensions/feishu/src/automation-outbound-sender.test.ts
 new file mode 100644
-index 00000000..637d8ce5
+index 00000000..a0064e54
 --- /dev/null
 +++ b/extensions/feishu/src/automation-outbound-sender.test.ts
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,225 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { rememberDelivery, runOutboundSender } from "./automation-outbound-sender.js";
 +import { editMessageFeishu } from "./send.js";
@@ -1540,6 +1573,20 @@ index 00000000..637d8ce5
 +}
 +
 +describe("outbound card sender", () => {
++  it("advertises the versioned channel and its account only on upgraded claims", async () => {
++    const controller = new AbortController();
++    const decisionRoute = { channel_account_id: "father", app_id: "cli_test" };
++    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
++      controller.abort();
++      return json({ card: null });
++    });
++    try {
++      await runOutboundSender({ config: { ...config, decisionRoute }, signal: controller.signal, active: () => true });
++      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toEqual({
++        producer_id: "father", chat_id: "oc-chat", protocol: "control-everything.decision.v2", ...decisionRoute,
++      });
++    } finally { fetch.mockRestore(); }
++  });
 +  it("does not touch the network without ingress config", async () => {
 +    const fetch = vi.spyOn(globalThis, "fetch");
 +    const sendCard = vi.fn();
@@ -1729,11 +1776,11 @@ index 00000000..637d8ce5
 +});
 diff --git a/extensions/feishu/src/automation-outbound-sender.ts b/extensions/feishu/src/automation-outbound-sender.ts
 new file mode 100644
-index 00000000..0d55a464
+index 00000000..f9c1ddc6
 --- /dev/null
 +++ b/extensions/feishu/src/automation-outbound-sender.ts
-@@ -0,0 +1,185 @@
-+import { hubOriginAllowed } from "./automation-card-ingress.js";
+@@ -0,0 +1,194 @@
++import { decisionRoute, hubOriginAllowed } from "./automation-card-ingress.js";
 +import { isRecord } from "openclaw/plugin-sdk/channel-secret-basic-runtime";
 +import type { ClawdbotConfig } from "../runtime-api.js";
 +import { FEISHU_HTTP_TIMEOUT_MS } from "./client-timeout.js";
@@ -1866,7 +1913,9 @@ index 00000000..0d55a464
 +    let claimed: Claimed | null | undefined;
 +    const claimStartedAt = Date.now();
 +    try {
-+      const response = await post(config, "/remote/producer/automation/outbound/claim", { producer_id: config.producerId }, signal);
++      const response = await post(config, "/remote/producer/automation/outbound/claim", {
++        producer_id: config.producerId, ...decisionRoute(config),
++      }, signal);
 +      claimed = response.status === 200 ? readClaim(await response.json()) : undefined;
 +    } catch (error) {
 +      reportFailure("claim", error);
@@ -1883,13 +1932,19 @@ index 00000000..0d55a464
 +      try {
 +        const card = cardForFeishu(claimed.card);
 +        if (claimed.update_message_id) {
-+          const result = await editMessageFeishu({
++          const assertEditLease = () => {
++            const age = Date.now() - claimStartedAt;
++            if (age < 0 || age >= 180_000 - FEISHU_HTTP_TIMEOUT_MS || !params.active() || signal.aborted)
++              throw new Error("Outbound edit lease expired");
++          };
++          assertEditLease();
++          const result = await withFeishuRequestContext(assertEditLease, () => editMessageFeishu({
 +            cfg: params.cfg as ClawdbotConfig,
-+            messageId: claimed.update_message_id,
++            messageId: claimed.update_message_id!,
 +            card,
 +            accountId: params.accountId,
 +            maxHttpTimeoutMs: FEISHU_HTTP_TIMEOUT_MS,
-+          });
++          }));
 +          if (result.messageId === claimed.update_message_id) messageId = result.messageId;
 +        } else {
 +          // Reserve time for the HTTP request. Recheck at SDK dispatch after sleeps or retries.
@@ -1915,15 +1970,16 @@ index 00000000..0d55a464
 +      continue;
 +    }
 +    idle = IDLE_MS;
++    if (!params.active() || signal.aborted) return;
 +    await mark(config, signal, claimed, messageId);
 +  }
 +}
 diff --git a/extensions/feishu/src/automation-reply.test.ts b/extensions/feishu/src/automation-reply.test.ts
 new file mode 100644
-index 00000000..8f3a46bf
+index 00000000..4c71e332
 --- /dev/null
 +++ b/extensions/feishu/src/automation-reply.test.ts
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,471 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { receiveAutomationAssignment, receiveAutomationCard, receiveAutomationReply } from "./automation-card-ingress.js";
 +import type { FeishuMessageEvent } from "./event-types.js";
@@ -2121,6 +2177,45 @@ index 00000000..8f3a46bf
 +}
 +
 +describe("automation text replies", () => {
++  const upgraded = { ...config, decisionRoute: { app_id: "cli_test", channel_account_id: "father" } };
++
++  it("uses the SDK original message and actor while forwarding only the opaque action", async () => {
++    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({ id: "receipt", state: "pending" }));
++    const value = { namespace: "control-everything.decision.v2", button_ref: "a".repeat(64) };
++    const data = { event_id: "click", operator: { open_id: "ou-test" },
++      context: { open_chat_id: config.chatId, open_message_id: "om_origin" }, action: { value } };
++    try {
++      await expect(receiveAutomationCard({ config: upgraded, data, active: () => true })).resolves.toBe(true);
++      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toEqual({
++        producer_id: config.producerId, chat_id: config.chatId, event_id: "click",
++        message_id: "om_origin", actor_open_id: "ou-test", decision_v2: value,
++      });
++      await expect(receiveAutomationCard({ config: upgraded, active: () => true,
++        data: { ...data, action: { value: { ...value, action: "integrate" } } } })).rejects.toThrow();
++      expect(fetch).toHaveBeenCalledTimes(1);
++    } finally { fetch.mockRestore(); }
++  });
++
++  it.each([
++    ["plan_choice", "其他 + 换个方案", true], ["implement_choice", "其他＋重新整理", true],
++    ["plan_choice", "其他 + ", false], ["release", "其他 + 更换", false],
++    ["plan_choice", "普通交流", false], ["clarify", "按已审方案实现", true],
++  ] as const)("binds text to its original %s card", async (purpose, text, accepted) => {
++    const fetch = vi.spyOn(globalThis, "fetch")
++      .mockResolvedValueOnce(Response.json({ protocol: "control-everything.decision.v2", purpose, closed: false }))
++      .mockResolvedValueOnce(Response.json({ id: "receipt", state: "pending" }));
++    try {
++      expect(await receiveAutomationReply({ event: event(text), config: upgraded, active: () => true })).toBe(accepted);
++      expect(fetch).toHaveBeenCalledTimes(accepted ? 2 : 1);
++      expect(JSON.parse(fetch.mock.calls[0][1]!.body as string)).toMatchObject({
++        message_id: "om-card", protocol: "control-everything.decision.v2", ...upgraded.decisionRoute,
++      });
++      if (accepted) expect(JSON.parse(fetch.mock.calls[1][1]!.body as string)).toEqual({
++        producer_id: "father", event_id: "om-reply", message_id: "om-reply", chat_id: "oc-chat",
++        actor_open_id: "ou-operator", reply_v2: { parent_message_id: "om-card", text },
++      });
++    } finally { fetch.mockRestore(); }
++  });
 +  it.each([["不错", ""], ["按 增量 做", ""], ["   ", "om-card"], ["a\0b", "om-card"], ["💡".repeat(2001), "om-card"]])(
 +    "requires a direct reply with a bounded answer", async (text, parent) => {
 +    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected lookup"));
@@ -2284,6 +2379,7 @@ index 00000000..8f3a46bf
 +      } });
 +      const releases = fetch.mock.calls.filter(([url]) => String(url).endsWith("/receive"));
 +      expect(releases).toHaveLength(2);
++      expect(JSON.parse(releases[0][1]!.body as string)).toMatchObject({ event_id: "om-reply", message_id: "om-card" });
 +      for (const call of releases) expect(JSON.parse(call[1]!.body as string).plan_release.decision_id).toBe("latest-review");
 +    } finally {
 +      fetch.mockRestore();
@@ -2432,28 +2528,27 @@ index 8b12ee8..3c3af59 100644
 +  });
 +
 diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/feishu-ingress.ts
+index 32a9caa3..2025ae62 100644
 --- a/extensions/feishu/src/feishu-ingress.ts
 +++ b/extensions/feishu/src/feishu-ingress.ts
-@@ -1,1 +0,0 @@
+@@ -1 +0,0 @@
 -// Feishu plugin owns raw Lark event admission, replay, and turn adoption.
-@@ -15,0 +15,2 @@
+@@ -15,0 +15,2 @@ import { normalizeNullableString } from "openclaw/plugin-sdk/string-coerce-runti
 +// Feishu plugin owns raw Lark event admission, replay, and turn adoption.
 +import { automationCardNamespace, isAutomationCard } from "./automation-card-ingress.js";
-@@ -19,0 +21,2 @@
+@@ -19,0 +21,2 @@ const FEISHU_INGRESS_POLL_INTERVAL_MS = 500;
 +// Feishu gives the client three seconds to receive an interaction response.
 +const FEISHU_CARD_RESPONSE_BUDGET_MS = 1800;
-@@ -38,0 +42,1 @@
+@@ -38,0 +42 @@ type FeishuIngressFacts = {
 +  automationCardFeedback?: true;
-@@ -129,1 +133,5 @@
+@@ -129 +133,5 @@ function inspectFeishuIngressEnvelope(
 -  if (!eventType || !FEISHU_DURABLE_EVENT_TYPES.has(eventType)) {
 +  if (
 +    !eventType ||
 +    (!FEISHU_DURABLE_EVENT_TYPES.has(eventType) &&
 +      !(eventType === "card.action.trigger" && isAutomationCard(nestedEvent ?? envelope)))
 +  ) {
-@@ -139,0 +148,10 @@
-+    );
-+  }
+@@ -141,0 +150,10 @@ function inspectFeishuIngressEnvelope(
 +  if (
 +    eventType === "card.action.trigger" &&
 +    nestedEvent?.event_id !== undefined &&
@@ -2462,31 +2557,34 @@ diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/fei
 +    throw new FeishuIngressPermanentError(
 +      "invalid-event",
 +      "Feishu event identity conflicts with header.",
-@@ -155,0 +174,10 @@
++    );
 +  }
+@@ -156,0 +175,11 @@ function inspectFeishuIngressEnvelope(
 +  if (eventType === "card.action.trigger") {
 +    return {
 +      eventId,
 +      eventType,
 +      laneKey: `automation:${eventId}`,
-+      ...(automationCardNamespace(event) === "control-everything.automation.v1"
++      ...(automationCardNamespace(event) === "control-everything.automation.v1" ||
++          automationCardNamespace(event) === "control-everything.decision.v2"
 +        ? { automationCardFeedback: true }
 +        : {}),
 +    };
-@@ -295,0 +324,1 @@
++  }
+@@ -295,0 +325 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +  const cardResponses = new Map<string, PromiseWithResolvers<boolean>>();
-@@ -355,0 +385,4 @@
+@@ -355,0 +386,4 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +        if (result.kind === "automation-card") {
 +          cardResponses.get(claim.id)?.resolve(result.receipt === true);
 +          return { kind: "completed" };
 +        }
-@@ -368,0 +402,3 @@
+@@ -368,0 +403,3 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +      } catch (error) {
 +        cardResponses.get(claim.id)?.resolve(false);
 +        throw error;
-@@ -388,0 +425,1 @@
+@@ -388,0 +426 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +    const deadline = performance.now() + FEISHU_CARD_RESPONSE_BUDGET_MS;
-@@ -413,0 +451,7 @@
+@@ -413,0 +452,7 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +    const cardResponse = facts.automationCardFeedback && !cardResponses.has(facts.eventId)
 +      ? Promise.withResolvers<boolean>()
 +      : undefined;
@@ -2494,10 +2592,10 @@ diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/fei
 +      cardResponses.set(facts.eventId, cardResponse);
 +    }
 +    let timer: ReturnType<typeof setTimeout> | undefined;
-@@ -415,1 +459,1 @@
+@@ -415 +460 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 -      await monitor.admit(rawEnvelope, {
 +      const admission = await monitor.admit(rawEnvelope, {
-@@ -417,0 +462,19 @@
+@@ -417,0 +463,19 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +      if (!facts.automationCardFeedback || admission.kind !== "durable") {
 +        return { kind: "durable", value: undefined };
 +      }
@@ -2517,17 +2615,16 @@ diff --git a/extensions/feishu/src/feishu-ingress.ts b/extensions/feishu/src/fei
 +        }
 +      }
 +      return { kind: "durable", value: { toast: { type: "info", content } } };
-@@ -421,2 +484,6 @@
--    }
--    return { kind: "durable", value: undefined };
+@@ -420,0 +485,5 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
 +    } finally {
 +      clearTimeout(timer);
 +      if (cardResponse) {
 +        cardResponses.delete(facts.eventId);
 +      }
-+    }
+@@ -422 +490,0 @@ export function createFeishuDurableIngress(options: FeishuIngressOptions) {
+-    return { kind: "durable", value: undefined };
 diff --git a/extensions/feishu/src/monitor.account.ts b/extensions/feishu/src/monitor.account.ts
-index 1cb51649..5b04853a 100644
+index 1cb51649..60304b9f 100644
 --- a/extensions/feishu/src/monitor.account.ts
 +++ b/extensions/feishu/src/monitor.account.ts
 @@ -10,0 +11,4 @@ import { raceWithTimeoutAndAbort } from "./async.js";
@@ -2560,7 +2657,10 @@ index 1cb51649..5b04853a 100644
 +        await context.resolveIngressLifecycle(data)?.onAdopted();
 +        return { kind: "automation-card", receipt };
 +      }
-@@ -474,0 +501,20 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
+@@ -474,0 +501,23 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
++    const automationIngress = account.automationIngress && account.appId
++      ? { ...account.automationIngress, decisionRoute: { channel_account_id: accountId, app_id: account.appId } }
++      : account.automationIngress;
 +    if (account.automationIngress) {
 +      trackTask(
 +        runIdentitySender({
@@ -2573,7 +2673,7 @@ index 1cb51649..5b04853a 100644
 +      );
 +      trackTask(
 +        runOutboundSender({
-+          config: account.automationIngress,
++          config: automationIngress,
 +          signal: accountAbortSignal,
 +          active: () => !accountAbortSignal.aborted,
 +          cfg,
@@ -2581,8 +2681,8 @@ index 1cb51649..5b04853a 100644
 +        }),
 +      );
 +    }
-@@ -485,0 +532,11 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
-+      automationIngress: account.automationIngress,
+@@ -485,0 +535,11 @@ export async function monitorSingleAccount(params: MonitorSingleAccountParams):
++      automationIngress,
 +      automationReply: account.automationIngress
 +        ? async (text: string) => {
 +            await sendCardFeishu({
@@ -2691,11 +2791,14 @@ index 9c10e7e7..4f0326e3 100644
 +    httpTimeoutMs: Math.min(resolveConfiguredHttpTimeoutMs(account), params.maxHttpTimeoutMs),
 +  });
 diff --git a/extensions/feishu/src/types.ts b/extensions/feishu/src/types.ts
-index eeac93f..e66a60f 100644
+index eeac93fa..da3469d0 100644
 --- a/extensions/feishu/src/types.ts
 +++ b/extensions/feishu/src/types.ts
-@@ -35,0 +36,1 @@ export type ResolvedFeishuAccount = {
-+  automationIngress?: NonNullable<FeishuAccountConfig["automationIngress"]> & { token: string };
+@@ -35,0 +36,4 @@ export type ResolvedFeishuAccount = {
++  automationIngress?: NonNullable<FeishuAccountConfig["automationIngress"]> & {
++    token: string;
++    decisionRoute?: { channel_account_id: string; app_id: string };
++  };
 diff --git a/extensions/feishu/openclaw.plugin.json b/extensions/feishu/openclaw.plugin.json
 index 349e63b4479e1616cf5790ec3a6ca79b23ba943d..d4b12c1b9090ad47e7347a22f6fcccad334978a5 100644
 --- a/extensions/feishu/openclaw.plugin.json

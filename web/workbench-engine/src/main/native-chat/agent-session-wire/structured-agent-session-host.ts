@@ -1,4 +1,7 @@
 import type { AgentSessionRewindParams } from '../../../shared/agent-session-rewind'
+import { agentJournalSubmissionKey } from '../../../shared/agent-session-journal-item-key'
+import type { AgentJournalCursor, AgentJournalTurnLifecycle } from '../../../shared/agent-session-journal-types'
+import type { AgentSessionJournal } from '../agent-session-journal/journal-store'
 import { rewindStructuredAgentSession } from './structured-agent-session-rewind'
 import { StructuredConversationCommandController } from './structured-conversation-command-controller'
 // Structured agent-session host: where the lease, journal, and provider adapter meet.
@@ -337,6 +340,29 @@ export class StructuredAgentSessionHost {
 
   journalSubmission = async (sessionId: string, operationId: string) =>
     (await this.lifetime.conversation(sessionId)).journal.submission(operationId)
+
+  // Reuse the reduced turn for an unchanged journal. Neither a transcript nor
+  // any message content leaves the host for a candidate receipt.
+  private readonly receiptTurns = new WeakMap<AgentSessionJournal, AgentJournalCursor & {
+    turn: AgentJournalTurnLifecycle | null
+  }>()
+
+  journalTurnForSubmission = async (sessionId: string, operationId: string, providerItemId: string) => {
+    const { journal } = await this.lifetime.conversation(sessionId)
+    const accepted = journal.receiptFor(operationId)
+    const messageKey = agentJournalSubmissionKey(operationId)
+    const item = journal.item(messageKey)
+    if (accepted?.clientMessageId !== operationId || accepted.providerItemId !== providerItemId ||
+        journal.canonicalItemId(providerItemId) !== messageKey ||
+        item?.body.kind !== 'message' || item.body.role !== 'user' || item.agentId) return null
+    const cursor = journal.cursor()
+    let last = this.receiptTurns.get(journal)
+    if (!last || last.epoch !== cursor.epoch || last.sequence !== cursor.sequence) {
+      last = { ...cursor, turn: journal.newestTurn() }
+      this.receiptTurns.set(journal, last)
+    }
+    return last.turn
+  }
 
   /** The host's projection of a held chat's current work (`structuredAgentSessionCurrentWork`). */
   currentWork = this.clientDelivery.readCurrentWork

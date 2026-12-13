@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 
 import '@testing-library/jest-dom/vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { makeAutomation } from './automations-page-fixtures'
+import type { AutomationHostCatalogEntry } from './automation-host-catalog-types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AutomationRun } from '../../../../shared/automations-types'
 import { AutomationRunDetailsPage } from './AutomationRunDetailsPage'
@@ -56,6 +58,30 @@ function renderPage(viewState: AutomationRunViewState): void {
 }
 
 describe('AutomationRunDetailsPage', () => {
+  it('preserves the reason with a saved snapshot and gates rerun on live host availability', () => {
+    const onRerun = vi.fn()
+    const onRecover = vi.fn()
+    const props = {
+      automation: makeAutomation({ id: run.automationId }), relativeNow: 1, workspaceDisplay: null, viewState: null,
+      canRerun: true, isRerunPending: false, onRerun, onRecover, onBack: vi.fn(), onOpenWorkspace: vi.fn(),
+      run: { ...run, error: 'Host refused connection', status: 'skipped_needs_interactive_auth' as const,
+        outputSnapshot: { format: 'plain_text' as const, content: 'Saved lines', truncated: false, capturedAt: 3 } }
+    }
+    const page = render(<AutomationRunDetailsPage {...props}
+      host={{ authorityHealth: 'fresh', executionHealth: 'disconnected', querySupport: 'scoped' } as AutomationHostCatalogEntry}
+      availability={{ canRunNow: false, reason: 'ssh-auth-needed', message: 'Connect' }} />)
+    expect(screen.getByText('Host refused connection')).toBeInTheDocument()
+    expect(screen.getByText('Saved lines')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Run current rule again' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Reconnect' }))
+    expect(onRecover).toHaveBeenCalledWith('reconnect')
+    page.rerender(<AutomationRunDetailsPage {...props} availability={{ canRunNow: true, message: null, reason: 'available' }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Run current rule again' }))
+    expect(onRerun).toHaveBeenCalledOnce()
+    page.rerender(<AutomationRunDetailsPage {...props} run={{ ...props.run, status: 'completed', error: null }}
+      availability={{ canRunNow: true, message: null, reason: 'available' }} />)
+    expect(screen.queryByRole('button', { name: 'Run current rule again' })).toBeNull()
+  })
   afterEach(() => {
     cleanup()
     try {

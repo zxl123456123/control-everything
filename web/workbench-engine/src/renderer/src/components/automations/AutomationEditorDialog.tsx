@@ -163,6 +163,7 @@ export function AutomationEditorDialog({
           }}
         >
           <AutomationEditorDialogHeader
+            draft={draft}
             isEditing={isEditing}
             isCreateMode={isCreateMode}
             templateOpen={templateOpen}
@@ -212,7 +213,8 @@ export function AutomationEditorDialog({
           <AutomationEditorDialogFooter
             isEditing={isEditing}
             isSaving={isSaving}
-            canSave={canSave}
+            canSave={canSave && Boolean(draft.name.trim() && draft.prompt.trim() && draft.projectId &&
+              (draft.workspaceMode !== 'existing' || draft.workspaceId) && !draft.scheduleWarning)}
             hasProjects={repos.length > 0}
             onOpenChange={onOpenChange}
             onSave={onSave}

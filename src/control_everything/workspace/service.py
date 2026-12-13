@@ -578,7 +578,7 @@ class WorkspaceService:
     def prepare_task_integration_card(self, task_id, body):
         return automation_delivery_reviews.prepare_integration_card(self, task_id, body)
 
-    def review_task_delivery(self, task_id, body):
+    def review_task_delivery(self, task_id, body, *, local_request=False):
         from control_everything.workspace.native_progress import body_fields
         body_fields(body, ('expected_revision','progress_revision','delivery_id','verdict','reason','confirmed','client_token'))
         if not isinstance(body['delivery_id'], str):
@@ -587,7 +587,7 @@ class WorkspaceService:
             delivery = connection.execute('SELECT source FROM task_deliveries WHERE id=? AND task_id=?',
                                           (body['delivery_id'],task_id)).fetchone()
         if delivery and delivery['source'] == 'automation_verify':
-            return automation_delivery_reviews.review_delivery(self,task_id,body)
+            return automation_delivery_reviews.review_delivery(self,task_id,body,local_request=local_request)
         return self.native_progress.review_delivery(task_id,body)
 
     def save_task_brief(self, task_id, body):
