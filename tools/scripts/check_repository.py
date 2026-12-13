@@ -45,6 +45,14 @@ IPV4 = re.compile(r"(?<![\d.])(?:\d{1,3}(?:\\*\.)){3}\d{1,3}(?![\d.])")
 PLACEHOLDERS = {"example", "user", "username", "placeholder", "your-user", "your-name"}
 DOCUMENT_NETS = [ipaddress.ip_network(net) for net in ("192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24")]
 
+# Only these complete Win32 assembly identities use four-part versions, not addresses.
+SCREEN_COVER_IDENTITIES = {
+    '<assemblyIdentity type="win32" name="ControlEverything.ScreenCover" version="{}" '
+    'processorArchitecture="amd64"/>'.format(".".join(("1", "0", "0", "0"))),
+    '<assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="{}" '
+    'processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>'.format(".".join(("6", "0", "0", "0"))),
+}
+
 
 class CheckError(Exception):
     pass
@@ -165,6 +173,8 @@ def privacy(text, path, start=1):
         if any(match.group(1).lower() not in PLACEHOLDERS for match in HOME_PATH.finditer(line)):
             rules.add("personal-home-path")
         for match in IPV4.finditer(line):
+            if path == "native/desktop/screen-cover/screen_cover.manifest" and line.strip() in SCREEN_COVER_IDENTITIES:
+                continue
             try:
                 address = ipaddress.ip_address(match.group().replace("\\", ""))
             except ValueError:

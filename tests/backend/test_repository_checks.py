@@ -117,6 +117,43 @@ class RepositoryChecksTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["findings"], [])
 
+    def test_screen_cover_assembly_versions_pass_both_scans(self):
+        path = "native/desktop/screen-cover/screen_cover.manifest"
+        content = (Path(__file__).parents[2] / path).read_text(encoding="utf-8")
+        self.save("base.txt", "safe\n")
+        base = self.commit()
+        self.save(path, content)
+        head = self.commit()
+        for mode, (code, report) in (
+            ("changes", self.check("changes", "--base", base, "--head", head)),
+            ("release", self.release([path])),
+        ):
+            with self.subTest(mode=mode):
+                self.assertEqual(report["findings"], [])
+                self.assertEqual(code, 0)
+
+    def test_screen_cover_version_recognition_is_exact(self):
+        path = "native/desktop/screen-cover/screen_cover.manifest"
+        content = (Path(__file__).parents[2] / path).read_text(encoding="utf-8")
+        tags = [line for line in content.splitlines() if "<assemblyIdentity " in line]
+        self.assertEqual(len(tags), 2)
+        address = ".".join(["8", "8", "4", "4"])
+        for tag in tags:
+            version = tag.split('version="', 1)[1].split('"', 1)[0]
+            for name, text in (
+                ("other.manifest", tag),
+                (path, tag.replace(version, address)),
+                (path, tag.replace('version="', 'endpoint="')),
+                (path, tag.replace("/>", f' host="{address}"/>')),
+                (path, tag + " " + address),
+                (path, tag + "\n" + address.replace(".", "\\.")),
+            ):
+                with self.subTest(name=name, text=text):
+                    checks = CHECKS.privacy(text, name)
+                    self.assertIn("fixed-external-ipv4", {row["rule"] for row in checks})
+            checks = CHECKS.privacy(tag + "\n" + self.personal_path(), path)
+            self.assertEqual({row["rule"] for row in checks}, {"absolute-windows-path", "personal-home-path"})
+
     def test_escaped_ip_home_and_project_path(self):
         address = ".".join(["8", "8", "4", "4"])
         text = "\n".join([address.replace(".", "\\."), "/" + "home/private-person/data", "E:" + "/project-private/data"])
