@@ -112,13 +112,16 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 | `src/control_everything/installation` | Windows完整产品清单、所属登记与协作维护；不写业务库 |
 | `src/control_everything/platform` | Windows Job、安装身份及句柄原语；不依赖上层功能包 |
 | `native/observer` | Windows 只读进程观察、受限本机管道及核验后的窗口返回；不写管理库 |
-| `native/desktop` | Windows 独立应用窗口，承载工作台页面，使用固定 WebView2 SDK 构建 |
+| `native/desktop/main.cpp` | Windows 产品窗口，承载工作台页面，使用固定 WebView2 SDK 构建 |
+| `native/desktop/screen-cover` | Windows 本机多屏遮挡独立程序，使用 MSVC x64 和 Windows SDK 构建 |
 
 生产 Python 包只放在 `src/control_everything`，不要在根目录建立影子包。`src/control_everything/paths.py` 分别定位检出目录、包内资源和用户数据；源码模式保留旧根数据合同，安装模式不会把程序目录当数据目录。包根的四个 CLI 文件只保留模块入口，内部引用指向功能包中的真实实现，不能依赖入口转发内部符号。
 
 前端按 `web/sessions`、`web/progress`、`web/workspace`、`web/product` 分组；执行界面属于工作台，放在 `web/workspace/execution.js`。产品介绍页属于 `web/product`，通过 `/product`、`/product.css`、`/product.js` 独立提供，只展示产品信息，不读取或写入管理数据。新增页面资源放入所属功能目录，并在 HTTP 静态白名单中显式映射。物理路径与公开 URL 分开维护：搬文件不改变 `/workspace`、`/workspace.js` 等地址，也不改变普通脚本加载顺序。
 
 测试按类型落位：Python 单元/合成接口测试在 `tests/backend`，纯 Node 源码与 DOM 合同在 `tests/frontend`，浏览器及协议 harness 在 `tests/e2e`，共享合成程序在 `tests/fixtures`。Python 发现入口仍是 `tests`；新增后端测试保持可递归发现。新增功能若横跨前后端，各自放入对应功能目录，并补充相应类型测试。
+
+多屏遮挡软件使用 VS 2022 Build Tools 的 MSVC x64、C++17 和本机 Windows SDK。从仓库根目录执行 `python -B tools/packaging/build_screen_cover.py --output <work/下尚不存在的绝对目录>`，产出 `ScreenCover.exe`、构建回执和对象文件。原生源文件逐项列入归属规则。隔离检查入口位于 `tests/fixtures/screen-cover`，使用任务 runner 在 `work/screen-privacy-lock/` 中生成验证结果。该程序独立于产品 WebView2 构建及 Python wheel。
 
 公开配置样例属于 `docs/examples/integrations`，受支持的旧记录格式样例属于 `docs/examples/legacy`；它们不是真实运行数据。新记录写入所选 profile，旧根 JSON/SQLite 的默认位置和显式导入合同保持。远端 reader 的独立依赖在 `tools/remote-reader/requirements.txt`，不要装进本机环境。根 `requirements.txt`、`rust-toolchain.toml` 和 `.cargo/config.toml` 保持现有工具入口。
 

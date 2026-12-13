@@ -32,6 +32,17 @@ class ArchitectureTests(TestCase):
                 self.assertEqual(policy.ownership_error('web/workbench-engine/' + name),
                                  'unregistered_workbench_source')
 
+    def test_screen_cover_has_an_explicit_native_source_boundary(self):
+        directory = 'native/desktop/screen-cover/'
+        for name in ('main.cpp', 'display_topology.cpp', 'display_topology.h', 'password.cpp',
+                     'password.h', 'overlay.cpp', 'overlay.h', 'screen_cover.manifest'):
+            with self.subTest(name=name):
+                self.assertIsNone(policy.ownership_error(directory + name))
+        for path in (directory + 'unknown.cpp', directory + 'ScreenCover.exe',
+                     'native/desktop/unknown.cpp'):
+            with self.subTest(path=path):
+                self.assertEqual(policy.ownership_error(path), 'unknown_native_owner')
+
     def test_shared_manifest_has_only_standard_library_imports(self):
         path = Path(__file__).resolve().parents[2] / 'src/control_everything/installation/manifest.py'
         for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
