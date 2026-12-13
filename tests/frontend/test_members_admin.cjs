@@ -136,3 +136,190 @@ test('Studio navigation exposes the remote member link only after an active admi
   assert.equal(f.q('a[aria-current="page"]').getAttribute('href'),'#settings/members');
   assert.equal(f.host.querySelectorAll('[aria-current="page"]').length,1);
 });
+
+test('name, account ID and status filter only the displayed page, without new requests', async t => {
+  const f = await setup(t);
+  f.rows[1].name = '陈小明';
+  f.rows[2].membership = 'disabled';
+  await f.mount();
+  const query = f.q('[data-node="query"]');
+  const search = text => { query.value = text; query.dispatchEvent(new f.w.Event('input')); };
+  assert.match(query.getAttribute('aria-label'), /本页/);
+  assert.equal(f.q('[data-node="toolbar"] a').getAttribute('href'), '#settings/account');
+  search('小明');
+  assert.equal(f.host.querySelectorAll('tbody tr').length, 1);
+  assert.match(f.q('tbody').textContent, /bob/);
+  search(' BOB ');
+  assert.match(f.q('tbody').textContent, /陈小明/);
+  await f.click('[data-filter="disabled"]');
+  assert.equal(f.q('tbody'), null);
+  assert.match(f.q('[data-node="list"]').textContent, /本页没有符合条件/);
+  search('');
+  assert.equal(f.q('[data-filter="disabled"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(f.q('tbody strong').textContent, 'member-0');
+  assert.match(f.q('[data-node="matches"]').textContent, /本页显示 1 \/ 25 位成员 · 本页 1 台电脑在线/);
+  await f.click('[data-filter="active"]');
+  search('member-23');
+  assert.equal(f.q('tbody'), null);
+  assert.equal(f.calls.length, 2);
+  await f.click('[data-action="next"]');
+  assert.equal(f.q('tbody strong').textContent, 'member-23');
+  assert.equal(f.q('[data-node="summary"]').textContent, '共 26 位成员');
+});
+
+const bobId = 'b'.repeat(24);
+const toggleBob = '[data-action="toggle"][data-sub="bob"]';
+const revoke = '[data-action="revoke"]';
+const revokePath = `/remote/api/devices/${bobId}/revoke`;
+
+async function openDevices(t) {
+  const f = await setup(t);
+  f.rows[0].devices = [{name:'管理员电脑', state:'online', device_id:'a'.repeat(24)}];
+  Object.assign(f.rows[1], {sessions:2, last_active:1700000000, devices:[
+    {name:'工作电脑 <b>', state:'offline', device_id:bobId, last_seen:1699999900},
+    {name:'旧电脑', state:'revoked', device_id:'c'.repeat(24)},
+    {name:'待清理', state:'revoking', device_id:'d'.repeat(24), cleanup_failed:true},
+    {name:'缺失标识', state:'online'},
+  ]});
+  await f.mount();
+  await f.click(toggleBob);
+  return f;
+}
+
+test('details escape device names, show session and activity data, and protect administrator devices', async t => {
+  const f = await openDevices(t);
+  assert.equal(f.q(toggleBob).getAttribute('aria-expanded'), 'true');
+  assert.match(f.q('.ce-mem-detail').textContent, /最近活动 .*2023.*有效浏览器会话 2/);
+  assert.match(f.q('.ce-mem-detail').textContent, /工作电脑 <b>.*离线.*最近在线 .*2023.*已撤销.*撤销中.*清理未完成/s);
+  assert.equal(f.q('tbody b'), null);
+  assert.doesNotMatch(f.host.innerHTML, /csrf-fixture/);
+  assert.equal(f.host.querySelectorAll(revoke).length, 1);
+  assert.equal(f.q(revoke).dataset.device, bobId);
+  await f.click(toggleBob);
+  assert.equal(f.q('.ce-mem-detail'), null);
+  await f.click('[data-action="toggle"][data-sub="owner"]');
+  assert.match(f.q('.ce-mem-detail').textContent, /管理员账号不能被停用/);
+  assert.equal(f.q(revoke), null);
+});
+
+test('device revocation checks the selected device, confirms, validates the session and refreshes the roster', async t => {
+  const f = await openDevices(t);
+  const original = f.w.fetch;
+  f.w.fetch = (url, opts) => {
+    if (url !== revokePath) return original(url, opts);
+    f.calls.push({url, opts});
+    f.rows[1].devices[0].state = 'revoked';
+    return Promise.resolve(reply(200, {device_id:bobId, state:'revoked', cleanup_error:null}));
+  };
+  f.q(revoke).dataset.device = 'a'.repeat(24);
+  await f.click(revoke);
+  assert.equal(f.confirms.length, 0);
+  f.q(revoke).dataset.device = bobId;
+  f.setConfirm(false);
+  await f.click(revoke);
+  assert.match(f.confirms[0].message, /工作电脑.*重新绑定/);
+  assert.equal(f.calls.length, 2);
+  f.setConfirm(true);
+  await f.click(revoke);
+  assert.deepEqual(f.calls.slice(2).map(c => c.url), ['/remote/api/session', revokePath, '/remote/api/session', '/remote/api/admin/roster?limit=25&offset=0']);
+  const post = f.calls[3].opts;
+  assert.equal(post.method, 'POST');
+  assert.equal(post.headers['X-CE-CSRF'], 'csrf-fixture');
+  assert.deepEqual(JSON.parse(post.body), {});
+  assert.match(f.q('[data-node="notice"]').textContent, /电脑已撤销/);
+  await f.click(toggleBob);
+  assert.equal(f.q(revoke), null);
+});
+
+test('a mismatched device or pending cleanup never announces a successful revocation', async t => {
+  for (const result of [{device_id:'a'.repeat(24), state:'revoked'}, {device_id:bobId, state:'revoking', cleanup_error:'cleanup_failed'}]) {
+    const f = await openDevices(t);
+    const original = f.w.fetch;
+    f.w.fetch = (url, opts) => url === revokePath ? Promise.resolve(reply(200, result)) : original(url, opts);
+    await f.click(revoke);
+    assert.match(f.q('[data-node="notice"]').textContent, /撤销尚未确认/);
+    assert.equal(f.q('tbody'), null);
+  }
+});
+
+test('confirmed revocation preserves a failed roster refresh message', async t => {
+  const f = await openDevices(t);
+  const original = f.w.fetch;
+  f.w.fetch = (url, opts) => {
+    if (url === revokePath) return Promise.resolve(reply(200, {device_id:bobId, state:'revoked'}));
+    return url.includes('/roster?') ? Promise.resolve(reply(503, {})) : original(url, opts);
+  };
+  await f.click(revoke);
+  assert.match(f.q('[data-node="notice"]').textContent, /电脑已撤销.*名册刷新失败/);
+  assert.equal(f.q('[data-node="notice"]').dataset.tone, 'error');
+  assert.equal(f.q('tbody'), null);
+});
+
+test('changing account, CSRF or admin membership during confirmation blocks the write', async t => {
+  for (const change of [{account:{sub:'other'}}, {csrf:'changed'}, {membership:'disabled'}, {admin:false}]) {
+    const f = await openDevices(t);
+    let finish;
+    f.w.CEUIDialog = {create: () => ({confirm: () => new Promise(resolve => { finish = resolve; }), dispose(){}})};
+    await f.click(revoke);
+    Object.assign(f.session, change);
+    finish(true);
+    await tick();
+    assert.equal(f.access.at(-1), false);
+    assert.equal(f.q('tbody'), null);
+    assert.equal(f.q('[data-node="toolbar"]').hidden, true);
+    assert.ok(!f.calls.some(c => c.opts.method === 'POST'));
+  }
+});
+
+test('disposal during the pre-write session check aborts it and ignores its late result', async t => {
+  const f = await openDevices(t);
+  let finish, signal;
+  f.w.fetch = (url, opts) => {
+    f.calls.push({url, opts});
+    signal = opts.signal;
+    return new Promise(resolve => { finish = resolve; });
+  };
+  await f.click(revoke);
+  assert.equal(f.calls.at(-1).url, '/remote/api/session');
+  f.dispose();
+  assert.equal(signal.aborted, true);
+  finish(reply(200, f.session));
+  await tick();
+  assert.ok(!f.calls.some(c => c.opts.method === 'POST'));
+  assert.equal(f.host.childElementCount, 0);
+});
+
+test('an aborted probe cannot retire a new page and a changed session never receives the roster', async t => {
+  const f = await setup(t);
+  let retired = 0;
+  f.w.CERemoteContext = {invalidate(){ retired++; }};
+  const controller = new AbortController();
+  f.session.session_changed = true;
+  const probe = f.w.StudioMembersAdmin.probe(controller.signal);
+  controller.abort();
+  assert.equal(await probe, false);
+  assert.equal(f.calls[0].opts.signal.aborted, true);
+  assert.equal(retired, 0);
+  await f.mount();
+  assert.equal(retired, 1);
+  assert.equal(f.access.at(-1), false);
+  assert.ok(f.calls.every(c => c.url === '/remote/api/session'));
+});
+
+test('a rejected write cannot race a refresh or leave stale success feedback', async t => {
+  const f = await setup(t);
+  await f.mount();
+  const original = f.w.fetch;
+  let finish;
+  f.w.fetch = (url, opts) => url.endsWith('/members/status')
+    ? new Promise(resolve => { finish = resolve; }) : original(url, opts);
+  await f.click('[data-action="status"][data-sub="bob"]');
+  assert.equal(f.q('[data-action="refresh"]').disabled, true);
+  await f.click('[data-action="refresh"]');
+  finish(reply(409, {}));
+  await tick();
+  assert.match(f.q('[data-node="notice"]').textContent, /状态不能更改/);
+  assert.equal(f.q('[data-node="notice"]').dataset.tone, 'error');
+  assert.equal(f.q('tbody'), null);
+  assert.equal(f.q('[data-action="refresh"]').disabled, false);
+});
