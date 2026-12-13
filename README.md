@@ -8,7 +8,7 @@
 
 ## 产品展示
 
-https://github.com/user-attachments/assets/40eb7ff9-c04e-4f62-90ff-64342e417eb2
+https://github.com/user-attachments/assets/5c42247d-b20f-4ed1-bf06-4cdfa84847a3
 
 源码开发版的工作台「新闻」每半小时采集一次，每天北京时间 06:31 根据过去 24 小时收录的文章更新 AI 热点榜。点开事件可查看各家报道和原文。[来源与热度说明](docs/guides/usage.md#每日-ai-热点榜)
 
