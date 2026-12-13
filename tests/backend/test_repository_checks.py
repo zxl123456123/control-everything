@@ -1,6 +1,8 @@
 """Repository policy checks use only synthetic repositories and runtime fixtures."""
+import contextlib
 import importlib.util
 import ctypes
+import io
 import json
 import hashlib
 from pathlib import Path
@@ -44,7 +46,14 @@ class RepositoryChecksTests(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def check(self, mode, *args):
-        code = CHECKS.main([mode, "--root", str(self.root), "--report", "work/fixture/report.json", *args])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = CHECKS.main([mode, "--root", str(self.root), "--report", "work/fixture/report.json", *args])
+        self.summary = output.getvalue()
+        self.assertRegex(self.summary,
+                         r"\ARepository check: (passed|blocked)\. blocked_candidates=\d+ privacy_findings=\d+ "
+                         r"gitleaks_findings=\d+ gitleaks=(completed|failed|not-run) scope_or_tool_errors=\d+"
+                         r"\. Inspect the local redacted report\.\n\Z")
         return code, json.loads((self.root / "work/fixture/report.json").read_text(encoding="utf-8"))
 
     def release(self, files, excluded=None):
@@ -58,8 +67,22 @@ class RepositoryChecksTests(unittest.TestCase):
                                          '--root', str(self.root), '--report', report],
                                         cwd=self.root, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(result.stdout + result.stderr, "Repository check: blocked. Invalid report path.\n")
                 self.assertFalse((self.root / 'work/report.json').exists())
                 self.assertFalse((self.root / 'work').exists())
+
+    def test_report_write_failure_never_prints_the_path_or_claims_success(self):
+        self.save("safe.txt", "safe\n")
+        self.save("work/fixture/manifest.json", json.dumps({"files": ["safe.txt"]}))
+        target = self.root / "work/fixture" / self.root.name
+        target.mkdir()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            code = CHECKS.main(["release", "--root", str(self.root), "--report", str(target),
+                                "--manifest", str(target.parent / "manifest.json")])
+        self.scanner.assert_called_once()
+        self.assertEqual(code, 1)
+        self.assertEqual(output.getvalue(), "Repository check: blocked. Report write failed.\n")
 
     @staticmethod
     def personal_path():
@@ -73,6 +96,7 @@ class RepositoryChecksTests(unittest.TestCase):
         code, report = self.check("changes", "--base", base, "--head", head)
         self.assertEqual(code, 0)
         self.assertEqual(report["findings"], [])
+        self.assertIn("passed. blocked_candidates=0 privacy_findings=0 gitleaks_findings=0", self.summary)
 
     def test_new_personal_value_blocks_without_echo(self):
         self.save("sample.txt", "safe\n")
@@ -82,6 +106,8 @@ class RepositoryChecksTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(report["findings"][0]["line"], 2)
         self.assertNotIn(self.personal_path(), json.dumps(report))
+        self.assertEqual({row["rule"] for row in report["findings"]}, {"absolute-windows-path", "personal-home-path"})
+        self.assertIn("blocked. blocked_candidates=0 privacy_findings=2", self.summary)
 
     def test_rename_does_not_reintroduce_old_values(self):
         self.save("old.txt", self.personal_path() + "\n")
@@ -99,6 +125,7 @@ class RepositoryChecksTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(len(report["findings"]), 3)
         self.assertNotIn("private-person", json.dumps(report))
+        self.assertIn("privacy_findings=3", self.summary)
 
     def test_document_addresses_and_placeholders_pass(self):
         self.save("sample.txt", "127.0.0.1 192.0.2.10 198.51.100.20 203.0.113.30\n/home/example/data\nC:/temporary/example\n")
@@ -278,9 +305,11 @@ class RepositoryChecksTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(report["gitleaks"]["exit_code"], 1)
         self.assertEqual(report["gitleaks"]["findings"], [finding])
+        self.assertIn("passed. blocked_candidates=0 privacy_findings=0 gitleaks_findings=0", self.summary)
         self.scanner.return_value = {"version": CHECKS.VERSION, "exit_code": 1,
-                                    "findings": [dict(finding, line=2)]}
+                                    "findings": [finding, dict(finding, line=2)]}
         self.assertEqual(self.release([finding["path"]])[0], 1)
+        self.assertIn("privacy_findings=0 gitleaks_findings=1 gitleaks=completed", self.summary)
 
     def test_workbench_excluded_windows_case_aliases_cannot_be_registered(self):
         self.save(".gitignore", "/work/\n")
@@ -322,6 +351,8 @@ class RepositoryChecksTests(unittest.TestCase):
                 code, report = self.release([name])
                 self.assertEqual(code, 1)
                 self.assertTrue(report["blocked"])
+                self.assertIn("blocked_candidates=1", self.summary)
+                self.assertIn("gitleaks=not-run scope_or_tool_errors=0", self.summary)
 
     def test_workbench_public_samples_are_exactly_registered(self):
         names = {
@@ -682,10 +713,16 @@ class RepositoryChecksTests(unittest.TestCase):
 
     def test_tool_exit_and_missing_tool_fail_closed(self):
         self.save("safe.txt", "safe\n")
-        self.scanner.return_value = {"version": CHECKS.VERSION, "exit_code": 2, "findings": []}
-        self.assertEqual(self.release(["safe.txt"])[0], 1)
-        self.scanner.side_effect = CHECKS.CheckError("tool-unavailable")
-        self.assertEqual(self.release(["safe.txt"])[0], 1)
+        for code in (1, 2):
+            with self.subTest(exit_code=code):
+                self.scanner.return_value = {"version": CHECKS.VERSION, "exit_code": code, "findings": []}
+                self.assertEqual(self.release(["safe.txt"])[0], 1)
+                self.assertIn("gitleaks_findings=0 gitleaks=failed", self.summary)
+        for error in (CHECKS.CheckError("tool-unavailable"), OSError(self.personal_path())):
+            with self.subTest(error=type(error).__name__):
+                self.scanner.side_effect = error
+                self.assertEqual(self.release(["safe.txt"])[0], 1)
+                self.assertIn("gitleaks=not-run scope_or_tool_errors=1", self.summary)
 
     def test_zero_missing_equal_and_unrelated_commits_fail(self):
         self.save("safe.txt", "safe")
@@ -693,6 +730,7 @@ class RepositoryChecksTests(unittest.TestCase):
         for base in ["0" * 40, "f" * 40, head, "--bad-option"]:
             with self.subTest(base=base):
                 self.assertEqual(self.check("changes", "--base=" + base, "--head", head)[0], 1)
+                self.assertIn("gitleaks=not-run scope_or_tool_errors=1", self.summary)
 
     def test_from_root_scans_the_root_commit_and_all_reachable_history(self):
         self.save('safe.txt', 'root fixture\n')
@@ -734,6 +772,8 @@ class RepositoryChecksTests(unittest.TestCase):
         code, report = self.check('changes', '--from-root', '--head', head)
         self.assertEqual(code, 1)
         self.assertTrue(report['blocked'])
+        self.assertIn("blocked_candidates=1", self.summary)
+        self.assertIn("gitleaks=not-run scope_or_tool_errors=0", self.summary)
         self.scanner.assert_not_called()
 
     def test_from_root_rejects_an_ambiguous_base_or_release_mode(self):
@@ -760,11 +800,12 @@ class RepositoryChecksTests(unittest.TestCase):
         self.assertEqual(report["merge_base"], original)
 
     def test_invalid_and_non_object_manifests_fail_without_values(self):
-        for content in ["[]", "null", '{"files":["."]}', '{"files":["../private"]}']:
+        for content in ["[]", "null", '{"files":[1]}', '{"files":["."]}', '{"files":["../private"]}']:
             self.save("work/fixture/manifest.json", content)
             code, report = self.check("release", "--manifest", str(self.root / "work/fixture/manifest.json"))
             self.assertEqual(code, 1)
             self.assertNotIn("../private", json.dumps(report))
+            self.assertIn("gitleaks=not-run scope_or_tool_errors=1", self.summary)
 
     def test_transient_forbidden_commit_blocks_before_scanner(self):
         self.save("safe.txt", "safe")

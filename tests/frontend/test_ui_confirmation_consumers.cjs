@@ -2,14 +2,13 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../..');
 const source = name => fs.readFileSync(path.join(root, 'web/workspace', name), 'utf8');
 const tick = async () => { for (let i = 0; i < 8; i++) await new Promise(resolve => setImmediate(resolve)); };
 async function environment(t, html = 'workspace.html') {
-  const { Window } = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const { Window } = await import('./node_modules/happy-dom/lib/index.js');
   const w = new Window({ url: 'http://fixture.test/studio#home', settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   w.document.write(source(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, '').replace(/<link\b[^>]*>/g, ''));
   for (const node of w.document.querySelectorAll('[hidden]')) node.hidden = false;
@@ -107,88 +106,86 @@ test('real Board closes one layer after accepted discard and preserves the detai
   f.button('关闭详情', detail).click(); await tick(); f.modal().querySelector('[data-confirm]').click(); await tick(); assert.equal(detail.open, false); assert.equal(posts.length, 0);
 });
 
-async function studioFixture(t) {
-  const f = await environment(t, 'studio-preview.html'), w = f.w;
-  const projects = ['p-a', 'p-b'].map(id => ({ id, name: '同名项目', archived: false, directories: [{ id: 'main', path: 'C:/example/' + id }], source: { kind: 'none' } }));
-  let pending = null; const posts = [];
-  w.fetch = async (url, options = {}) => {
-    const route = new URL(url, w.location.href).pathname; let body;
-    if (options.method === 'POST') {
-      assert.equal(route, '/api/workspace/projects/save'); posts.push(JSON.parse(options.body));
-      if (pending) return pending;
-      body = { status: 'ok', project: { ...posts.at(-1) } };
-    } else if (route === '/api/bootstrap') body = { capabilities: { profile: true }, csrf_token: 'fixture' };
-    else if (route === '/api/workspace') body = { projects: { status: 'available', items: projects }, sessions: { available: true, items: [] } };
-    else if (route === '/api/workspace/agents') body = { items: [] };
-    else if (route === '/api/workspace/items') body = { items: [], total: 0, list_revision: 1 };
-    else throw new Error('unmapped fixture route: ' + route);
-    return { ok: true, json: async () => body };
-  };
-  const host = w.document.getElementById('ce-studio'); host.id = 'fixture-mount';
-  for (const file of ['project-space.js', 'agents.js', 'studio-data.js', 'studio-shell.js', 'studio-preview.js']) w.eval(source(file));
-  host.id = 'ce-studio'; const dispose = w.StudioPreview.mount(host); t.after(dispose); await tick();
-  return { ...f, posts, projects,
-    async open(id) { w.dispatchEvent(new w.CustomEvent('platform-manage-project', { detail: { directory: 'C:/example/' + id } })); await tick(); return host.querySelector('dialog.ce-project-settings[open]'); },
-    defer() { let resolve; pending = new Promise(r => resolve = r); return (body, ok = true) => { pending = null; resolve({ ok, status: ok ? 200 : 409, json: async () => body }); }; } };
-}
-
-test('Studio D02 separates same-name object drafts, retains failure and clears only successful object', async t => {
-  const f = await studioFixture(t), w = f.w;
-  let dialog = await f.open('p-a'); f.input(dialog.querySelector('[name=name]'), 'A 草稿'); dialog.querySelector('[data-cancel-project]').click();
-  dialog = await f.open('p-b'); assert.equal(dialog.querySelector('[name=name]').value, '同名项目'); f.input(dialog.querySelector('[name=name]'), 'B 草稿'); dialog.querySelector('[data-cancel-project]').click();
-  dialog = await f.open('p-a'); assert.equal(dialog.querySelector('[name=name]').value, 'A 草稿');
-  const failed = f.defer(); dialog.querySelector('form').dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
-  dialog.dispatchEvent(new w.Event('cancel', { cancelable: true })); assert.equal(dialog.open, true); failed({ reason: 'directory_conflict' }, false); await tick();
-  assert.equal(dialog.open, true); assert.equal(dialog.querySelector('[name=name]').value, 'A 草稿'); assert.match(dialog.textContent, /其他活动项目/); assert.equal(w.document.activeElement, dialog.querySelector('[role=status]'));
-  dialog.querySelector('form').dispatchEvent(new w.Event('submit', { cancelable: true })); await tick(); assert.equal(dialog.open, false);
-  dialog = await f.open('p-a'); assert.equal(dialog.querySelector('[name=name]').value, '同名项目'); dialog.querySelector('[data-cancel-project]').click();
-  dialog = await f.open('p-b'); assert.equal(dialog.querySelector('[name=name]').value, 'B 草稿'); assert.equal(f.posts.length, 2);
-});
-
-test('Studio D02 late save cannot clear or close a newer draft; pending close never resubmits', async t => {
-  const f = await studioFixture(t), w = f.w;
-  const original = await f.open('p-a'); f.input(original.querySelector('[name=name]'), '原提交');
-  const finish = f.defer(); original.querySelector('form').dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
-  original.dispatchEvent(new w.Event('cancel', { cancelable: true })); original.dispatchEvent(new w.Event('cancel', { cancelable: true })); assert.equal(original.open, true);
-  let dialog = await f.open('p-b'); f.input(dialog.querySelector('[name=name]'), 'B 草稿'); dialog.querySelector('[data-cancel-project]').click();
-  dialog = await f.open('p-a'); f.input(dialog.querySelector('[name=name]'), '更新的 A 草稿');
-  finish({ status: 'ok', project: { id: 'p-a' } }); await tick();
-  assert.equal(dialog.open, true); assert.equal(dialog.querySelector('[name=name]').value, '更新的 A 草稿'); assert.equal(f.posts.length, 1);
-  dialog.querySelector('[data-cancel-project]').click(); dialog = await f.open('p-a'); assert.equal(dialog.querySelector('[name=name]').value, '更新的 A 草稿');
-});
-
-test('Studio D02 rechecks the same registered directory before writing', async t => {
-  const f = await studioFixture(t), w = f.w, dialog = await f.open('p-a');
-  f.input(dialog.querySelector('[name=name]'), '保留的名称草稿');
-  // Publish a new registry response through the real refresh action.
-  f.projects[0].directories[0].path = 'C:/example/moved-a';
-  w.document.querySelector('[data-action="refresh"]').click(); await tick();
-  dialog.querySelector('form').dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
-  assert.equal(f.posts.length, 0); assert.equal(dialog.open, true); assert.match(dialog.textContent, /项目登记已变化/); assert.equal(dialog.querySelector('[name=name]').value, '保留的名称草稿');
-});
-
-test('legacy project form retains per-ID drafts and queues one close behind the original save', async t => {
+async function projectForm(t) {
   const f = await environment(t), w = f.w;
   const script = source('workspace.js');
-  // Exclude only page startup; invoke the real form setup and save functions below.
+  // Skip page startup, including the full remote-context cleanup registration.
   w.eval(script.slice(0, script.lastIndexOf('\nmountWorkspaceTheme();')) + `
-    window.workspaceFixture = { openProject, setupProfile, mountWorkspaceTheme, disposeWorkspaceTheme,
-      configure(projects, write) { app.profileMode = true; app.capabilities = {}; app.snapshot = null; setupProfile();
-        app.snapshot = { projects: { items: projects } }; post = write; loadBase = async () => {}; loadProfile = async () => {}; },
-      setWrite(write) { post = write; } };
+    window.workspaceFixture = { openProject,
+      configure(projects, refreshed) { app.profileMode = true; app.capabilities = {}; app.snapshot = null; setupProfile();
+        app.snapshot = { projects: { items: projects } }; app.csrf = 'fixture';
+        loadBase = async () => refreshed('base'); loadProfile = async () => refreshed('profile'); } };
   `);
   const projects = ['p-a', 'p-b'].map(id => ({ id, name: '同名', directories: [{ id: 'main', path: 'C:/example/' + id }], source: { kind: 'none' } }));
-  const api = w.workspaceFixture, posts = []; let resolve;
-  api.configure(projects, (url, body) => { posts.push({ url, body }); return new Promise(r => resolve = r); });
-  const dialog = w.document.getElementById('project-dialog'), form = w.document.getElementById('project-form'), name = w.document.getElementById('project-name');
-  api.openProject(projects[0]); f.input(name, 'A 草稿'); w.document.getElementById('cancel-project').click();
-  api.openProject(projects[1]); assert.equal(name.value, '同名'); f.input(name, 'B 草稿'); w.document.getElementById('cancel-project').click();
-  api.openProject(projects[0]); assert.equal(name.value, 'A 草稿'); form.dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
-  dialog.dispatchEvent(new w.Event('cancel', { cancelable: true })); dialog.dispatchEvent(new w.Event('cancel', { cancelable: true }));
-  assert.equal(dialog.open, true); assert.equal(posts.length, 1); resolve({ status: 'ok', project: projects[0] }); await tick(); assert.equal(dialog.open, false);
-  api.openProject(projects[1]); assert.equal(name.value, 'B 草稿'); w.document.getElementById('cancel-project').click(); api.openProject(projects[0]); assert.equal(name.value, '同名');
-  api.setWrite(async () => { throw new Error('fixture failed save'); }); f.input(name, '失败草稿'); form.dispatchEvent(new w.Event('submit', { cancelable: true })); await tick();
-  assert.equal(dialog.open, true); assert.equal(name.value, '失败草稿'); assert.match(w.document.getElementById('project-feedback').textContent, /fixture failed save/); assert.equal(w.document.activeElement.id, 'project-feedback');
+  const posts = [], refreshes = [];
+  const api = w.workspaceFixture;
+  api.configure(projects, kind => refreshes.push(kind));
+  w.fetch = (url, options) => new Promise((resolve, reject) => {
+    posts.push({ url, body: JSON.parse(options.body), reject,
+      reply(body, status = 200) { resolve({ ok: status === 200, status, json: async () => body }); } });
+  });
+  const dialog = w.document.getElementById('project-dialog'), form = w.document.getElementById('project-form');
+  return { ...f, projects, posts, refreshes, dialog, form, name: w.document.getElementById('project-name'),
+    feedback: w.document.getElementById('project-feedback'),
+    open: api.openProject,
+    cancel() { dialog.dispatchEvent(new w.Event('cancel', { cancelable: true })); },
+    submit() { form.dispatchEvent(new w.Event('submit', { cancelable: true })); } };
+}
+
+test('legacy project form retains per-ID drafts and queues one close behind the original save', async t => {
+  const f = await projectForm(t), { projects, name, w } = f;
+  f.open(projects[0]); f.input(name, 'A 草稿'); w.document.getElementById('cancel-project').click();
+  f.open(projects[1]); assert.equal(name.value, '同名'); f.input(name, 'B 草稿'); w.document.getElementById('cancel-project').click();
+  f.open(projects[0]); assert.equal(name.value, 'A 草稿'); f.submit(); await tick();
+  f.cancel(); f.cancel();
+  assert.equal(f.dialog.open, true); assert.equal(f.posts.length, 1);
+  f.posts[0].reply({ status: 'ok', project: projects[0] }); await tick(); assert.equal(f.dialog.open, false);
+  assert.deepEqual(f.refreshes, ['base', 'profile']);
+  f.open(projects[1]); assert.equal(name.value, 'B 草稿'); w.document.getElementById('cancel-project').click();
+  f.open(projects[0]); assert.equal(name.value, '同名');
+  f.input(name, '失败草稿'); f.submit(); f.posts[1].reject(new Error('fixture failed save')); await tick();
+  assert.equal(f.dialog.open, true); assert.equal(name.value, '失败草稿');
+  assert.match(f.feedback.textContent, /fixture failed save/); assert.equal(w.document.activeElement, f.feedback);
+});
+
+test('directory conflict keeps the draft and focuses feedback until an explicit retry clears only that project', async t => {
+  const f = await projectForm(t), [a, b] = f.projects;
+  f.open(b); f.input(f.name, 'B 草稿'); f.cancel();
+  f.open(a); f.input(f.name, 'A 草稿');
+  const directory = f.form.querySelector('#project-directories input');
+  f.input(directory, b.directories[0].path);
+  f.submit(); f.cancel();
+  assert.equal(f.dialog.open, true);
+  f.posts[0].reply({ reason: 'directory_conflict' }, 409); await tick();
+  assert.equal(f.posts.length, 1); assert.deepEqual(f.refreshes, []);
+  assert.equal(f.dialog.open, true); assert.equal(f.name.value, 'A 草稿');
+  assert.equal(directory.value, b.directories[0].path);
+  assert.match(f.feedback.textContent, /这个目录已绑定到活动项目/);
+  assert.match(f.feedback.textContent, /打开已有项目 · 同名/);
+  assert.equal(f.w.document.activeElement, f.feedback);
+  f.input(directory, a.directories[0].path);
+  f.submit(); f.cancel(); f.posts[1].reply({ status: 'ok', project: a }); await tick();
+  assert.deepEqual(f.posts.map(post => [post.url, post.body.id, post.body.name, post.body.directories[0].path]),
+    [b, a].map(project => ['/api/workspace/projects/save', a.id, 'A 草稿', project.directories[0].path]));
+  assert.equal(f.dialog.open, false);
+  f.open(a); assert.equal(f.name.value, '同名'); f.cancel();
+  f.open(b); assert.equal(f.name.value, 'B 草稿');
+});
+
+test('a pending save blocks switching or resubmitting and a late remote result cannot refresh or close the form', async t => {
+  const f = await projectForm(t), [a, b] = f.projects;
+  const context = { active: true, context: 'fixture', storageScope: 'fixture', fetch: f.w.fetch, onInactive() {} };
+  f.w.CERemoteContext = context;
+  f.open(a); f.input(f.name, '原提交'); f.submit();
+  assert.equal(f.w.document.getElementById('project-fields').disabled, true);
+  f.open(b); f.submit(); f.cancel(); f.cancel();
+  assert.equal(f.posts.length, 1); assert.equal(f.posts[0].body.id, a.id);
+  assert.equal(f.w.document.getElementById('project-identity').textContent, a.id);
+  assert.equal(f.dialog.open, true); assert.equal(f.name.value, '原提交');
+  context.active = false;
+  f.posts[0].reply({ status: 'ok', project: a }); await tick();
+  assert.deepEqual(f.refreshes, []); assert.equal(f.posts.length, 1);
+  assert.equal(f.dialog.open, true); assert.equal(f.form.hidden, false); assert.equal(f.name.value, '原提交');
 });
 
 test('workspace theme consumes the declared head controller once and remounts with the same key', async t => {

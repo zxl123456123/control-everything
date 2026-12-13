@@ -1,5 +1,5 @@
 'use strict';
-// Isolated source-reader fixtures: no install, native build, runtime or skills launch.
+// Isolated source-reader fixtures: no engine install, native build, runtime or skills launch.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -7,7 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { spawnSync } = require('node:child_process');
-const { createRequire } = require('node:module');
+const yaml = require('./node_modules/yaml');
 const source = path.resolve(__dirname, '../../web/workbench-engine');
 const commit = '32370a5e05a22935adb79f6cbf83a3228fe879ac';
 let root;
@@ -93,33 +93,44 @@ test('native scratch rejects relative paths and linked parents without running a
   assert.deepEqual(fs.readdirSync(path.join(root, 'actual')), []);
 });
 
-// These lock-reader cases use the same installed YAML parser as the output probe.
-const yamlPath = path.join(source, 'node_modules/yaml/package.json');
+// Exercise the production lock reader with the parser pinned for the frontend tests.
 function lockPackages(text) {
   const builder = fs.readFileSync(path.resolve(__dirname, '../../tools/packaging/workbench_engine.py'), 'utf8');
   const code = builder.match(/LOCK_PACKAGES_READER = r"""([\s\S]*?)"""/)[1];
-  const yaml = createRequire(path.join(source, 'package.json'))('yaml');
   return new Function('source', 'yaml', code + '\nreturn readLockPackages(source,yaml);')(text, yaml);
 }
+test('frontend dependencies match the engine root importer and package integrity', () => {
+  const text = fs.readFileSync(path.join(source, 'pnpm-lock.yaml'), 'utf8');
+  const packages = lockPackages(text);
+  const importer = yaml.parseAllDocuments(text).find(doc => doc.hasIn(['importers', '.', 'dependencies'])).getIn(['importers', '.']).toJSON();
+  const versions = { 'happy-dom': importer.devDependencies['happy-dom'].version, yaml: importer.dependencies.yaml.version };
+  const lock = require('./package-lock.json');
+  assert.deepEqual(require('./package.json').devDependencies, versions);
+  assert.deepEqual(lock.packages[''].devDependencies, versions);
+  for (const [name, version] of Object.entries(versions)) {
+    const entry = lock.packages['node_modules/' + name];
+    assert.equal(entry.version, version);
+    assert.equal(entry.integrity, packages[name + '@' + version].resolution.integrity);
+  }
+});
 // A minimal copy of the real PNPM 12 two-document shape; these values are never installed.
 const managerLock = "---\nlockfileVersion: '9.0'\nimporters:\n  .:\n    packageManagerDependencies:\n      pnpm: {specifier: 12.14.0, version: 12.14.0}\npackages:\n  pnpm@12.14.0:\n    resolution: {integrity: sha512-fixture-manager}\nsnapshots: {}\n";
 const workspaceLock = "---\nlockfileVersion: '9.0'\nsettings: {autoInstallPeers: true}\nimporters:\n  .:\n    dependencies:\n      yaml: {specifier: 2.9.1, version: 2.9.1}\npackages:\n  yaml@2.9.1:\n    resolution: {integrity: sha512-fixture-workspace}\nsnapshots: {}\n";
-const lockTestOptions = { skip: !fs.existsSync(yamlPath) && 'Install the fixed engine dependencies for YAML parser tests' };
-test('PNPM 12 package-manager and workspace documents both contribute provenance', lockTestOptions, () => {
+test('PNPM 12 package-manager and workspace documents both contribute provenance', () => {
   const packages = lockPackages(managerLock + workspaceLock);
   assert.deepEqual(Object.keys(packages), ['pnpm@12.14.0', 'yaml@2.9.1']);
   assert.equal(packages['yaml@2.9.1'].resolution.integrity, 'sha512-fixture-workspace');
 });
-test('malformed later lock documents and repeated YAML keys retain parser errors', lockTestOptions, () => {
+test('malformed later lock documents and repeated YAML keys retain parser errors', () => {
   for (const broken of ["---\npackages: [broken\n", "---\nlockfileVersion: '9.0'\npackages: {}\npackages: {}\n"]) {
     assert.throws(() => lockPackages(managerLock + broken), error => error instanceof AggregateError && error.errors.length > 0);
   }
 });
-test('duplicate packages across lock documents cannot overwrite an earlier definition', lockTestOptions, () => {
+test('duplicate packages across lock documents cannot overwrite an earlier definition', () => {
   assert.throws(() => lockPackages(managerLock + managerLock), /duplicate_lock_package:pnpm@12.14.0/);
   assert.throws(() => lockPackages(managerLock + workspaceLock.replaceAll('yaml@2.9.1', 'pnpm@12.14.0')), /duplicate_lock_package/);
 });
-test('lock documents need the frozen version and a packages mapping', lockTestOptions, () => {
+test('lock documents need the frozen version and a packages mapping', () => {
   for (const invalid of ['', "---\nlockfileVersion: '9.0'\n", "---\nlockfileVersion: '9.0'\npackages: []\n",
     workspaceLock.replace("'9.0'", "'10.0'")]) {
     assert.throws(() => lockPackages(invalid), /lock_(documents_missing|packages_document_invalid)/);

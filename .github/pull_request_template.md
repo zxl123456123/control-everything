@@ -9,7 +9,7 @@
 
 ## 怎么确认有效？
 
-针对最终改动，列出本轮命令、退出码和结果。手动检查请写操作和看到的结果。注明失败和未验证项，有 GitHub 运行记录请附链接。
+针对最终改动，列出本轮命令、退出码和结果。手动检查请写操作和看到的结果。注明失败、警告、跳过原因和未验证项。有 GitHub 运行记录时附 SHA 和链接。前端改动分别记录[日常组与分发专项](https://github.com/zxl123456123/control-everything/blob/main/.github/CONTRIBUTING.md#前端日常检查)的范围和结果。
 界面改动须先在 develop 提供真实页面预览，经项目主导者确认后才合入、推送 main。
 
 ## 还有什么要注意？
@@ -18,6 +18,6 @@
 
 ## 审查与交接
 
-记录分支、工作树、文件负责人、当前状态、阻塞和下一步。如安排了独立审查，注明审查人和结果。
+记录分支、基线提交、文件负责人、当前状态、阻塞和下一步。写明工作树关闭结果或保留原因和负责人。本机可用 [`--check-handoff`](https://github.com/zxl123456123/control-everything/blob/main/docs/guides/development-files.md#当前任务入口) 提示缺项，请勿上传本机任务记录。如安排了独立审查，注明审查人和结果。
 
 当前快速开发阶段不强制 PR、独立审查或远端 CI。远端工作流、保护规则与审批要求以实际配置为准。详见[参与开发](https://github.com/zxl123456123/control-everything/blob/main/.github/CONTRIBUTING.md)。

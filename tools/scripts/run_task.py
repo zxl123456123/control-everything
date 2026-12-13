@@ -59,11 +59,56 @@ def replay(path, target):
         target.flush()
 
 
-def run_task(task, command, outputs, root=ROOT):
+def task_entry(task, root):
     if not re.fullmatch('[a-z0-9][a-z0-9-]*', task):
         raise ValueError('single_task_slug_required')
     root = unlinked(Path(root).absolute()).resolve()
-    entry = unlinked(root / 'docs/current' / task / 'README.md')
+    return root, unlinked(root / 'docs/current' / task / 'README.md')
+
+
+def check_handoff(task, root=ROOT):
+    root, entry = task_entry(task, root)
+    current = root / 'docs/current'
+    if not current.exists():
+        print('本机任务资料不可用。')
+        return 0
+    if not current.is_dir() or (entry.parent.exists() and not entry.parent.is_dir()):
+        raise ValueError('invalid_task_directory')
+    if not entry.exists():
+        print('缺少当前任务的 README.md，请人工核对。')
+        return 0
+    if not entry.is_file():
+        raise ValueError('invalid_task_readme')
+
+    fields = set()
+    states = set()
+    for line in entry.read_text(encoding='utf-8-sig').splitlines():
+        if re.match(r'^\s*##(?:\s|$)', line):
+            break
+        field = re.fullmatch(r'\s*(?:[-*+]\s+)?([^\s:：]+)\s*[:：]\s*(.*?)\s*', line)
+        if not field:
+            continue
+        name, value = field.groups()
+        if name in ('当前状态', '状态'):
+            state = re.match(r'(进行中|暂停|待验收|已结束)(?=$|[\s。.,，;；（(])', value)
+            states.add(state[1] if state else None)
+        elif value:
+            fields.add(name)
+
+    missing = [name for name in ('负责人', '验收', '证据', '工作树处置') if name not in fields]
+    if len(states) != 1 or None in states:
+        missing.insert(0, '当前状态')
+    if missing:
+        print('交接字段缺失或无法识别，请人工核对' + '、'.join(missing) + '。')
+    else:
+        print('交接模板字段齐全，未核实执行结果。')
+    if states == {'已结束'}:
+        print('当前任务标记为已结束，请复核归档。')
+    return 0
+
+
+def run_task(task, command, outputs, root=ROOT):
+    root, entry = task_entry(task, root)
     if not entry.is_file():
         raise ValueError('current_task_readme_required')
     task_dir = unlinked(root / 'work' / task).resolve()
@@ -118,13 +163,28 @@ def run_task(task, command, outputs, root=ROOT):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, exit_on_error=False)
     parser.add_argument('task', help='Existing docs/current/<task>/README.md task slug.')
+    parser.add_argument('--check-handoff', action='store_true',
+                        help='Check only the selected local task handoff fields, without running a command.')
     parser.add_argument('--output', action='append', default=[],
                         help='Declared output; task-relative or an absolute path inside the task. Repeatable.')
     arguments = list(sys.argv[1:] if argv is None else argv)
     separator = arguments.index('--') if '--' in arguments else len(arguments)
-    args = parser.parse_args(arguments[:separator])
+    try:
+        args, unknown = parser.parse_known_args(arguments[:separator])
+    except argparse.ArgumentError:
+        parser.error('Invalid task arguments.')
+    if unknown:
+        parser.error('Unexpected task arguments.')
+    if args.check_handoff:
+        if len(arguments) != 2 or '--check-handoff' not in arguments:
+            parser.error('Use only <task> --check-handoff, without outputs or a command.')
+        try:
+            return check_handoff(args.task)
+        except (OSError, ValueError):
+            print('run_task: 无法读取任务入口，请核对任务短名、路径和 UTF-8 编码。', file=sys.stderr)
+            return 1
     command = arguments[separator + 1:]
     if not command:
         parser.error('Use -- followed by a foreground command argv.')

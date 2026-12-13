@@ -56,11 +56,18 @@
 
 ### 启动项目自动编排
 
-在项目中打开“任务流水线”，选择事项和“本机工作树”，点击“启动 Codex”。需要先在这台电脑上配置并登录 Codex；启动后可查看规划、实施、测试和审查进度。
+以下按开发版源码说明，安装版和飞书入口以实际部署、项目授权为准。在这台电脑配置并登录 Codex 后，打开项目的「任务流水线」，选择事项和「本机工作树」，点击「启动 Codex」。这里可以查看规划、实施、测试和审查进度。
 
-如果项目已绑定获授权的飞书群，也可以在群里提出需求、讨论和选择方案，再确认交付结果。工具运行结束后仍需核对改动和测试记录，Agent 自述不等于人工验收。
+项目绑定获授权的飞书群并启用接入后，也可以在群里提需求、讨论和选择方案。阶段超时会停在原步骤。收到「阶段需要处理」卡片时，点「继续」会继续等当前步骤完成，点「取消」会请求停止当前会话。只有确认停止后才显示「已取消」。若提示「取消尚未确认」，流水线仍在等待处理，可以再次取消或继续等待。
 
 在原事项的「任务流水线」查看本次交付。验收要求按事项简报中的非空行列出。每行显示实测结果，可以打开本版的截图或检查记录。曾经提交过的版本可从历史交付查看。「未验证」表示这一步还需要复验，决定由原有的验收人作出。
+
+指定验收人核对本版改动和实测记录后，在飞书验收卡上选择操作。
+
+- **通过验收**记录本版通过并完成事项，不提交或推送代码。
+- **这个版本通过，集成 develop** 同时授权集成这一版。项目须已登记验证命令、候选工作树、目标工作树和远端，且目标通过预检。系统先复测候选副本，提交核准的文件，快进本地 develop，再复测目标副本。复测通过且远端基线仍一致后才推送 develop。目标未就绪时不会开始集成，仅通过验收也不会在目标就绪后自动集成。
+
+在流水线展开「候选与目标复测」和「集成 develop」核对结果与提交。若结果待核实，先比对集成记录和远端 develop。集成不涉及 main 或安装包发布。
 
 #### 验证命令如何提供证据
 
@@ -285,7 +292,7 @@ GET  /api/agent/tasks/<task_id>/review
 
 以下说明兼容管理入口保留的 HTTP 接口。
 
-兼容管理页 `/workspace-admin` 已提供事项人工验收表单；决策仍通过下列接口管理，没有单独的决策编辑页面。接口使用当前 profile 的管理库（当前新库为schema10），不是内置终端的工具审批入口。请求沿用 `X-Session-Client: panel`；写请求还须使用同源 `Origin`、`application/json` 和从 `/api/bootstrap` 获取的 `X-Session-CSRF`。不要将实际 token 写入公开文档或代码。
+兼容管理页 `/workspace-admin` 已提供事项人工验收表单。决策仍通过下列接口管理，没有单独的决策编辑页面。接口使用当前 profile 的[管理库](#导入旧记录与恢复)，内置终端的工具审批另行处理。请求沿用 `X-Session-Client: panel`，写请求还须使用同源 `Origin`、`application/json` 和从 `/api/bootstrap` 获取的 `X-Session-CSRF`。不要将实际 token 写入公开文档或代码。
 
 事项的 `POST /api/workspace/items` 和 `/api/workspace/items/update` 增加两个可选字段：`priority` 为 `0`（高）、`1`（普通）、`2`（低）或 `null`（未设置），`focus` 为整数 `0` 或 `1`，不接受布尔值。重点是持续人工标记，没有日期，也不会在午夜自动清除。旧客户端不传新字段时保持原行为。更新仍使用 `id`、`expected_revision` 和 `changes`，例如：
 
@@ -336,11 +343,18 @@ GET  /api/agent/tasks/<task_id>/review
 
 ## 导入旧记录与恢复
 
-当前新管理库使用schema10，配置仍独立兼容v1/v2/v3/v4/v5；备份manifest1至10分别对应schema1至10。新空profile直接初始化schema10，已有schema1至9不会随启动自动升级：先正常停止自己使用该profile的实例，再显式执行离线迁移。命令不会终止其他程序；锁忙、未知表/版本、校验失败或超预算会拒绝并保留原库及已生成备份，不截断历史值。
+本节命令适用于[从源码启动](#从源码启动)的环境。**本版源码新建的管理库为 schema 19**，profile 配置独立兼容 v1 至 v5。标签 `v0.1.0a21` 的源码使用 schema 18。请先核对实际版本，避免用开发版命令升级仍要交给旧程序的库。
+
+本版支持恢复版本 1 至 19 的备份，备份清单的版本对应源库结构。恢复会保留该结构。**已有或恢复出的 schema 1 至 18 都需显式迁移**，启动时不会自动升级。先正常停止使用该 profile 的所有实例，保留原数据，再逐条执行。将示例路径换成实际绝对路径。
 
 ```powershell
-& '.venv/Scripts/python.exe' -m control_everything.profile status --data-dir 'C:/example/SessionPanel/main'
-& '.venv/Scripts/python.exe' -m control_everything.profile migrate-tasks --data-dir 'C:/example/SessionPanel/main'
+& '.venv/Scripts/python.exe' -X utf8 -m control_everything.profile status --data-dir 'C:/example/SessionPanel/main'
+```
+
+仅当 `status` 或 `restore` 输出 `migration_required` 时，核对 `schema_version` 与 `next_command`，对同一目录执行以下命令。它会先备份再升级。成功时核对 `schema_version` 为 19 并保留备份。若提示锁忙、结构未知、校验失败或结果不明，停止后续操作，保留原目录、已有备份和报错信息，先核实状态。
+
+```powershell
+& '.venv/Scripts/python.exe' -X utf8 -m control_everything.profile migrate-tasks --data-dir 'C:/example/SessionPanel/main'
 ```
 
 迁移将旧tasks/todos收为一个可写模型，保留来源及原ID（包括空待办ID）、重复标题、原顺序、时间和NULL；旧接口通过适配读写同一模型。数据库中的tasks/todos是只读兼容视图，不能再用旧程序或直接SQL写入。新列表的顺序单独保存，不伪造两种来源的历史先后。schema3在保留旧视图的同时增加事项优先级、持续重点标记、审核记录和项目决策日志；schema4增加 assigned_agent_id、agent_runs 和 task_events，用于 Agent 领取、进度与审核证据；schema5增加 task_briefs、task_dispatches 和 agent_runs.dispatch_id，用于版本化事项说明与人工确认派发快照；schema6增加 task_sessions，用于事项与外部会话元数据关联（不保存聊天正文）；schema7为 task_sessions 增加 source_instance，同厂商多实例用独立命名空间；schema8增加 task_messages，用于人工补充要求/退回意见/等待人回答的手动交接记录；schema9增加 execution_runs、execution_events、execution_approvals，保存真实执行、事件及工具审批；schema10增加 task_native_runs、task_deliveries、task_native_message_delivery，保存原生运行绑定、版本化交付和输入回执，事项与验收记录同时增加交付及幂等关联字段。这些账本均纳入对应版本的备份恢复。
@@ -352,15 +366,16 @@ GET  /api/agent/tasks/<task_id>/review
 提交前会在目的 `backups/<UTC>-<random>/` 生成管理库、配置快照和 manifest。成功页面显示完整 counts、备份路径及排除范围；备份失败不提交导入，失败的 `.pending-*` 目录可能留作诊断。恢复在离线命令中写到另一个不存在或真正空的目录，拒绝覆盖已有 profile：
 
 ```powershell
-& '.venv/Scripts/python.exe' -m control_everything.profile restore --backup 'C:/example/SessionPanel/main/backups/<备份目录>' --data-dir 'C:/example/SessionPanel/restored'
-# Only when restore reports schema1-9 / migration_required:
-& '.venv/Scripts/python.exe' -m control_everything.profile migrate-tasks --data-dir 'C:/example/SessionPanel/restored'
-& '.venv/Scripts/python.exe' -m control_everything.gateway --data-dir 'C:/example/SessionPanel/restored' --port 14401
+& '.venv/Scripts/python.exe' -X utf8 -m control_everything.profile restore --backup 'C:/example/SessionPanel/main/backups/<备份目录>' --data-dir 'C:/example/SessionPanel/restored'
 ```
 
-恢复会校验 manifest、文件大小/哈希、schema 与 SQLite 完整性。停止自己的旧实例后另行启动恢复目录；不在线切换，不删除原 profile 或导入后的新记录。真实个人数据是否符合导入合同需实际校验，隔离 fixture 验证不能替代个人迁移结果。
+恢复会校验清单、文件大小和哈希、库结构与 SQLite 完整性。若输出 `migration_required`，把上面的迁移命令改用**恢复目录** `C:/example/SessionPanel/restored`。仅在恢复报告 `current` 或迁移成功后，才从恢复目录启动本版服务。不在线切换，不删除原 profile 或导入后的新记录。合成数据的验证结果不能替代个人迁移结果。
 
-恢复接受版本1至10的备份，先保留原schema结构，再由上述命令显式迁移旧库。需要退回旧程序时，先停新版实例并运行 `python -m control_everything.profile preserve-tasks --data-dir <绝对profile目录>`，验证包含升级后全部新增/变更的当前管理库私密备份，再把升级前旧备份恢复到另一个空目录。原管理库目录和保全件必须保留；保全不是把新语义自动反写旧库，单独回退代码不代表数据已无损降级。
+```powershell
+& '.venv/Scripts/python.exe' -X utf8 -m control_everything.gateway --data-dir 'C:/example/SessionPanel/restored' --port 14401
+```
+
+**回退旧程序前**，先停新版实例，使用新版的 `& '.venv/Scripts/python.exe' -X utf8 -m control_everything.profile preserve-tasks --data-dir '<绝对profile目录>'` 保全当前管理库。确认备份涵盖升级后的新增和变更，再把升级前、与旧程序兼容的备份恢复到另一个空目录，保留原目录和保全件。不要对这个回退目录执行新版迁移。新版记录不会自动写回旧库。
 
 新记录保存在所选 profile，源码旁旧 JSON/SQLite 与既有服务保留原位。任务负责人表示人工分配，不向 Agent 发送命令。资讯含来源与采样时间，不是推送流。
 

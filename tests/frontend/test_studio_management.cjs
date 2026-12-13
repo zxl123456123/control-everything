@@ -2,7 +2,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
@@ -11,8 +10,8 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const tick = async () => { await new Promise(resolve => setTimeout(resolve, 10)); for (let i = 0; i < 6; i++) await new Promise(resolve => setImmediate(resolve)); };
 const uuid = index => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 async function fixture(t, { hash = '#home', unified = false, writable = true, taskModule = true, progressModule = true, registration = false, remote = false } = {}) {
-  const { Window } = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
-  const { default: HistoryItemList } = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/history/HistoryItemList.js')).href);
+  const { Window } = await import('./node_modules/happy-dom/lib/index.js');
+  const { default: HistoryItemList } = await import('./node_modules/happy-dom/lib/history/HistoryItemList.js');
   // This pinned DOM truncates forward entries in replace(). Browser replaceState keeps them.
   // Correct only that simulator operation; product listeners and back()/forward() stay real.
   HistoryItemList.prototype.replace = function (item) {

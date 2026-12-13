@@ -257,7 +257,8 @@ def check_release(root, manifest, report, executable):
         raise CheckError("invalid-manifest")
     files = document.get("files")
     excluded = document.get("excluded", [])
-    if not isinstance(files, list) or not files or not isinstance(excluded, list):
+    if (not isinstance(files, list) or not files or not isinstance(excluded, list)
+            or not all(isinstance(value, str) for value in files)):
         raise CheckError("empty-or-invalid-manifest")
     report["excluded"] = [str(relative_path(path)) for path in excluded]
     if len(set(files)) != len(files):
@@ -449,6 +450,26 @@ def check_changes(root, base, head, report, executable, *, from_root=False):
     classify_gitleaks(report, policy_for)
 
 
+def scanner_state(leaks):
+    if not leaks:
+        return "not-run"
+    if leaks.get("exit_code") == 0 or (leaks.get("exit_code") == 1 and leaks.get("findings")):
+        return "completed"
+    return "failed"
+
+
+def print_summary(report):
+    leaks = report.get("gitleaks", {})
+    unresolved = leaks.get("unresolved_findings", leaks.get("findings", []))
+    # These stops are already counted as blocked candidates.
+    errors = sum(error not in {"forbidden-commit-content-not-read", "no-readable-candidates"}
+                 for error in report["errors"])
+    print(f"Repository check: {report['status']}. "
+          f"blocked_candidates={len(report['blocked'])} privacy_findings={len(report['findings'])} "
+          f"gitleaks_findings={len(unresolved)} gitleaks={scanner_state(leaks)} "
+          f"scope_or_tool_errors={errors}. Inspect the local redacted report.")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("changes", "release"))
@@ -488,10 +509,7 @@ def main(argv=None):
                 raise CheckError("base-and-head-required")
             check_changes(root, args.base, args.head, report, executable, from_root=args.from_root)
         leaks = report.get("gitleaks", {})
-        scan_finished = leaks.get("exit_code") == 0 or (
-            leaks.get("exit_code") == 1 and bool(leaks.get("findings"))
-            and not leaks.get("unresolved_findings", leaks.get("findings")))
-        if (not report["blocked"] and not report["findings"] and scan_finished
+        if (not report["blocked"] and not report["findings"] and scanner_state(leaks) == "completed"
                 and not leaks.get("unresolved_findings", leaks.get("findings"))):
             report["status"] = "passed"
     except CheckError as error:
@@ -501,12 +519,14 @@ def main(argv=None):
         report["errors"].append("scope-read-or-tool-failed")
     try:
         if not report_allowed:
+            print("Repository check: blocked. Invalid report path.", file=sys.stderr)
             return 1
         report_path.parent.mkdir(parents=True, exist_ok=True)
         report_path.write_text(json.dumps(report, ensure_ascii=True, indent=2) + "\n", encoding="utf-8")
-    except OSError:
+    except (OSError, ValueError):
+        print("Repository check: blocked. Report write failed.", file=sys.stderr)
         return 1
-    print("Repository check: " + report["status"] + "; inspect the local redacted report.")
+    print_summary(report)
     return 0 if report["status"] == "passed" else 1
 
 

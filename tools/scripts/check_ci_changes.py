@@ -81,9 +81,8 @@ def main(argv=None):
         if args.gitleaks is not None:
             arguments.extend(['--gitleaks', str(args.gitleaks)])
         return CHECKS.main(arguments)
-    except (OSError, ValueError) as error:
-        print('ci_changes_failed:' + (str(error) if isinstance(error, ValueError) else type(error).__name__),
-              file=sys.stderr)
+    except (OSError, ValueError):
+        print('ci_changes_failed: invalid-event-or-range', file=sys.stderr)
         return 1
 
 
