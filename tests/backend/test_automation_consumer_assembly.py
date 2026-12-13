@@ -44,6 +44,99 @@ class ConsumerAssemblyTests(AutomationQueueFixture):
         self.server.automation_consumer_service.close()
         self.assertEqual(len(self.host.calls), 3)
 
+    def test_connector_is_installed_before_wait_and_replaced_after_reassembly(self):
+        from types import SimpleNamespace
+        from control_everything.http.desktop import Desktop
+        from control_everything.workspace.automation_consumer import AutomationConsumer
+        from control_everything.workspace.native_progress import digest
+        from tests.backend.test_automation_queue import bind_actor, designate_actor
+        from tests.backend.test_automation_decisions import QUESTION
+        bind_actor(self.profile.store, self.project['id'], 'actor')
+        designate_actor(self.profile.store, self.item['id'], 'actor')
+        self.host.kind, self.host.verdict, self.host.decision = 'feature', 'discuss', QUESTION
+        from control_everything.workspace.automation_flow import AutomationQueue
+        queue = AutomationQueue(self.profile.store)
+        consumer = AutomationConsumer(queue, self.host)
+        for _ in range(11):
+            consumer.run_once()
+        queue.release(consumer.lease)
+        route = dict(producer_id='father', channel_account_id='account', app_id='app', chat_id='chat',
+                     project_id=self.project['id'], device_id='device', generation=1)
+        device = dict(hub_origin='https://hub.example.test', device_id='device', generation=1,
+                      credential_revision=1, routes=[dict(route,route_ref=digest(route))])
+        issued = threading.Event()
+        def publish(value):
+            self.assertEqual(value['route_ref'],digest(route))
+            issued.set()
+            return {'id':'card','state':'sent'}
+        connector = SimpleNamespace(current_binding=lambda:device, decision_snapshot=lambda:device,
+                                    refresh_decision_context=lambda:device, publish_waiting_card=publish)
+        Desktop(self.server,self.runtime,connector=connector)
+        self.assertTrue(issued.wait(5))
+        old = self.server.automation_consumer_service
+        self.assertEqual(connector.on_mailbox, old.wake)
+        self.server.attach_workbench_runtime(self.runtime)
+        worker = self.server.automation_consumer_service
+        self.assertEqual(connector.on_mailbox, worker.wake)
+        self.assertIsNone(old.consumer.on_wait)
+        self.assertIsNone(old.consumer.queue.decisions.send)
+        device['routes'] = []
+        self.assertEqual(worker.consumer.queue.decisions.snapshot()['routes'], [])
+        self.server.server_close()
+        self.assertIsNone(connector.on_mailbox)
+
+    def test_decision_http_routes_reserve_one_follow_up_on_the_owning_worker(self):
+        import json
+        from http.client import HTTPConnection
+        from tests.backend.test_automation_decisions import QUESTION
+        self.host.kind, self.host.verdict, self.host.decision = 'feature', 'discuss', QUESTION
+        self.server.expected_host = f'{HOST}:{self.server.server_port}'
+        self.server.origin = self.server.local_origin = 'http://' + self.server.expected_host
+        self.server.csrf_token = 'fixture-assembly'
+        self.server.attach_workbench_runtime(self.runtime)
+        thread = threading.Thread(target=self.server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join,3)
+        self.addCleanup(self.server.shutdown)
+        def call(body=None, suffix='', **extra):
+            connection = HTTPConnection(HOST,self.server.server_port,timeout=5)
+            try:
+                connection.request('GET' if body is None else 'POST',
+                    f"/api/workspace/tasks/{self.item['id']}/automation-decision{suffix}",
+                    json.dumps(body) if body is not None else None,
+                    {'Origin':self.server.origin,'X-Session-CSRF':self.server.csrf_token,
+                     'Content-Type':'application/json','X-Session-Client':'panel', **extra})
+                response = connection.getresponse()
+                return response.status, json.loads(response.read())
+            finally:
+                connection.close()
+        deadline = time.monotonic()+6
+        while time.monotonic() < deadline:
+            self.server.automation_consumer_service.wake()
+            status, question = call()
+            self.assertEqual(status, 200, question)
+            if question['kind']=='plan_choice':
+                break
+            time.sleep(.03)
+        else:
+            self.fail('No current decision')
+        self.assertEqual(call(**{'X-CE-Proxy-Token':'proxy'})[0],403)
+        ref = question['ref']
+        body = dict(ref=ref, client_token='request', confirmed=True, action='choose', option_id='left')
+        self.assertEqual(call(body, **{'X-Session-CSRF':'wrong'})[0],403)
+        self.assertEqual(call({**body,'actor':'local_owner'})[0],422)
+        status, response = call(body)
+        self.assertEqual(status,200,response)
+        self.assertEqual(response['disposition'],'applied')
+        self.assertEqual(call(body)[1]['disposition'],'replayed')
+        self.assertEqual(call(dict(ref=ref,client_token='request'),'/status')[1]['result_ref'],response['result_ref'])
+        self.assertEqual(call(dict(body,option_id='right'))[0],409)
+        status, late = call(dict(body,client_token='late',option_id='right'))
+        self.assertEqual(status,409)
+        self.assertEqual(late['latest_result'],'桌面已选择「Left」')
+        self.assertEqual(call(dict(ref=ref,client_token='late'),'/status'),(200,late))
+        self.assertEqual(call()[1]['latest_result'],late['latest_result'])
+
     def test_failed_old_close_preserves_adapter_and_does_not_replace(self):
         old = Mock()
         old.close.side_effect = RuntimeError('automation_consumer_close_timeout')

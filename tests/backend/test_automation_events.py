@@ -120,13 +120,21 @@ class AutomationEventStorageTests(unittest.TestCase):
                                                                    'verification': spec})
         self.assertEqual(explicit['payload']['request']['verification'], spec)
 
+    def test_verification_accepts_a_ten_minute_budget(self):
+        import sys
+        from control_everything.workspace.automation_config import MAX_VERIFICATION_TIMEOUT_SECONDS
+        spec = {'argv': [sys.executable, 'test.py'], 'source_files': ['test.py'],
+                'timeout': MAX_VERIFICATION_TIMEOUT_SECONDS}
+        event = self.service().enable_task_automation(self.item['id'], {**self.request(), 'verification': spec})
+        self.assertEqual(event['payload']['request']['verification']['timeout'], MAX_VERIFICATION_TIMEOUT_SECONDS)
+
     def test_verification_rejects_invalid_paths_types_budgets_and_extra_fields(self):
         import sys
         valid = {'argv': [sys.executable, 'test.py'], 'source_files': ['test.py'], 'timeout': 10}
         cases = [{'argv': []}, {'argv': ['python', 'test.py']}, {'argv': [sys.executable, '']},
             {'source_files': []}, {'source_files': ['../outside.py']}, {'source_files': [str(self.root / 'outside.py')]},
             {'source_files': ['test.py', './test.py']}, {'timeout': True}, {'timeout': float('nan')},
-            {'timeout': float('inf')}, {'timeout': 10 ** 400}, {'timeout': 0}, {'timeout': 21}, {'cwd': str(self.root)},
+            {'timeout': float('inf')}, {'timeout': 10 ** 400}, {'timeout': 0}, {'timeout': 601}, {'cwd': str(self.root)},
             {'output_dir': str(self.root / 'output')}]
         for changes in cases:
             with self.subTest(changes=changes), self.assertRaises(ProfileError):

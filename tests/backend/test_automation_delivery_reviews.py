@@ -6,11 +6,14 @@ from unittest.mock import Mock, patch
 
 from control_everything.http.gateway import HOST, PanelHandler, PanelServer
 from control_everything.input_validation import ProfileError
+from control_everything.workspace import automation_human_decisions as decisions
 from control_everything.workspace.automation_consumer import AutomationConsumer
 from control_everything.workspace.automation_flow import AutomationQueue
+from control_everything.workspace.automation_identities import actor_authorized, decision_authorized
+from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
 from tests.backend import test_automation_deliveries as deliveries
 from tests.backend.test_automation_consumer import PlanningHost
-from tests.backend.test_automation_queue import AutomationQueueFixture
+from tests.backend.test_automation_queue import AutomationQueueFixture, bind_actor, designate_actor
 
 
 class AutomationDeliveryReviewTests(AutomationQueueFixture):
@@ -31,9 +34,97 @@ class AutomationDeliveryReviewTests(AutomationQueueFixture):
         self.approval = {'expected_revision':item['revision'],'progress_revision':item['progress_revision'],
             'delivery_id':self.delivery,'verdict':'approved','reason':'Reviewed exact change','confirmed':True,'client_token':'owner-one'}
 
+    def record_button(self, card):
+        button, = [element['value'] for element in card['body']['elements']
+                   if element.get('value', {}).get('decision_id') == 'record-' + self.delivery]
+        self.assertEqual(button['flow_id'], self.published['flow']['id'])
+        return {key: value for key, value in button.items() if key != 'flow_id'}
+
+    def review_facts(self):
+        with self.profile.store.connection() as db:
+            item = db.execute('SELECT state, current_delivery_id, accepted_delivery_id FROM task_items WHERE id=?',
+                              (self.item['id'],)).fetchone()
+            reviews = db.execute('SELECT * FROM task_reviews WHERE task_id=?', (self.item['id'],)).fetchall()
+        return tuple(item), [dict(row) for row in reviews]
+
+    def assert_recorded(self, binding, envelope):
+        item, reviews = self.review_facts()
+        self.assertEqual(item, ('done', self.delivery, self.delivery))
+        self.assertEqual(len(reviews), 1)
+        review = reviews[0]
+        self.assertEqual((review['delivery_id'], review['client_token'], review['reviewer'], review['verdict']),
+                         (self.delivery, 'record-' + self.delivery, 'ou-owner', 'approved'))
+        evidence = json.loads(review['evidence_json'])
+        self.assertEqual(evidence['flow_id'], self.published['flow']['id'])
+        self.assertEqual(evidence['acceptance_card'], {
+            **{key: binding[key] for key in ('hub_origin', 'device_id', 'generation')},
+            'inbox_id': envelope['id'], 'event_id': envelope['event_id'],
+            'message_id': envelope['payload']['message_id']})
+        with self.profile.store.connection() as db:
+            flow = self.queue._view(db, evidence['flow_id'])['flow']
+            self.assertIsNone(db.execute("SELECT 1 FROM automation_steps WHERE flow_id=? AND kind='integrate'",
+                                         (flow['id'],)).fetchone())
+        self.assertEqual((flow['status'], flow['phase']), ('completed', 'acceptance'))
+        self.assertEqual(flow['attention']['accepted_review_id'], review['id'])
+        self.assertNotIn('integration_target', flow['attention'])
+        return review
+
+    def _check_stored_record(self, *, actor='ou-owner', stale=False):
+        store = self.profile.store
+        binding = dict(hub_origin='https://hub.example.test', device_id='device', generation=1,
+                       credential_revision=1)
+        for name in {'ou-owner', actor}:
+            bind_actor(store, self.project['id'], name)
+        designate_actor(store, self.item['id'], 'ou-owner')
+        button = self.record_button(decisions.acceptance_card(self.published['flow']))
+        payload = dict(kind='feishu_card_decision', project_id=self.project['id'], app_id='app',
+                       channel_account_id='account', chat_id='chat', message_id='om-record',
+                       actor_open_id='ou-owner', decision=button)
+        inbox = RemoteAutomationInbox(store)
+        envelope = dict(id='inbox-invalid', event_id='event-invalid', source='feishu:test', lease_id='lease',
+                        lease_expires_at=100, payload={**payload, 'actor_open_id': actor, 'decision': dict(button)})
+        if stale:
+            envelope['payload']['decision']['expected_revision'] -= 1
+        baseline = self.review_facts()
+        self.assertEqual(baseline, (('review', self.delivery, None), []))
+        inbox.receive(binding, envelope)
+        with store.connection() as db:
+            raw = db.execute('SELECT payload_json FROM automation_remote_inbox WHERE message_id=?',
+                             (envelope['id'],)).fetchone()['payload_json']
+        parsed = decisions._stored_acceptance(raw)
+        self.assertIsNotNone(parsed)
+        self.assertEqual((parsed['approval'], parsed['actor_id']), ('record', actor))
+        self.assertTrue(actor_authorized(store, self.project['id'], actor, app_id='app', device=binding))
+        allowed = decision_authorized(store, actor, task_id=parsed['task_id'], trusted=parsed['trusted'], device=binding)
+        self.assertEqual(allowed, actor == 'ou-owner')
+        with patch.object(decisions, 'review_delivery', wraps=decisions.review_delivery) as review:
+            self.assertEqual(decisions.apply_acceptance_decisions(store, self.service, binding), [])
+        if stale:
+            review.assert_called_once()
+            with self.assertRaisesRegex(ProfileError, '^item_changed$'):
+                decisions.review_delivery(*review.call_args.args, **review.call_args.kwargs)
+        else:
+            review.assert_not_called()
+        self.assertEqual(self.review_facts(), baseline)
+
+        valid = dict(envelope, id='inbox-valid', event_id='event-valid', lease_id='fresh', payload=payload)
+        inbox.receive(binding, valid)
+        first, = decisions.apply_acceptance_decisions(store, self.service, binding)
+        self.assertFalse(first['replayed'])
+        saved = self.assert_recorded(binding, valid)
+        self.assertEqual(first['review']['id'], saved['id'])
+        inbox.acknowledge(binding, valid['id'], valid['lease_id'])
+        replay, = decisions.apply_acceptance_decisions(store, self.service, binding)
+        self.assertTrue(replay['replayed'])
+        self.assertEqual(self.assert_recorded(binding, valid), saved)
+
+    def test_bound_sender_cannot_record_for_the_designated_acceptor(self):
+        self._check_stored_record(actor='ou-colleague')
+
+    def test_designated_acceptor_cannot_record_a_stale_item_revision(self):
+        self._check_stored_record(stale=True)
+
     def test_stored_feishu_acceptance_records_only_the_current_delivery(self):
-        from control_everything.workspace.automation_human_decisions import apply_acceptance_decisions
-        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
         binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
                    'credential_revision': 1}
         decision = {'namespace': 'control-everything.automation.v1', 'decision_id': 'decision-1',
@@ -45,16 +136,15 @@ class AutomationDeliveryReviewTests(AutomationQueueFixture):
                                  'lease_id': 'lease', 'lease_expires_at': 10, 'payload': {
                                      'kind': 'feishu_card_decision', 'actor_open_id': 'ou-owner',
                                      'decision': dict(decision, decision_id='stale', expected_revision=decision['expected_revision'] + 1)}})
-        self.assertEqual(apply_acceptance_decisions(self.profile.store, self.service, binding), [])
+        self.assertEqual(decisions.apply_acceptance_decisions(self.profile.store, self.service, binding), [])
         inbox.receive(binding, {'id': 'om-accept', 'source': 'feishu:test', 'event_id': 'evt-accept',
                                  'lease_id': 'lease-2', 'lease_expires_at': 11, 'payload': {
                                      'kind': 'feishu_card_decision', 'project_id': self.project['id'],
                                      'app_id': 'app', 'actor_open_id': 'ou-owner', 'decision': decision}})
-        from tests.backend.test_automation_queue import bind_actor, designate_actor
         bind_actor(self.profile.store, self.project['id'], 'ou-owner')
         designate_actor(self.profile.store, self.item['id'], 'ou-owner')
-        first = apply_acceptance_decisions(self.profile.store, self.service, binding)
-        second = apply_acceptance_decisions(self.profile.store, self.service, binding)
+        first = decisions.apply_acceptance_decisions(self.profile.store, self.service, binding)
+        second = decisions.apply_acceptance_decisions(self.profile.store, self.service, binding)
         self.assertFalse(first[0]['replayed'])
         self.assertTrue(second[0]['replayed'])
         with self.profile.store.connection() as connection:
@@ -67,8 +157,6 @@ class AutomationDeliveryReviewTests(AutomationQueueFixture):
         self.assertEqual(reviewer, 'ou-owner')
 
     def test_changed_source_does_not_accept_the_stored_delivery(self):
-        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
-        from tests.backend.test_automation_queue import bind_actor, designate_actor
         cards = []
         self.consumer.on_wait = cards.append
         (self.root / 'repo' / 'input.txt').write_bytes(b'changed after the test')
@@ -100,8 +188,6 @@ class AutomationDeliveryReviewTests(AutomationQueueFixture):
         self.assertNotIn('verdict', value)
 
     def test_unbound_actor_does_not_accept_the_current_delivery(self):
-        from control_everything.workspace.automation_human_decisions import apply_acceptance_decisions
-        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
         binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
                    'credential_revision': 1}
         decision = {'namespace': 'control-everything.automation.v1', 'decision_id': 'decision-stranger',
@@ -112,7 +198,7 @@ class AutomationDeliveryReviewTests(AutomationQueueFixture):
             'id': 'om-stranger', 'source': 'feishu:test', 'event_id': 'evt-stranger', 'lease_id': 'lease',
             'lease_expires_at': 10, 'payload': {
                 'kind': 'feishu_card_decision', 'actor_open_id': 'ou-stranger', 'decision': decision}})
-        self.assertEqual(apply_acceptance_decisions(self.profile.store, self.service, binding), [])
+        self.assertEqual(decisions.apply_acceptance_decisions(self.profile.store, self.service, binding), [])
         with self.profile.store.connection() as connection:
             accepted = connection.execute('SELECT accepted_delivery_id FROM task_items WHERE id=?',
                                           (self.item['id'],)).fetchone()['accepted_delivery_id']

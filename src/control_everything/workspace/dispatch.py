@@ -5,6 +5,7 @@ import json
 from uuid import uuid4
 
 from control_everything.input_validation import ProfileError
+from control_everything.workspace.automation_boundaries import automation_control_state
 from control_everything.workspace.store import WorkspaceError, now_utc
 from control_everything.workspace.task_schema import MAX_REVISION
 
@@ -98,29 +99,36 @@ def get_brief(profile, task_id):
 
 
 def save_brief(profile, task_id, body):
-    expected, request, acceptance, constraints, references, directory = _brief_body(body)
     with profile.store.connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
-        item = _task(connection, task_id)
-        if directory is not None:
-            _directory(connection, item["project_id"], directory)
-        current = _brief(connection, task_id)
-        if current["revision"] != expected:
-            raise ProfileError("brief_changed", status=409)
-        if current["revision"] >= MAX_REVISION:
-            raise ProfileError("revision_exhausted", "brief", status=409)
-        stamp = now_utc()
-        revision = current["revision"] + 1
-        connection.execute(
-            "INSERT INTO task_briefs(task_id,request_text,acceptance_text,constraints_text,references_json,"
-            "execution_directory_id,revision,updated_at) VALUES(?,?,?,?,?,?,?,?) "
-            "ON CONFLICT(task_id) DO UPDATE SET request_text=excluded.request_text,"
-            "acceptance_text=excluded.acceptance_text,constraints_text=excluded.constraints_text,"
-            "references_json=excluded.references_json,execution_directory_id=excluded.execution_directory_id,"
-            "revision=excluded.revision,updated_at=excluded.updated_at",
-            (task_id, request, acceptance, constraints, json.dumps(references, ensure_ascii=False),
-             directory, revision, stamp))
+        save_brief_in_connection(connection, task_id, body)
     return get_brief(profile, task_id)
+
+
+def save_brief_in_connection(connection, task_id, body):
+    """Keep the brief and its replacement workflow in one transaction."""
+    expected, request, acceptance, constraints, references, directory = _brief_body(body)
+    item = _task(connection, task_id)
+    if automation_control_state(connection, task_id)["frozen"]:
+        raise ProfileError("automation_managed_item", status=409)
+    if directory is not None:
+        _directory(connection, item["project_id"], directory)
+    current = _brief(connection, task_id)
+    if current["revision"] != expected:
+        raise ProfileError("brief_changed", status=409)
+    if current["revision"] >= MAX_REVISION:
+        raise ProfileError("revision_exhausted", "brief", status=409)
+    stamp = now_utc()
+    revision = current["revision"] + 1
+    connection.execute(
+        "INSERT INTO task_briefs(task_id,request_text,acceptance_text,constraints_text,references_json,"
+        "execution_directory_id,revision,updated_at) VALUES(?,?,?,?,?,?,?,?) "
+        "ON CONFLICT(task_id) DO UPDATE SET request_text=excluded.request_text,"
+        "acceptance_text=excluded.acceptance_text,constraints_text=excluded.constraints_text,"
+        "references_json=excluded.references_json,execution_directory_id=excluded.execution_directory_id,"
+        "revision=excluded.revision,updated_at=excluded.updated_at",
+        (task_id, request, acceptance, constraints, json.dumps(references, ensure_ascii=False),
+         directory, revision, stamp))
 
 
 def _agent(agent_settings, agent_id):
@@ -224,6 +232,8 @@ def _execution_facts(connection, profile, dispatch_id, agent_settings):
             or dispatch["external_ref"] is not None):
         raise ProfileError("dispatch_state_conflict", "delivery_state", status=409)
     task = _task(connection, dispatch["task_id"])
+    if automation_control_state(connection, task["id"])["managed"]:
+        raise ProfileError("automation_managed_item", status=409)
     if connection.execute('SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1', (task['id'],)).fetchone():
         raise ProfileError('session_conflict', status=409)
     if task["state"] in ("review", "done"):
@@ -360,6 +370,8 @@ def create_dispatch(profile, task_id, body):
     with profile.store.connection() as connection:
         connection.execute("BEGIN IMMEDIATE")
         item = _task(connection, task_id)
+        if automation_control_state(connection, task_id)["managed"]:
+            raise ProfileError("automation_managed_item", status=409)
         if item["state"] in ("review", "done"):
             raise ProfileError("dispatch_state_conflict", status=409)
         if connection.execute('SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1', (task_id,)).fetchone():
@@ -422,6 +434,8 @@ def mark_sent(store, dispatch_id):
             raise ProfileError("dispatch_not_found", status=404)
         if row["delivery_state"] != "previewed":
             raise ProfileError("dispatch_state_conflict", status=409)
+        if automation_control_state(connection, row["task_id"])["managed"]:
+            raise ProfileError("automation_managed_item", status=409)
         stamp = now_utc()
         connection.execute("UPDATE task_dispatches SET delivery_state='sent',sent_at=?,updated_at=? WHERE id=?",
                            (stamp, stamp, dispatch_id))

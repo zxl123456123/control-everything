@@ -1,11 +1,27 @@
 import { useCallback, useEffect } from 'react'
 import type { AutomationTemplate } from './automation-templates'
+import type { AutomationDraft } from './AutomationEditorDialog'
 import { getDefaultWorktree } from './automation-draft-model'
 import type { AutomationsPageDestinationState } from './use-automations-page-destination-state'
 import type { AutomationsPageDestinationFormState } from './use-automations-page-destination-form'
 import type { AutomationsPageLocalState } from './use-automations-page-local-state'
 import type { AutomationsPageRefresh } from './use-automations-page-refresh'
 import type { AutomationsPageSetupState } from './use-automations-page-setup-state'
+
+export function applyAutomationTemplate(current: AutomationDraft, template: AutomationTemplate): AutomationDraft {
+  return {
+    ...current,
+    name: template.name,
+    prompt: template.prompt,
+    preset: template.preset,
+    time: template.time ?? current.time,
+    dayOfWeek: template.dayOfWeek ?? current.dayOfWeek,
+    customSchedule: '',
+    agentId: template.agentId ?? current.agentId,
+    missedRunGraceMinutes: template.missedRunGraceMinutes ?? current.missedRunGraceMinutes,
+    scheduleWarning: null
+  }
+}
 
 /** Synchronizes draft defaults, setup policy, and templates. */
 export function useAutomationDraftEffects({
@@ -110,18 +126,7 @@ export function useAutomationDraftEffects({
 
   const applyTemplateToDraft = useCallback(
     (template: AutomationTemplate): void => {
-      setDraft((current) => ({
-        ...current,
-        name: template.name,
-        prompt: template.prompt,
-        preset: template.preset,
-        time: template.time ?? current.time,
-        dayOfWeek: template.dayOfWeek ?? current.dayOfWeek,
-        customSchedule: '',
-        agentId: template.agentId ?? current.agentId,
-        missedRunGraceMinutes: template.missedRunGraceMinutes ?? current.missedRunGraceMinutes,
-        scheduleWarning: null
-      }))
+      setDraft((current) => applyAutomationTemplate(current, template))
     },
     [setDraft]
   )

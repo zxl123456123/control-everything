@@ -73,6 +73,22 @@ export const ProviderHandle = z.discriminatedUnion('kind', [
  *  beyond Claude and Codex only to a host advertising the registered-agents capability. */
 export const StructuredAgent = z.string().refine(isStructuredAgentId, 'Invalid agent')
 
+export const ChatHandoffStateParams = z.object({ sessionId: SessionId }).strict()
+
+export const ChatHandoffParams = ChatHandoffStateParams.extend({
+  operationId: z.string().regex(/^\d{13}-[0-9a-f]{32}$/),
+  expectedRuntimeFence: z.number().int().positive(),
+  targetAgent: StructuredAgent,
+  text: z
+    .string()
+    .min(1)
+    .max(MAX_PROMPT_BYTES)
+    .refine(
+      (text) => text.trim().length > 0 && new TextEncoder().encode(text).length <= MAX_PROMPT_BYTES,
+      'Follow-up must contain text within the message size limit'
+    )
+}).strict()
+
 export const ExecutionHostId = z
   .string()
   .max(MAX_ID_LENGTH)

@@ -34,6 +34,10 @@ class PlanningHost(FakeHost):
             value['decision'] = self.decision
         if prompt.startswith('PLAN\n') and self.planner_decision is not None:
             value.update(needs_human=True, decision=self.planner_decision)
+        if prompt.startswith('PLAN\n') and '"shareable_summary"' in prompt:
+            value['shareable_summary'] = '仅在现有所有者视图中展示这个字段。'
+        if prompt.startswith('PLAN_REVIEW') and '"shareable_summary_checked"' in prompt:
+            value['shareable_summary_checked'] = True
         reply = copy.deepcopy(self.reply)
         reply['binding'] = copy.deepcopy(binding)
         message = self.code_text if prompt.startswith('CODE_REVIEW') and self.code_text else json.dumps(value)
@@ -62,6 +66,253 @@ class ConsumerTests(AutomationQueueFixture):
             if flow_id is None:
                 flow_id = connection.execute('SELECT id FROM automation_flows').fetchone()[0]
             return self.queue._view(connection, flow_id)
+
+    def _running_stage(self, kind='plan'):
+        for _ in range(20):
+            self.consumer.run_once()
+            with self.profile.store.connection() as db:
+                row = db.execute("SELECT id FROM automation_steps WHERE kind=? AND status='running'", (kind,)).fetchone()
+            if row:
+                return self.queue.get_step(row['id'])
+        self.fail(f'{kind} stage did not start')
+
+    def _age_stage(self, step):
+        from datetime import datetime, timedelta, timezone
+        old = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET updated_at=? WHERE id=?', (old, step['id']))
+
+    def _hold_stage(self, step):
+        self._age_stage(step)
+        view = self.consumer.run_once()
+        self.assertEqual(view['flow']['attention']['reason'], 'stage_timeout')
+        return view
+
+    def _stage_authority(self):
+        from tests.backend.test_automation_queue import bind_actor, designate_actor
+        binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
+                   'credential_revision': 1}
+        bind_actor(self.profile.store, self.project['id'], 'ou-owner')
+        designate_actor(self.profile.store, self.item['id'], 'ou-owner')
+        return 'ou-owner', {'project_id': self.project['id'], 'app_id': 'app'}, binding
+
+    def test_one_stored_click_only_resumes_one_wait_on_the_same_step(self):
+        from control_everything.workspace.automation_human_decisions import apply_stage_actions
+        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
+
+        step = self._running_stage()
+        cards = []
+        self.consumer.on_wait = cards.append
+        first = self._hold_stage(step)
+        retry, cancel = [element['value'] for element in cards[-1]['body']['elements'] if element.get('tag') == 'button']
+        self.assertEqual([retry['action'], cancel['action']], ['retry', 'cancel'])
+        self.assertNotIn('argv', retry)
+        authority = self._stage_authority()
+        actor, trusted, binding = authority
+        inbox = RemoteAutomationInbox(self.profile.store)
+        envelope = {'id': 'message', 'source': 'feishu:test', 'event_id': 'click', 'lease_id': 'lease',
+                    'lease_expires_at': 10, 'payload': {'kind': 'feishu_stage_action', **trusted,
+                    'actor_open_id': actor, 'stage_action': retry}}
+        inbox.receive(binding, {**envelope, 'id': 'wrong-actor', 'event_id': 'wrong-click',
+                                'payload': {**envelope['payload'], 'actor_open_id': 'ou-other'}})
+        self.assertEqual(apply_stage_actions(self.profile.store, self.consumer, binding), [])
+        inbox.receive(binding, envelope)
+        inbox.receive(binding, envelope)
+        inbox.acknowledge(binding, envelope['id'], envelope['lease_id'])
+        resumed, = apply_stage_actions(self.profile.store, self.consumer, binding)
+        self.assertEqual(resumed['flow']['status'], 'running')
+        self.assertEqual(resumed['step']['id'], step['id'])
+        second = self._hold_stage(step)
+        inbox.receive(binding, {**envelope, 'id': 'redelivery', 'event_id': 'second-receipt'})
+        self.assertEqual(apply_stage_actions(self.profile.store, self.consumer, binding), [])
+        self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.assertEqual(retry['wait_revision'], first['flow']['revision'])
+        self.assertEqual(cards[-1]['body']['elements'][1]['value']['wait_revision'], second['flow']['revision'])
+
+    def test_unconfirmed_stop_holds_writer_until_positive_receipt_for_its_binding(self):
+        authority = self._stage_authority()
+        step = self._running_stage('implement')
+        self.assertEqual(step['writes_project'], 1)
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(step)
+        other = self.profile.store.save_item({'title': 'Next task', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'next'})
+        other_binding = {**step['binding'], 'processIncarnation': 'other'}
+        for stopped, binding in ((False, step['binding']), (True, other_binding)):
+            self.host.stop = lambda _: {'contractVersion': 1, 'stopped': stopped, 'binding': binding}
+            cancel = cards[-1]['body']['elements'][2]['value']
+            result = self.consumer.cancel_stage(cancel, authority)
+            self.assertEqual(result['flow']['attention']['reason'], 'cancel_unconfirmed')
+            self.assertIsNone(self.queue.claim(self.consumer.lease, event['id']))
+            self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        cancel = cards[-1]['body']['elements'][2]['value']
+        confirmed = self.consumer.cancel_stage(cancel, authority)
+        self.assertEqual(confirmed['flow']['status'], 'cancelled')
+        self.assertEqual(confirmed['step']['status'], 'cancelled')
+        self.assertIsNone(self.consumer.cancel_stage(cancel, authority))
+        self.assertIsNotNone(self.queue.claim(self.consumer.lease, event['id']))
+
+    def test_stage_click_must_match_both_original_flow_and_current_task_project(self):
+        from tests.backend.test_automation_queue import bind_actor
+        from tests.backend.test_project_management import project_body
+        stage = self._running_stage('implement')
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(stage)
+        value = cards[-1]['body']['elements'][2]['value']
+        actor, original, device = self._stage_authority()
+        moved = self.profile.store.save_project(project_body(self.root / 'moved-repo'))
+        bind_actor(self.profile.store, moved['id'], actor)
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE task_items SET project_id=? WHERE id=?', (moved['id'], self.item['id']))
+        self.host.stop = lambda binding: self.fail('a moved task cannot stop the original project process')
+        for project in (original, {**original, 'project_id': moved['id']}):
+            self.assertIsNone(self.consumer.cancel_stage(value, (actor, project, device)))
+
+    def test_cancel_before_create_receipt_keeps_stage_held(self):
+        self._recover_unbound_cancel(legacy=False)
+
+    def test_resume_pre_upgrade_unbound_cancel_reconciles_original_operation(self):
+        self._recover_unbound_cancel(legacy=True)
+
+    def _recover_unbound_cancel(self, *, legacy):
+        authority = self._stage_authority()
+        writer = self._running_stage('implement')
+        original_request = self.host.calls[-1]
+        with self.profile.store.connection() as db:
+            db.execute("UPDATE automation_steps SET status='dispatching',binding_json='{}' WHERE id=?", (writer['id'],))
+        cards = []
+        self.consumer.on_wait = cards.append
+        self._hold_stage(writer)
+        self.host.stop = lambda binding: self.fail('no known target')
+        result = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(result['flow']['attention']['reason'], 'cancel_unconfirmed')
+        self.assertEqual(result['step']['status'], 'dispatching')
+        self.assertEqual(result['step']['writes_project'], 1)
+        if legacy:
+            with self.profile.store.connection() as db:
+                db.execute("UPDATE automation_steps SET status='running' WHERE id=?", (writer['id'],))
+        resumed = self.consumer.retry_stage(cards[-1]['body']['elements'][1]['value'], authority)
+        self.assertEqual(resumed['step']['id'], writer['id'])
+
+        def replay(params, **kwargs):
+            self.assertEqual(params, original_request)
+            return {'contractVersion': 1, 'binding': writer['binding'], 'disposition': 'replayed'}
+        self.host.create = replay
+        reconciled = self.consumer.run_once()
+        self.assertEqual(reconciled['status'], 'running')
+        self.assertEqual(reconciled['binding'], writer['binding'])
+        self._hold_stage(reconciled)
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        stopped = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(stopped['step']['status'], 'cancelled')
+
+    def test_recovered_observation_keeps_stage_deadline(self):
+        from unittest.mock import patch
+        step = self._running_stage()
+        self.consumer.stage_timeout = 4 * 3600
+        self._age_stage(step)
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        facts = {**self.host.reply, 'binding': step['binding']}
+        self.host.observe = lambda *a, **kw: facts
+        self.assertEqual(self.consumer.run_once()['status'], 'running')
+        self.consumer.stage_timeout = 3600
+        self.assertEqual(self.consumer.run_once()['flow']['attention']['reason'], 'stage_timeout')
+
+    def _disconnected_writer(self):
+        from unittest.mock import patch
+        from datetime import datetime, timedelta, timezone
+        step = self._running_stage('implement')
+        facts = self.host.observe(step['binding'])
+        self.consumer.stage_timeout = 5 * 3600
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET updated_at=? WHERE id=?',
+                       ((datetime.now(timezone.utc) - timedelta(hours=4)).isoformat(), step['id']))
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        self.host.observe = lambda *a, **kw: facts
+        return step, facts
+
+    def test_done_without_text_after_disconnection_can_resume_or_cancel_writer(self):
+        from unittest.mock import patch
+        authority = self._stage_authority()
+        step, facts = self._disconnected_writer()
+        del facts['status']['lastAssistantMessage']
+        cards = []
+        self.consumer.on_wait = cards.append
+        self.consumer.stage_timeout = 1800
+        held = self.pump(3, flow_id=step['flow_id'])
+        self.assertEqual(held['flow']['status'], 'waiting_external')
+        self.assertEqual(held['flow']['attention']['reason'], 'stage_timeout')
+        retry, cancel = [element['value'] for element in cards[-1]['body']['elements'] if element['tag'] == 'button']
+        self.assertEqual((retry['action'], cancel['action']), ('retry', 'cancel'))
+        resumed = self.consumer.retry_stage(retry, authority)
+        self.assertEqual(resumed['step']['id'], step['id'])
+        self.assertEqual(resumed['step']['binding'], step['binding'])
+        self.assertNotEqual(self.consumer.run_once()['status'], 'completed')
+        self.consumer.stage_timeout = 0
+        with patch.object(self.host, 'observe', side_effect=TimeoutError):
+            self.assertEqual(self.consumer.run_once()['flow']['attention']['reason'], 'stage_timeout')
+        other = self.profile.store.save_item({'title': 'Another writer', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'after-incomplete'})
+        self.assertIsNone(self.queue.claim(self.consumer.lease, event['id']))
+        self.host.stop = lambda binding: {'contractVersion': 1, 'stopped': True, 'binding': binding}
+        stopped = self.consumer.cancel_stage(cards[-1]['body']['elements'][2]['value'], authority)
+        self.assertEqual(stopped['step']['status'], 'cancelled')
+        self.assertIsNotNone(self.queue.claim(self.consumer.lease, event['id']))
+
+    def test_late_final_text_is_checked_at_the_deadline_for_recovered_writer(self):
+        self.configure_verification()
+        observe = self.host.observe
+        step, facts = self._disconnected_writer()
+        text = facts['status'].pop('lastAssistantMessage')
+        self.consumer.run_once()
+        facts['status']['lastAssistantMessage'] = text
+        self.consumer.stage_timeout = 1800
+        completed = self.consumer.run_once()
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(completed['id'], step['id'])
+        self.assertEqual(completed['result']['text'], text)
+        self.host.observe = observe
+        delivered = self.pump(flow_id=step['flow_id'])
+        self.assertEqual(delivered['flow']['status'], 'awaiting_acceptance')
+        self.assertEqual(delivered['step']['result']['receipt']['exit_code'], 0)
+
+    def test_disconnected_writer_rejects_untrusted_or_replayed_done_text(self):
+        step, facts = self._disconnected_writer()
+        facts['binding']['generation'] += 1
+        self.assertEqual(self.consumer.run_once()['status'], 'unknown')
+        facts['binding'] = copy.deepcopy(step['binding'])
+        for flag in ('isReplay', 'restoredUnconfirmed', 'lastAssistantMessageIsToolOutput'):
+            facts['status'][flag] = True
+            self.assertNotEqual(self.consumer.run_once()['status'], 'completed')
+            del facts['status'][flag]
+        completed = self.consumer.run_once()
+        self.assertEqual(completed['status'], 'completed')
+        self.assertEqual(completed['result']['text'], facts['status']['lastAssistantMessage'])
+
+    def test_republish_pre_upgrade_wait_after_previous_card_acknowledgement(self):
+        step = self._running_stage()
+        self._hold_stage(step)
+        with self.profile.store.connection() as db:
+            db.execute("""UPDATE automation_flows SET attention_json=json_remove(attention_json,
+                '$.wait_revision','$.card_retry_at') WHERE id=?""", (step['flow_id'],))
+        cards = []
+        def publish(card):
+            cards.append(card)
+            return {'id': 'new', 'state': 'sent'}
+        self.consumer.on_wait = publish
+        self.pump(2)
+        self.assertEqual(len(cards), 1)
+        value = cards[0]['body']['elements'][1]['value']
+        authority = self._stage_authority()
+        self.assertIsNone(self.consumer.retry_stage({k: v for k, v in value.items() if k != 'wait_revision'}, authority))
+        self.assertEqual(self.consumer.retry_stage(value, authority)['flow']['status'], 'running')
 
     def test_small_implementation_is_unverified_and_restart_does_not_call(self):
         cards = []
@@ -115,7 +366,9 @@ class ConsumerTests(AutomationQueueFixture):
         waiting = self.pump()
         self.assertEqual(waiting['flow']['attention']['questions'], ['Which scope?'])
         value = cards[0]['body']['elements'][1]['value']
-        self.assertEqual(value['reason'], 'human_decision_required')
+        self.assertEqual(value['reason'], 'plan_clarification')
+        self.assertEqual(value['decision_id'], waiting['step']['id'])
+        self.assertEqual(cards[0]['project_id'], self.project['id'])
         self.assertEqual(value['flow_id'], waiting['flow']['id'])
         self.assertNotIn('choice', value)
 
@@ -750,6 +1003,144 @@ class ConsumerTests(AutomationQueueFixture):
                                  'text': '按已审方案实现', 'requirement_revision': revision}}})
         self.consumer.current_binding = lambda: binding
 
+    def test_open_answers_replan_across_restart_and_require_the_latest_review_release(self):
+        from control_everything.workspace.automation_human_decisions import release_reply
+        from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
+        from tests.backend.test_automation_queue import bind_actor, designate_actor
+
+        self.configure_verification()
+        self.host.questions = ['What text appears in the existing field?']
+        cards = []
+
+        def publish(card):
+            cards.append(card)
+            return {'id': 'queued-card', 'state': 'pending'}
+
+        self.consumer.on_wait = publish
+        first = self.pump()
+        binding = {'hub_origin': 'https://hub.example.test', 'device_id': 'device', 'generation': 1,
+                   'credential_revision': 1}
+        self.consumer.current_binding = lambda: binding
+        inbox = RemoteAutomationInbox(self.profile.store)
+        bind_actor(self.profile.store, self.project['id'], 'ou-owner')
+        bind_actor(self.profile.store, self.project['id'], 'ou-other')
+        designate_actor(self.profile.store, self.item['id'], 'ou-owner')
+
+        def store(message, kind, data, actor='ou-owner', project=None):
+            return inbox.receive(binding, {'id': 'hub-' + message, 'source': 'feishu:test', 'event_id': message,
+                'lease_id': 'lease', 'lease_expires_at': 10, 'payload': {
+                    'kind': 'feishu_' + kind, 'project_id': project or self.project['id'], 'app_id': 'app',
+                    'message_id': message, 'actor_open_id': actor, kind: data}})
+
+        def reply(card, parent, text):
+            value = dict(card['body']['elements'][1]['value'])
+            self.assertEqual(value.pop('reason'), 'plan_clarification')
+            return {**value, 'parent_message_id': parent, 'text': text}
+
+        first_answer = reply(cards[-1], 'om-first-question', '按已审方案实现')
+        store('om-wrong-person', 'plan_clarification', first_answer, actor='ou-other')
+        store('om-wrong-project', 'plan_clarification', first_answer, project='different')
+        store('om-wrong-version', 'plan_clarification', {**first_answer, 'requirement_revision': 99})
+        store('om-wrong-step', 'plan_clarification', {**first_answer, 'decision_id': 'another-step'})
+        self.assertEqual(self.pump(1)['step']['id'], first['step']['id'])
+
+        # Even an authentic old-format release must not approve the next reviewed version.
+        self._store_release(first['flow']['id'], first_answer['requirement_revision'])
+        self.host.questions = ['Which existing view should show this field?']
+        self.assertFalse(store('om-answer-1', 'plan_clarification', first_answer)['duplicate'])
+        self.assertTrue(store('om-answer-1', 'plan_clarification', first_answer)['duplicate'])
+        second = self.pump()
+        self.assertEqual(second['flow']['status'], 'waiting_user')
+        self.assertNotEqual(second['step']['id'], first['step']['id'])
+        self.assertEqual(len(self.host.calls), 4)
+        second_answer = reply(cards[-1], 'om-second-question', 'Only the current owner view.')
+        store('om-late', 'plan_clarification', {**first_answer, 'text': 'Another reply to the old question.'})
+        store('om-answer-2', 'plan_clarification', second_answer)
+        self.consumer = self.consumer_type(self.queue, self.host, on_wait=publish,
+                                          verification=self.consumer.verification,
+                                          check_verification=self.consumer.check_verification)
+        self.consumer.current_binding = lambda: binding
+        self.host.questions = []
+        reviewed = self.pump()
+        self.assertTrue(reviewed['flow']['attention']['release_ready'])
+        self.assertEqual(len(self.host.calls), 6)
+        self.assertTrue(all(call['readOnly'] for call in self.host.calls))
+        history = reviewed['step']['request']['plan_clarifications']
+        self.assertEqual([item['questions'] for item in history], [
+            first['flow']['attention']['questions'], second['flow']['attention']['questions']])
+        self.assertEqual([item['message_id'] for item in history], ['om-answer-1', 'om-answer-2'])
+        self.assertEqual([item['parent_message_id'] for item in history], ['om-first-question', 'om-second-question'])
+        for item in history:
+            self.assertIn(item['text'], self.host.calls[-1]['prompt'])
+        self.assertNotIn('ou-owner', self.host.calls[-1]['prompt'])
+        self.assertNotIn('Another reply to the old question.', self.host.calls[-1]['prompt'])
+        release = release_reply('按已审方案实现', cards[-1])
+        self.assertEqual(release['decision_id'], reviewed['step']['id'])
+        self.assertIn(self.item['title'], cards[-1]['header']['title']['content'])
+        description = cards[-1]['body']['elements'][0]['text']
+        self.assertEqual(description['tag'], 'plain_text')
+        self.assertIn(reviewed['flow']['attention']['plan_hash'][:12], description['content'])
+        self.assertIn('仅在现有所有者视图中展示这个字段。', description['content'])
+        self.assertIn(second_answer['text'], description['content'])
+        self.assertIn('2 条原卡答复', description['content'])
+        self.assertNotIn('ou-owner', description['content'])
+        store('om-stale-release', 'plan_release', {**release, 'decision_id': second['step']['id']})
+        self.assertEqual(self.pump(1)['step']['id'], reviewed['step']['id'])
+        store('om-release-current', 'plan_release', release)
+        from unittest.mock import patch
+        from control_everything.input_validation import ProfileError
+        from control_everything.workspace.automation_human_decisions import apply_plan_releases
+        from control_everything.workspace.native_progress import packed
+
+        original = self.host.prepare_scope(reviewed['flow']['context']['input']['directory']['path'], 'worktree')
+        replacement = {**original, 'runtimeId': 'restarted-runtime'}
+        for key in ('environmentId', 'repoId', 'worktreeId', 'cwd'):
+            with self.subTest(key=key), patch.object(self.host, 'prepare_scope', return_value={**replacement, key: 'different'}):
+                self.assertEqual(apply_plan_releases(self.profile.store, self.consumer, binding), [])
+                self.assertEqual(self.queue.get_step(reviewed['step']['id'])['kind'], 'plan_review')
+        other = self.profile.store.save_item({'title': 'Other task', 'project_id': self.project['id'],
+            'provider_id': None, 'state': 'todo', 'session_key': None})
+        event = self.service.enable_task_automation(other['id'], {**self.body, 'client_token': 'busy-before-rebind'})
+        occupied = self.queue.claim(self.consumer.lease, event['id'])
+        with patch.object(self.host, 'prepare_scope', return_value=replacement):
+            self.assertEqual(apply_plan_releases(self.profile.store, self.consumer, binding), [])
+            self.consumer.launch.prepare(self.consumer.lease, occupied['step'])
+            released, = apply_plan_releases(self.profile.store, self.consumer, binding)
+            self.assertEqual(released['request']['runtime_rebind']['reviewed_scope'], original)
+            self.assertEqual(released['request']['runtime_rebind']['execution_scope'], replacement)
+        # This competing fixture must not supply steps to the rest of this task's scheduler.
+        with self.profile.store.connection() as db:
+            db.execute("UPDATE automation_flows SET status='cancelled' WHERE id=?", (occupied['flow']['id'],))
+        self.host.binding['runtimeId'] = replacement['runtimeId']
+        result = self.pump(flow_id=reviewed['flow']['id'])
+        self.assertEqual(result['flow']['status'], 'awaiting_acceptance')
+        self.assertTrue(self.host.calls[-1]['prompt'].startswith('CODE_REVIEW'))
+        self.assertEqual(len(self.verification_calls), 1)
+        self.service.check_verification = self.consumer.check_verification
+        item = self.profile.store.get_item(self.item['id'])
+        approval = {'expected_revision':item['revision'], 'progress_revision':item['progress_revision'],
+                    'delivery_id':item['current_delivery_id'], 'verdict':'approved', 'reason':'Checked delivery',
+                    'confirmed':True, 'client_token':'accepted-rebound'}
+        proof = released['request']['runtime_rebind']
+        for changed in ({**proof, 'release_receipt': {**proof['release_receipt'], 'message_id':'foreign'}},
+                        {**proof, 'execution_scope':original}, {**proof, 'reviewed_scope':replacement}):
+            with self.profile.store.connection() as db:
+                db.execute('UPDATE automation_steps SET request_json=? WHERE id=?',
+                           (packed({**released['request'], 'runtime_rebind':changed}), released['id']))
+            with self.assertRaisesRegex(ProfileError, 'automation_delivery_unverified'):
+                self.service.review_task_delivery(self.item['id'], approval)
+        with self.profile.store.connection() as db:
+            db.execute('UPDATE automation_steps SET request_json=? WHERE id=?', (packed(released['request']), released['id']))
+        self.service.review_task_delivery(self.item['id'], {**approval, 'verdict':'changes_requested',
+                                          'reason':'Refine the same field', 'client_token':'repair-rebound'})
+        repaired = self.pump(flow_id=reviewed['flow']['id'])
+        self.assertEqual(repaired['flow']['status'], 'awaiting_acceptance')
+        self.assertEqual(repaired['step']['request']['scope_origin_step_id'], released['id'])
+        self.assertEqual(repaired['step']['request']['params']['runtimeId'], replacement['runtimeId'])
+        item = self.profile.store.get_item(self.item['id'])
+        self.service.review_task_delivery(self.item['id'], {**approval, 'expected_revision':item['revision'],
+            'progress_revision':item['progress_revision'], 'delivery_id':item['current_delivery_id']})
+
     def test_plan_choice_resumes_only_the_current_decision_for_the_named_task(self):
         from control_everything.workspace.automation_human_decisions import apply_waiting_reply
         from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox
@@ -1114,6 +1505,40 @@ class ConsumerTests(AutomationQueueFixture):
         self.assertEqual((output / 'stderr.log').read_bytes(), b'y' * 70000)
         self.assertEqual(self.verification_calls, [result['step']['id']])
         self.pump()
+        self.assertEqual(len(self.verification_calls), 1)
+
+    def test_restart_redelivers_same_acceptance_evidence_after_hub_receipt_loss(self):
+        self.configure_verification()
+        now = self.queue.clock()
+        self.queue.clock = lambda: now
+        first_attempts = []
+
+        def lost_response(card):
+            first_attempts.append(card)
+            raise OSError('response lost')
+
+        self.consumer.on_wait = lost_response
+        result = self.pump()
+        self.assertEqual(len(first_attempts), 1)
+        card = first_attempts[0]
+        description = card['body']['elements'][0]['content']
+        self.assertIn(result['flow']['attention']['delivery_id'], description)
+        self.assertIn('退出码为 0', description)
+        self.assertIn('1 个登记输入', description)
+        self.assertNotIn(str(self.root), description)
+        self.assertEqual(card['project_id'], self.project['id'])
+        self.assertIn(self.item['title'], card['header']['title']['content'])
+
+        received = []
+        def publish(card):
+            received.append(card)
+            return {'id': 'same-outbound', 'duplicate': True, 'state': 'sent'}
+
+        self.consumer = self.consumer_type(self.queue, self.host, on_wait=publish)
+        now += 31
+        result = self.pump()
+        self.assertEqual(received, first_attempts)
+        self.assertNotIn('card_retry_at', result['flow']['attention'])
         self.assertEqual(len(self.verification_calls), 1)
 
     def test_one_failed_verification_repairs_once_then_can_pass(self):

@@ -33,6 +33,7 @@ from control_everything.workspace import project_dirs
 from control_everything.workspace.news_source import NewsSource
 from control_everything.http import news_reader
 from control_everything.http import project_progress_routes, automation_identity_routes, task_candidate_routes
+from control_everything.http import automation_decision_routes
 from control_everything.paths import default_profile_dir
 from control_everything.workspace.store import WorkspaceError
 from control_everything.profiles.profile import Profile, ProfileError, strict_json
@@ -359,6 +360,12 @@ class PanelHandler(BaseHTTPRequestHandler):
             return
         if path.path == "/health" and not path.query:
             return self.reply(200, {"app": APP, "protocol_version": 1})
+        if path.path == "/api/automation/status" and not path.query:
+            service = self.server.__dict__.get("automation_consumer_service")
+            if service is None or not hasattr(service, "status"):
+                return self.reply(200, {"running": False, "healthy": False, "last_error": None,
+                                         "consecutive_failures": 0, "alert": False})
+            return self.reply(200, service.status())
         if path.path == "/progress" and not path.query and self.profile() is not None:
             self.send_response(302)
             self.send_header("Location", "/studio#projects")
@@ -1300,6 +1307,7 @@ class PanelServer(ThreadingHTTPServer):
         consumer = self.__dict__.get('automation_consumer_service')
         if consumer is not None:
             consumer.close()
+            automation_decision_routes.detach(self, consumer)
         previous = self.__dict__.get('native_progress_observer')
         if previous is not None:
             previous.close()
@@ -1359,9 +1367,11 @@ class PanelServer(ThreadingHTTPServer):
                 consumer.review_service = self.workspace
                 self.automation_consumer_service = AutomationConsumerService(consumer)
                 try:
+                    automation_decision_routes.attach(self, self.automation_consumer_service)
                     self.native_progress_observer.start()
                     self.automation_consumer_service.start()
                 except Exception:
+                    automation_decision_routes.detach(self, self.automation_consumer_service)
                     try:
                         self.automation_consumer_service.close()
                     except Exception:
@@ -1406,6 +1416,8 @@ class PanelServer(ThreadingHTTPServer):
                 consumer.close()
             except Exception as error:
                 close_error = error
+            finally:
+                automation_decision_routes.detach(self, consumer)
         progress_observer = self.__dict__.get('native_progress_observer')
         if progress_observer is not None and close_error is None:
             try:

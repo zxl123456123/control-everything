@@ -27,8 +27,8 @@ export function AutomationRunPageFrame({
 }: AutomationRunPageFrameProps): React.JSX.Element {
   return (
     <div className="flex min-h-full w-full flex-col rounded-md border border-border/50 bg-background shadow-sm">
-      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-border/50 px-4 py-3">
-        <div className="flex min-w-0 flex-1 items-start gap-2">
+      <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-border/50 px-4 py-3">
+        <div className="flex min-w-0 flex-1 basis-48 items-start gap-2">
           <div className="shrink-0">
             <Button
               type="button"
@@ -74,7 +74,7 @@ export function AutomationRunPageFrame({
             ) : null}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Badge variant={statusVariant}>{statusLabel}</Badge>
           {actions}
         </div>

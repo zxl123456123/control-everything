@@ -14,7 +14,8 @@ export const WorkspacePortKillParams = z.object({
 export const WorkspacePortProbePageParams = z.object({
   host: requiredString('Missing host'),
   port: requiredNumber('Missing port'),
-  protocol: z.enum(['http', 'https'])
+  protocol: z.enum(['http', 'https']),
+  embeddingOrigin: z.string().optional()
 })
 
 export const WorkspacePortScanHostParams = z.object({

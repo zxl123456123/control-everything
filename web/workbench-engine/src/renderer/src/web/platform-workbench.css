@@ -17,14 +17,79 @@
   background: transparent;
 }
 
-.platform-task-workflow[data-slot="sheet-content"]:has(.candidate-comparison) {
-  width: min(100%, 690px);
+.platform-task-workflow[data-slot="sheet-content"][data-expanded="true"] {
+  width: min(100%, 1040px);
   max-width: 100vw;
 }
-.candidate-comparison { display: grid; gap: 14px; container-type: inline-size; }
+.platform-task-workflow { overflow-wrap: anywhere; }
+.platform-task-workflow :is(button,summary,a,input,select,textarea):focus-visible {
+  outline: 2px solid var(--ce-workbench-ring); outline-offset: 3px;
+}
+.platform-task-workflow :is(button,summary,a):not(:disabled) { cursor: pointer; }
+.platform-task-workflow svg { flex: none; }
+.workflow-content, .workflow-decision, .candidate-comparison, .candidate-feedback {
+  display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 14px;
+}
+.workflow-content { gap: 20px; }
+.workflow-content > :is(.workflow-decision, .candidate-comparison) {
+  padding: clamp(14px, 3vw, 22px); background: var(--ce-workbench-panel);
+  border: 1px solid var(--ce-workbench-line); border-radius: 14px;
+}
+.workflow-row, .workflow-actions, .workflow-inline, .workflow-link, .workflow-history > summary {
+  display: flex; align-items: center; gap: 8px;
+}
+.workflow-row { justify-content: space-between; flex-wrap: wrap; }
+.workflow-actions { flex-wrap: wrap; justify-content: flex-end; }
+.workflow-inline { width: fit-content; justify-content: center; justify-self: start; }
+.workflow-link {
+  width: fit-content; min-height: 36px; font-weight: 500; color: var(--ce-workbench-muted);
+}
+.workflow-link:hover, .workflow-history > summary:hover { color: var(--ce-workbench-ink); }
+.workflow-muted { font-size: 14px; color: var(--ce-workbench-muted); }
+.workflow-decision h3, .candidate-heading h3 { flex: 1 0 50%; font-size: 19px; font-weight: 600; line-height: 1.45; }
+.workflow-choices { display: grid; gap: 8px; }
+.workflow-choices label {
+  display: flex; align-items: baseline; gap: 12px; min-height: 46px; padding: 11px 14px;
+  cursor: pointer; border-radius: 9px; border: 1px solid var(--ce-workbench-line);
+}
+.workflow-choices label:hover { background: var(--ce-workbench-hover); }
+.workflow-choices label:has(:checked) { border-color: var(--ce-workbench-ring); background: var(--ce-workbench-control); }
+.workflow-choices label > span { display: grid; gap: 4px; }
+.workflow-choices input { accent-color: var(--ce-workbench-ink); width: 16px; height: 16px; flex: none; transform: translateY(2px); }
+.workflow-quote { border-left: 3px solid var(--ce-workbench-ring); padding: 4px 12px; }
+.workflow-quote p, .workflow-history li > p { margin-top: 4px; white-space: pre-wrap; color: var(--ce-workbench-muted); }
+.workflow-history { border-top: 1px solid var(--ce-workbench-line); min-width: 0; }
+.workflow-history > summary {
+  list-style: none; min-height: 46px; font-weight: 500; color: var(--ce-workbench-muted);
+}
+.workflow-history > summary::after {
+  content: ''; width: 8px; height: 8px; margin: 0 5px 0 auto; flex: none;
+  border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg);
+}
+.workflow-history[open] > summary::after { transform: rotate(225deg); }
+.workflow-history > summary::-webkit-details-marker { display: none; }
+.candidate-comparison .workflow-history > ul { display: grid; gap: 16px; margin: 6px 0 12px; }
+.candidate-comparison .workflow-history:not([open]) { margin-bottom: -10px; }
+.candidate-comparison { container-type: inline-size; }
+.candidate-heading .workflow-link { font-size: 14px; }
+.candidate-compact .candidate-panel {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0; border: 0; background: transparent;
+}
+.candidate-compact .candidate-panel :is(h4, details, .candidate-choice, .candidate-letter, header > span:nth-child(2)) { display: none; }
+.candidate-compact .candidate-panel header { order: 1; }
+.candidate-compact .candidate-panel .candidate-status,
+.candidate-compact .candidate-panel .candidate-note { font-size: 14px; }
+.candidate-compact .candidate-panel .candidate-preview-link {
+  background: var(--ce-workbench-control); color: var(--ce-workbench-ink); min-height: 38px;
+}
+.candidate-result { line-height: 1.6; }
+.candidate-feedback { border-top: 1px solid var(--ce-workbench-line); padding-top: 16px; }
+.candidate-feedback .workflow-link { color: var(--ce-workbench-ink); }
+@container (min-width: 650px) {
+  .candidate-feedback .workflow-choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .candidate-heading, .candidate-panel header, .candidate-actions, .candidate-preview-link,
 .candidate-choice, .candidate-send { display: flex; align-items: center; gap: 8px; }
-.candidate-heading h3 { font-size: 18px; font-weight: 600; }
 .candidate-pair { display: grid; gap: 10px; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
 .candidate-panel {
   display: grid; gap: 12px; min-width: 0; padding: 14px; border: 1px solid var(--ce-workbench-line);
@@ -55,11 +120,9 @@
 .candidate-panel dl { display: grid; gap: 3px; padding-top: 8px; }
 .candidate-panel dt { font-weight: 600; }
 .candidate-panel dd { margin-bottom: 6px; overflow-wrap: anywhere; white-space: pre-wrap; }
-.candidate-feedback { display: grid; gap: 7px; }
+.candidate-feedback p { font-size: 14px; }
 .candidate-feedback h4 { font-weight: 600; }
 .candidate-feedback textarea { display: block; margin-top: 6px; resize: vertical; }
-.candidate-send { justify-self: end; }
-.candidate-send:disabled { opacity: .55; }
 @container (max-width: 480px) {
   .candidate-pair { grid-template-columns: 1fr; }
   .candidate-panel { padding: 12px; gap: 7px; }
@@ -77,6 +140,14 @@
   font-weight: 400;
   text-overflow: ellipsis;
 }
+.platform-task-workflow :is(.grid, label, select, section) { min-width: 0; }
+.platform-task-workflow .candidate-compact .candidate-panel header:has([data-activity="idle"]) { display: none; }
+.candidate-compact:not(:has(.candidate-preview-link, [data-activity]:not([data-activity="idle"]))) { display: none; }
+.candidate-compact .candidate-actions:has(.candidate-note) { display: none; }
+.platform-task-workflow .workflow-content > p:only-child { font-size: 16px; }
+.platform-task-workflow [aria-label="交付证据"] { gap: 12px; }
+.workflow-evidence-counts { display: flex; flex-wrap: wrap; gap: 16px; font-weight: 500; }
+.workflow-evidence-counts + details > summary { color: var(--ce-workbench-muted); min-height: 34px; padding-top: 4px; }
 
 .platform-workflow-field option {
   background: var(--ce-workbench-panel);

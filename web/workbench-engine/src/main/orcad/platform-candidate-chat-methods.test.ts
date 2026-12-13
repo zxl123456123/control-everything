@@ -6,10 +6,11 @@ import { structuredAgentSessionCreateFingerprint } from '../../shared/structured
 import { structuredAgentSessionSendBody } from '../../shared/structured-agent-session-send-mutation'
 import { publishHostDescriptor } from '../runtime/host-descriptor'
 import { platformProgressEnvironmentId } from '../runtime/platform-task-progress-snapshot'
+import { agentJournalSubmissionKey } from '../../shared/agent-session-journal-item-key'
 
 const mock = vi.hoisted(() => ({
   prepare: vi.fn(), commit: vi.fn(), requireHost: vi.fn(), send: vi.fn(), journalSubmission: vi.fn(),
-  getRecord: vi.fn(), status: vi.fn(), disabled: vi.fn(), resolve: vi.fn(), support: vi.fn()
+  getRecord: vi.fn(), status: vi.fn(), disabled: vi.fn(), resolve: vi.fn(), support: vi.fn(), turn: vi.fn()
 }))
 vi.mock('../runtime/rpc/methods/structured-agent-session-create', () => ({
   prepareStructuredAgentSessionCreateForWorktree: mock.prepare,
@@ -27,7 +28,7 @@ const sessionId = 'codex_00112233_4455_4677_8899_aabbccddeeff'
 const operationId = '1796887200000-00112233445546778899aabbccddeeff'
 const registry = buildRegistry(PLATFORM_CANDIDATE_CHAT_METHODS)
 const host = { deps: { store: { getRecord: mock.getRecord } }, send: mock.send,
-  journalSubmission: mock.journalSubmission, readStatusSummary: mock.status }
+  journalSubmission: mock.journalSubmission, journalTurnForSubmission: mock.turn, readStatusSummary: mock.status }
 const runtime = {
   getRuntimeId: () => runtimeId, getClientSettings: () => ({ disabledTuiAgents: mock.disabled() }),
   resolveRuntimeFileTarget: mock.resolve, getStructuredAgentSessionCreateSupport: mock.support
@@ -128,6 +129,29 @@ describe('local task candidate chats', () => {
     }
     mock.send.mockResolvedValue({ ok: false, refusal: { code: 'agent_session_operation_invalid' } })
     expect(await call('send', feedback())).toMatchObject({ state: 'refused' })
+  })
+
+  it('links only a confirmed start for the submitted user item and checks the fence again after reading', async () => {
+    const submitted = { clientMessageId: operationId, providerItemId: 'provider-item', dispatchState: 'accepted', fence: 2 }
+    mock.journalSubmission.mockResolvedValue(submitted)
+    const turn = { userItemId: agentJournalSubmissionKey(operationId), turnId: 'real-turn', state: 'running', startedAt: 1 }
+    const read = () => call('receipt', { ...scope(), operationId })
+    for (const candidate of [null, { ...turn, userItemId: 'different' }, { ...turn, startedAt: undefined },
+      { ...turn, state: 'unverifiable' }]) {
+      mock.turn.mockResolvedValue(candidate)
+      expect(await read()).not.toHaveProperty('turnStarted')
+    }
+    mock.turn.mockResolvedValue(turn)
+    expect(await read()).toEqual({ sessionId, operationId, state: 'accepted', providerItemId: 'provider-item', turnStarted: true })
+    expect(mock.turn).toHaveBeenCalledWith(sessionId, operationId, 'provider-item')
+    mock.journalSubmission.mockResolvedValueOnce({ ...submitted, fence: 1 })
+    expect(await read()).not.toHaveProperty('turnStarted')
+    mock.turn.mockImplementation(async () => {
+      mock.getRecord.mockReturnValue({ ...bound(), lease: { runtimeFence: 3 } })
+      return turn
+    })
+    await expect(read()).rejects.toThrow('candidate_binding_changed')
+    expect(mock.send).not.toHaveBeenCalled()
   })
 
   it('does not disclose chat text or accept sender-supplied execution options', async () => {

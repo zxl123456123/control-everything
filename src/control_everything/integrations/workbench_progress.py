@@ -4,6 +4,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 import re
 import uuid
+from urllib.parse import urlsplit
 
 from control_everything.integrations.workbench_runtime import WorkbenchUnavailable, read_json, safe_path
 
@@ -74,14 +75,15 @@ class WorkbenchProgressAdapter:
             raise WorkbenchUnavailable('candidate_base_changed')
         return scope
 
-    def candidate_pages(self, directory, scope, *, exclude_port):
+    def candidate_pages(self, directory, scope, *, studio_origin):
         live = self.prepare_scope(directory, scope['worktreeId'])
         if any(live[field] != scope.get(field) for field in live):
             raise WorkbenchUnavailable('candidate_binding_changed')
         scan = self.runtime._rpc('workspacePorts.scanHost', {'worktree': 'id:' + scope['worktreeId']})
         if scan.get('executionHostId') != 'local' or scan.get('unavailableReason'):
             raise WorkbenchUnavailable('candidate_preview_unavailable')
-        pages = []
+        exclude_port = urlsplit(studio_origin).port
+        pages = {}
         for row in scan['ports']:
             owner = row.get('owner') or {}
             port = row.get('port')
@@ -96,12 +98,16 @@ class WorkbenchProgressAdapter:
             if host is None:
                 continue
             protocol = 'https' if row.get('protocol') == 'https' else 'http'
-            probe = self.runtime._rpc('workspacePorts.probePage', {'host': host, 'port': port, 'protocol': protocol})
+            address = '[::1]' if host == '::1' else host
+            origin = f'{protocol}://{address}:{port}'
+            if origin in pages:
+                continue
+            probe = self.runtime._rpc('workspacePorts.probePage', {
+                'host': host, 'port': port, 'protocol': protocol, 'embeddingOrigin': studio_origin})
             if probe.get('kind') == 'page':
-                address = '[::1]' if host == '::1' else host
-                pages.append({'port': port, 'origin': f'{protocol}://{address}:{port}', 'title': probe.get('title'),
-                              'embeddingRestricted': probe.get('embeddingRestricted') is True})
-        return pages
+                pages[origin] = {'port': port, 'origin': origin, 'title': probe.get('title'),
+                                 'embeddingRestricted': probe.get('embeddingRestricted') is True}
+        return list(pages.values())
 
     def create_candidate(self, params):
         return self.runtime._rpc('platform.candidateChat.create', params, timeout=25)

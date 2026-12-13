@@ -175,7 +175,13 @@ class IntegrationTargetTests(AutomationQueueFixture):
         self.assertEqual(final['revision'],original['revision']+1)
         self.assertEqual(final['context_json'],original['context_json'])
         self.assertEqual(final['status'],original['status'])
-        self.assertEqual(json.loads(final['attention_json'])['integration_target'],winner['integration_target'])
+        stored = json.loads(final['attention_json'])['integration_target']
+        index = next(i for i, (status, _) in enumerate(responses, 1) if status == 200)
+        self.assertEqual(stored['client_token'], f'competing-{index}')
+        self.assertEqual(stored['target'], {**self.request['target'], 'commit_message': f'feat: candidate {index}'})
+        fields = ('delivery_id', 'review_id', 'verify_step_id', 'recorded_at', 'accepted_control_revision',
+                  'accepted_progress_revision', 'accepted_flow_revision')
+        self.assertEqual(winner['integration_target'], {k: stored[k] for k in fields})
 
     def test_unsafe_remote_forms_cannot_be_registered(self):
         from control_everything.workspace.automation_integration_targets import _target, validate_project_target

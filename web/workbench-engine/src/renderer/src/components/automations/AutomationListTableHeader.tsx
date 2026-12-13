@@ -60,7 +60,7 @@ export function AutomationListTableHeader({
   onSort?: (field: AutomationListSortField) => void
 } = {}): React.JSX.Element {
   return (
-    <div className={`${AUTOMATIONS_TABLE_GRID_CLASS} ${LIST_TABLE_HEADER_CLASS}`}>
+    <div className={`automation-list-heading ${AUTOMATIONS_TABLE_GRID_CLASS} ${LIST_TABLE_HEADER_CLASS}`}>
       {COLUMNS.map((column, index) => {
         const label = translate(column.key, column.fallback)
         const className =

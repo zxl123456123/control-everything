@@ -1,10 +1,23 @@
 import { describe, expect, it } from 'vitest'
+import { RUNTIME_PROTOCOL_VERSION } from '../../../../shared/protocol-version'
 import type { Automation } from '../../../../shared/automations-types'
 import type { RuntimeStatus } from '../../../../shared/runtime-types'
 import type { ProjectHostSetup } from '../../../../shared/project-types'
 import type { Repo } from '../../../../shared/repo-types'
 import type { Worktree } from '../../../../shared/worktree/types'
-import { getAutomationTargetAvailability } from './automation-target-availability'
+import { automationScheduleHostReady, getAutomationTargetAvailability } from './automation-target-availability'
+import type { AutomationHostCatalogEntry } from './automation-host-catalog-types'
+
+it('withholds execution and cached times when the schedule owner or connection can no longer be verified', () => {
+  const owner = { catalogState: 'authoritative', querySupport: 'scoped', authorityHealth: 'fresh',
+    executionHealth: 'connected' } as AutomationHostCatalogEntry
+  const row = { catalogRef: { authority: { kind: 'desktop' }, selector: { kind: 'self' } } } as const
+  expect(automationScheduleHostReady(row, owner)).toBe(true)
+  expect(automationScheduleHostReady(row, null)).toBe(false)
+  expect(automationScheduleHostReady(row, { ...owner, authorityHealth: 'stale-error' })).toBe(false)
+  expect(automationScheduleHostReady(row, { ...owner, executionHealth: 'disconnected' })).toBe(false)
+  expect(automationScheduleHostReady(row, { ...owner, querySupport: 'legacy-unscoped' })).toBe(false)
+})
 
 function makeAutomation(overrides: Partial<Automation> = {}): Automation {
   return {
@@ -80,7 +93,7 @@ function makeRuntimeStatus(overrides: Partial<RuntimeStatus> = {}): RuntimeStatu
     authoritativeWindowId: null,
     liveTabCount: 0,
     liveLeafCount: 0,
-    runtimeProtocolVersion: 3,
+    runtimeProtocolVersion: RUNTIME_PROTOCOL_VERSION,
     minCompatibleRuntimeClientVersion: 2,
     ...overrides
   }

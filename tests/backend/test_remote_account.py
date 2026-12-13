@@ -65,6 +65,23 @@ class AccountTests(unittest.TestCase):
         self.assertNotIn("device_code", status)
         self.account._poll(self.peer.grant)
 
+    def test_decision_epoch_changes_on_same_account_relogin_and_failed_identity(self):
+        self.assertIsNone(self.account.decision_context())
+        self.login()
+        first = self.account.decision_context()
+        self.assertIsNotNone(first)
+        self.account._worker = None
+        self.account.logout()
+        self.assertIsNone(self.account.decision_context())
+        self.login()
+        second = self.account.decision_context()
+        self.assertIsNotNone(second)
+        self.assertIsNot(second, first)
+        self.clock[0] += 35
+        self.peer.identity_error = ConnectorError('account_disabled',403)
+        self.account.status()
+        self.assertIsNone(self.account.decision_context())
+
     def test_login_persists_protected_account_without_enrollment_or_browser_token(self):
         self.login()
         status = self.account.status()

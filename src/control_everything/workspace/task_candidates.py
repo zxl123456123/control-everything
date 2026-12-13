@@ -81,12 +81,19 @@ def _intent(db, task_id, body):
     return item['project_id'], directory, prompt
 
 
+def _feedback_request(body):
+    body_fields(body, ('slot', 'expected_version', 'client_token', 'text'))
+    return (_slot(body['slot']), _version(body),
+            task_messages._text(body['text'], 'text', 10000, required=True))
+
+
 def _same_request(db, task_id, body):
-    row = db.execute('SELECT request_hash FROM task_candidate_feedback WHERE task_id=? AND client_token=?',
+    row = db.execute('SELECT request_hash,request_id,slot,state FROM task_candidate_feedback '
+                     'WHERE task_id=? AND client_token=?',
                      (task_id, body['client_token'])).fetchone()
-    if row and row['request_hash'] != digest(body):
+    if row and (row['slot'] != body['slot'] or row['request_hash'] != digest(body)):
         fail('item_changed')
-    return row is not None
+    return row
 
 
 def _selected(group, slot, version):
@@ -229,6 +236,11 @@ class TaskCandidates:
                                                     (task_id,))]
             pending = [dict(row) for row in db.execute('SELECT * FROM task_candidate_feedback WHERE task_id=? '
                        "AND state IN ('unknown','sending')", (task_id,))]
+            # Only the latest user input for the selected session can advance the current summary.
+            latest = db.execute('SELECT * FROM task_candidate_feedback WHERE task_id=? AND slot=? '
+                                'ORDER BY rowid DESC LIMIT 1', (task_id, group['selected'])).fetchone()
+            if latest and latest['state'] == 'input_accepted':
+                pending.append(dict(latest))
         observations = {r['slot']: self._observe(task_id, r) for r in rows
                         if r['state'] in ('running', 'unknown') or r['state'] == 'starting' and r['detail'] != _PROCESS_ID}
         if self._available():
@@ -274,10 +286,18 @@ class TaskCandidates:
                 db.execute('UPDATE task_comparisons SET selected=?,version=version+1 WHERE task_id=?', (slot, task_id))
         return self.get(task_id)
 
+    def feedback_status(self, task_id, body):
+        slot, _, _ = _feedback_request(body)
+        with self.store.connection() as db:
+            db.execute('BEGIN')
+            _context(db, task_id)
+            row = _same_request(db, task_id, body)
+            if row is None:
+                return {'request_id': None, 'slot': slot, 'state': 'not_observed'}
+            return {field: row[field] for field in ('request_id', 'slot', 'state')}
+
     def feedback(self, task_id, body):
-        body_fields(body, ('slot', 'expected_version', 'client_token', 'text'))
-        slot, version = _slot(body['slot']), _version(body)
-        text = task_messages._text(body['text'], 'text', 10000, required=True)
+        slot, version, text = _feedback_request(body)
         with self.store.connection() as db:
             _, group = _context(db, task_id, writable=True)
             replay = _same_request(db, task_id, body)
@@ -317,11 +337,15 @@ class TaskCandidates:
         if (isinstance(response, dict) and response.get('operationId') == params['operationId']
                 and response.get('sessionId') == params['sessionId']):
             state = {'pending': 'sending', 'refused': 'refused'}.get(response.get('state'), 'unknown')
-            if response.get('state') == 'accepted' and response.get('providerItemId'):
-                state = 'input_accepted'
+            if (response.get('state') == 'accepted' and isinstance(response.get('providerItemId'), str)
+                    and response['providerItemId']):
+                state = 'turn_started' if response.get('turnStarted') is True else 'input_accepted'
         with self.store.connection() as db:
             db.execute("UPDATE task_candidate_feedback SET state=?,receipt_json=? WHERE request_id=? "
-                       "AND state IN ('sending','unknown')", (state, packed(response), params['operationId']))
+                       "AND (state IN ('sending','unknown') OR (state='input_accepted' AND ?='turn_started' "
+                       "AND json_extract(receipt_json,'$.providerItemId')=?))",
+                       (state, packed(response), params['operationId'], state,
+                        response['providerItemId'] if state == 'turn_started' else None))
 
     def preview_target(self, task_id, slot):
         with self.store.connection() as db:

@@ -6,6 +6,7 @@ import re
 from types import MappingProxyType
 
 from .identity import HubError
+from .decision_cards import receive_decision
 
 
 def _text(value):
@@ -20,6 +21,44 @@ def valid_plan_choice(value):
             and value['namespace'] == 'control-everything.automation.v1'
             and all(_text(value[key]) for key in PLAN_CHOICE_FIELDS - {'requirement_revision'})
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0)
+
+
+def clarification_marker(card):
+    elements = card.get('body', {}).get('elements') if isinstance(card, dict) and isinstance(card.get('body'), dict) else None
+    if not isinstance(elements, list) or len(elements) != 2 or not isinstance(elements[1], dict):
+        return None
+    value = elements[1].get('value')
+    if (elements[1].get('tag') == 'button' and isinstance(value, dict)
+            and set(value) == (PLAN_CHOICE_FIELDS - {'choice_id'}) | {'reason'}
+            and value['namespace'] == 'control-everything.automation.v1' and value['reason'] == 'plan_clarification'
+            and all(_text(value[key]) for key in ('task_id', 'flow_id', 'decision_id'))
+            and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
+        return value
+    return None
+
+
+def clarification_route(config):
+    fields = ('producer_id', 'channel_account_id', 'app_id', 'chat_id', 'project_id', 'device_id', 'generation')
+    route = json.dumps([config[field] for field in fields], separators=(',', ':'))
+    return 'clarify:' + hashlib.sha256(route.encode()).hexdigest() + ':'
+
+
+def _clarification(mailbox, config, body):
+    reply = body['plan_clarification']
+    if (not isinstance(reply, dict) or set(reply) != {'parent_message_id', 'text'}
+            or not _text(reply['parent_message_id']) or reply['parent_message_id'] == body['message_id']
+            or body['message_id'] != body['event_id'] or not isinstance(reply['text'], str)
+            or not reply['text'].strip() or len(reply['text']) > 2000 or '\x00' in reply['text']):
+        raise HubError('invalid_producer_decision', 400)
+    with mailbox.store.transaction() as db:
+        rows = db.execute('SELECT card_json FROM automation_outbound_cards '
+                          'WHERE producer_id=? AND device_id=? AND message_id=? AND flow_id GLOB ? LIMIT 2',
+                          (config['producer_id'], config['device_id'], reply['parent_message_id'],
+                           clarification_route(config) + '*')).fetchall()
+    marker = clarification_marker(json.loads(rows[0]['card_json'])) if len(rows) == 1 else None
+    if not marker:
+        raise HubError('clarification_card_unavailable', 409)
+    return {**{key: value for key, value in marker.items() if key != 'reason'}, **reply}
 
 
 class AutomationProducers:
@@ -67,7 +106,8 @@ class AutomationProducers:
 
     def receive(self, mailbox, token, body):
         fields = {'producer_id', 'event_id', 'chat_id', 'message_id', 'actor_open_id'}
-        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice')
+        actions = ('decision_v2', 'reply_v2', 'decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice',
+                   'plan_clarification', 'stage_action')
         if (type(body) is not dict or not any(set(body) == fields | {action} for action in actions)
                 or not _text(body['producer_id'])):
             raise HubError('invalid_request_fields', 400)
@@ -80,6 +120,10 @@ class AutomationProducers:
             raise HubError('invalid_request_fields', 400)
         if body['chat_id'] != config['chat_id']:
             raise HubError('producer_chat_forbidden', 403)
+        namespace = json.dumps([config['channel_account_id'], config['app_id']], ensure_ascii=True, separators=(',', ':'))
+        source = 'feishu:' + hashlib.sha256(namespace.encode('utf-8')).hexdigest()
+        if 'decision_v2' in body or 'reply_v2' in body:
+            return receive_decision(mailbox, config, source, body)
         if 'new_task' in body:
             assignment = body['new_task']
             if (type(assignment) is not dict or set(assignment) != {'namespace', 'text'}
@@ -88,12 +132,16 @@ class AutomationProducers:
                     or not assignment['text'].strip() or '\x00' in assignment['text']
                     or body['event_id'] != body['message_id']):
                 raise HubError('invalid_producer_decision', 400)
+        elif 'plan_clarification' in body:
+            clarification = _clarification(mailbox, config, body)
         elif 'plan_choice' in body:
             if not valid_plan_choice(body['plan_choice']):
                 raise HubError('invalid_producer_decision', 400)
         elif 'plan_release' in body:
             release = body['plan_release']
-            if (type(release) is not dict or set(release) != {'namespace', 'flow_id', 'text', 'requirement_revision'}
+            fields = {'namespace', 'flow_id', 'text', 'requirement_revision'}
+            if (type(release) is not dict or set(release) not in (fields, fields | {'decision_id'})
+                    or ('decision_id' in release and not _text(release['decision_id']))
                     or release['namespace'] != 'control-everything.automation.v1'
                     or not _text(release['flow_id']) or release['text'] != '按已审方案实现'
                     or type(release['requirement_revision']) is not int or release['requirement_revision'] < 0):
@@ -110,6 +158,16 @@ class AutomationProducers:
                     or any(not _text(value) for value in binding.values())
                     or binding['namespace'] != 'control-everything.identity.v1'):
                 raise HubError('invalid_producer_binding', 400)
+        elif 'stage_action' in body:
+            stage = body['stage_action']
+            stage_fields = {'namespace', 'task_id', 'flow_id', 'step_id', 'requirement_revision', 'wait_revision', 'action'}
+            if (type(stage) is not dict or set(stage) != stage_fields
+                    or stage['namespace'] != 'control-everything.automation.v1'
+                    or stage['action'] not in ('retry', 'cancel')
+                    or any(not _text(stage[key]) for key in ('task_id', 'flow_id', 'step_id'))
+                    or type(stage['requirement_revision']) is not int or stage['requirement_revision'] < 0
+                    or type(stage['wait_revision']) is not int or stage['wait_revision'] < 1):
+                raise HubError('invalid_producer_decision', 400)
         else:
             decision = body['decision']
             decision_fields = {'namespace', 'decision_id', 'task_id', 'delivery_id', 'expected_revision',
@@ -120,19 +178,23 @@ class AutomationProducers:
                     or decision['namespace'] != 'control-everything.automation.v1'
                     or decision['verdict'] not in ('approved', 'changes_requested', 'rejected')):
                 raise HubError('invalid_producer_decision', 400)
-        namespace = json.dumps([config['channel_account_id'], config['app_id']], ensure_ascii=True, separators=(',', ':'))
-        source = 'feishu:' + hashlib.sha256(namespace.encode('utf-8')).hexdigest()
         payload = {k: config[k] for k in ('project_id', 'channel_account_id', 'app_id', 'chat_id')}
         payload.update(message_id=body['message_id'], actor_open_id=body['actor_open_id'])
         if 'binding' in body:
             payload.update(kind='feishu_identity_binding', producer_id=config['producer_id'],
                            binding=dict(binding))
+        elif 'plan_clarification' in body:
+            payload.update(kind='feishu_plan_clarification', producer_id=config['producer_id'],
+                           plan_clarification=clarification)
         elif 'plan_release' in body:
             payload.update(kind='feishu_plan_release', producer_id=config['producer_id'],
                            plan_release=dict(release))
         elif 'assignment' in body:
             payload.update(kind='feishu_assignment', producer_id=config['producer_id'],
                            assignment=dict(assignment))
+        elif 'stage_action' in body:
+            payload.update(kind='feishu_stage_action', producer_id=config['producer_id'],
+                           stage_action=dict(stage))
         elif 'new_task' in body:
             payload.update(kind='feishu_new_task', producer_id=config['producer_id'], assignment=dict(assignment))
         elif 'plan_choice' in body:

@@ -712,7 +712,11 @@ test('successful review keeps its modal busy until refresh finishes so another f
   resolve({ items: [row], total: 1, list_revision: 9 }); await pending; assert.equal(f.node('ab-detail').open, false);
 });
 
-for (const [reason, message] of [['item_changed', '事项已被其他窗口更新'], ['review_already_submitted', 'Agent 已提交审核，请读取最新材料']]) test(`${reason} explains the conflict without losing the review draft`, async () => {
+for (const [reason, message] of [
+  ['automation_managed_item', '请在任务流水线核对本版交付'],
+  ['item_changed', '事项已被其他窗口更新'],
+  ['review_already_submitted', 'Agent 已提交审核，请读取最新材料']
+]) test(`${reason} explains the conflict without losing the review draft`, async () => {
   const row = item('review', { state: 'review' }), f = fixture({ rows: [row] });
   await f.api.load(); await f.api.open(row); f.state.failPost = true; f.state.postError = Object.assign(new Error('HTTP 409'), { reason });
   f.node('ab-review-verdict').value = 'approved'; f.node('ab-review-reason').value = 'Keep my evidence'; f.node('ab-review-confirm').checked = true;

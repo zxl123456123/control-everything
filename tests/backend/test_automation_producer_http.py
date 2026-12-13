@@ -41,6 +41,54 @@ class AutomationProducerHTTPTests(unittest.TestCase):
     def receive(self, body=None, **options):
         return self.request(RECEIVE, self.body if body is None else body, token=self.producer_token, **options)
 
+    def test_open_answers_are_bound_to_the_sent_question_and_producer_route(self):
+        from control_everything.integrations.remote_hub.automation_producer import AutomationProducers
+        producer = '/remote/producer/automation/outbound/'
+
+        def outbound(operation, **body):
+            return self.request(producer + operation, {'producer_id': self.config['producer_id'], **body},
+                                token=self.producer_token)
+
+        marker = dict(namespace='control-everything.automation.v1', task_id='task', flow_id='flow',
+                      decision_id='review1', requirement_revision=3, reason='plan_clarification')
+
+        def question(step):
+            elements = [{'tag': 'markdown', 'content': '保留多久？'},
+                        {'tag': 'button', 'value': {**marker, 'decision_id': step}}]
+            return {'schema': '2.0', 'project_id': 'project-a', 'body': {'elements': elements}}
+
+        path = '/remote/desktop/automation/card'
+        first = self.request(path, question('review1'))[1]
+        self.assertEqual(self.request(path, question('review1'))[1]['id'], first['id'])
+        second = self.request(path, question('review2'))[1]
+        self.assertNotEqual(second['id'], first['id'])
+        body = {key: value for key, value in self.body.items() if key != 'decision'}
+        body.update(event_id='om_reply', message_id='om_reply',
+                    plan_clarification={'parent_message_id': 'om_original', 'text': '按已审方案实现'})
+        self.assertEqual(self.receive(body)[0], 409)
+        claimed = outbound('claim')[1]
+        self.assertEqual(claimed['id'], first['id'])
+        self.assertEqual(outbound('sent', id=first['id'], lease_id=claimed['lease_id'], message_id='om_original')[0], 200)
+        self.assertEqual(outbound('lookup', message_id='om_original')[1]['card']['body']['elements'][1]['value'], marker)
+        received = self.receive(body)
+        self.assertEqual(received[0], 200)
+        self.assertEqual(self.receive(body)[1]['id'], received[1]['id'])
+        clarification = body['plan_clarification']
+        self.assertEqual(self.receive({**body, 'plan_clarification': {**clarification, 'text': 'different'}})[0], 409)
+        self.assertEqual(self.receive({**body, 'plan_clarification': {**clarification, 'decision_id': 'review2'}})[0], 400)
+        self.assertEqual(self.receive({**body, 'chat_id': 'elsewhere'})[0], 403)
+        previous = self.request(CLAIM)[1]['message']
+        self.assertEqual(previous['id'], self.received['id'])
+        self.assertEqual(self.request(ACK, {'message_id': previous['id'], 'lease_id': previous['lease_id']})[0], 200)
+        claimed_reply = self.request(CLAIM)[1]['message']['payload']
+        self.assertEqual(claimed_reply['kind'], 'feishu_plan_clarification')
+        self.assertEqual(claimed_reply['plan_clarification'], {
+            **{key: value for key, value in marker.items() if key != 'reason'}, **clarification})
+        self.hub.automation_producers = AutomationProducers([{**self.config, 'project_id': 'another-project'}])
+        self.assertIsNone(outbound('claim')[1]['card'])
+        self.assertIsNone(outbound('lookup', message_id='om_original')[1]['card'])
+        self.assertEqual(self.receive(body)[0], 409)
+
     def test_edits_the_original_acceptance_card_in_order_after_a_lost_receipt(self):
         now = self.hub.store.clock()
         self.hub.store.clock = lambda: now
@@ -473,3 +521,137 @@ class AutomationProducerHTTPTests(unittest.TestCase):
                     self.assertEqual(content, b'')
             finally:
                 connection.close()
+
+    def stage_card(self, step, wait):
+        value = {'namespace': 'control-everything.automation.v1', 'task_id': 'task', 'flow_id': 'flow',
+                 'requirement_revision': 4, 'step_id': step, 'wait_revision': wait}
+        return {'schema': '2.0', 'project_id': 'project-a', 'body': {'elements': [
+            {'tag': 'markdown', 'content': '等待'},
+            {'tag': 'button', 'value': {**value, 'action': 'retry'}},
+            {'tag': 'button', 'value': {**value, 'action': 'cancel'}}]}}
+
+    def claim_card(self):
+        status, claim, _ = self.request('/remote/producer/automation/outbound/claim',
+                                        {'producer_id': 'producer-a'}, token=self.producer_token)
+        self.assertEqual(status, 200)
+        return claim
+
+    def test_each_timeout_gets_one_card_for_its_wait_across_steps_and_retries(self):
+        desktop = '/remote/desktop/automation/card'
+        sent = set()
+        for step, wait in [('plan', 3), ('review', 8), ('review', 10)]:
+            card = self.stage_card(step, wait)
+            status, first, _ = self.request(desktop, card)
+            self.assertEqual(status, 200)
+            self.assertNotIn(first['id'], sent)
+            claim = self.claim_card()
+            self.assertEqual(claim['id'], first['id'])
+            self.assertEqual(claim['card']['body'], card['body'])
+            self.assertEqual(self.request('/remote/producer/automation/outbound/sent', {
+                'producer_id': 'producer-a', 'id': first['id'], 'lease_id': claim['lease_id'],
+                'message_id': 'om_' + str(wait)}, token=self.producer_token)[0], 200)
+            self.assertEqual(self.request(desktop, card)[1], {'duplicate': True, 'id': first['id'], 'state': 'sent'})
+            sent.add(first['id'])
+        self.assertIsNone(self.claim_card()['card'])
+
+    def test_stage_callback_carries_the_card_wait_revision_to_the_device(self):
+        envelope = dict(self.body)
+        del envelope['decision']
+        action = self.stage_card('review', 10)['body']['elements'][1]['value']
+        legacy = {key: value for key, value in action.items() if key != 'wait_revision'}
+        self.assertEqual(self.receive({**envelope, 'stage_action': legacy})[0], 400)
+        self.assertEqual(self.receive({**envelope, 'stage_action': {**action, 'wait_revision': True}})[0], 400)
+        status, receipt, _ = self.receive({**envelope, 'stage_action': action})
+        self.assertEqual(status, 200)
+        messages = self.request(CLAIM, {'limit': 2})[1]['messages']
+        message, = [item for item in messages if item['id'] == receipt['id']]
+        self.assertEqual(message['payload']['stage_action'], action)
+
+    def test_long_outage_parks_unknown_send_and_leaves_unattempted_cards_deliverable(self):
+        desktop = '/remote/desktop/automation/card'
+        now = [1000]
+        self.hub.store.clock = lambda: now[0]
+        value = {'namespace': 'control-everything.automation.v1', 'task_id': 'task', 'flow_id': 'first',
+                 'requirement_revision': 3, 'reason': 'human_decision_required'}
+        card = {'schema': '2.0', 'body': {'elements': [{'tag': 'markdown', 'content': '等待'},
+                                                       {'tag': 'button', 'value': value}]}}
+        stored = self.request(desktop, card)[1]['id']
+        initial = self.claim_card()
+        now[0] += 1800
+        retry = self.claim_card()
+        self.assertEqual(initial['id'], retry['id'])
+        other = copy.deepcopy(card)
+        other['body']['elements'][1]['value']['flow_id'] = 'later'
+        other_id = self.request(desktop, other)[1]['id']
+        now[0] += 1800
+        with self.assertLogs('control_everything.integrations.remote_hub.service', level='ERROR') as logs:
+            self.assertEqual(self.claim_card()['id'], other_id)
+        self.assertIn('send_outcome_unknown', ' '.join(logs.output))
+        now[0] += 7200
+        self.assertEqual(self.request(desktop, card)[1], {'duplicate': True, 'id': stored, 'state': 'send_outcome_unknown'})
+        # A delayed positive receipt from the last lease resolves the uncertainty without sending again.
+        self.assertEqual(self.request('/remote/producer/automation/outbound/sent', {
+            'producer_id': 'producer-a', 'id': stored, 'lease_id': retry['lease_id'],
+            'message_id': 'om_confirmed'}, token=self.producer_token)[0], 200)
+        self.assertEqual(self.request(desktop, card)[1]['state'], 'sent')
+
+    def test_v8_migration_parks_previously_claimed_card_but_sends_old_unclaimed_card(self):
+        from control_everything.integrations.remote_hub.store import CARD_ATTEMPT_BACKUP_SUFFIX, RemoteHubStore
+        with self.hub.store.transaction() as db:
+            db.execute('ALTER TABLE automation_outbound_cards DROP COLUMN first_attempt_at')
+            db.execute('UPDATE schema_version SET version=8')
+            db.executemany('''INSERT INTO automation_outbound_cards
+                (id,device_id,producer_id,flow_id,requirement_revision,card_json,created_at,lease_id,leased_at,send_attempts)
+                VALUES(?,?,'producer-a',?,1,'{}',?,?,?,?)''', [
+                ('old-claimed', self.device['device_id'], 'flow-1', 1000, 'old-lease', 7900, 2),
+                ('old-pending', self.device['device_id'], 'flow-2', 1010, None, None, 0)])
+        path = self.hub.store.path
+        self.hub.store = RemoteHubStore(path, clock=lambda: 8200)
+        self.assertTrue(Path(path + CARD_ATTEMPT_BACKUP_SUFFIX).is_file())
+        with self.assertLogs('control_everything.integrations.remote_hub.service', level='ERROR'):
+            self.assertEqual(self.claim_card()['id'], 'old-pending')
+        with self.hub.store.transaction() as db:
+            rows = db.execute('SELECT id,first_attempt_at,last_failure FROM automation_outbound_cards ORDER BY id')
+            self.assertEqual([tuple(row) for row in rows], [('old-claimed', 1000, 'send_outcome_unknown'),
+                                                           ('old-pending', 8200, None)])
+
+    def test_exhausted_card_stops_resending_but_accepts_last_lease_receipt(self):
+        from control_everything.integrations.remote_hub.service import _CARD_LEASE_SECONDS, _CARD_SEND_ATTEMPTS
+        value = {'namespace': 'control-everything.automation.v1', 'task_id': 'task', 'flow_id': 'flow-retry',
+                 'requirement_revision': 3, 'reason': 'human_decision_required'}
+        card = {'schema': '2.0', 'body': {'elements': [{'tag': 'markdown', 'content': '等待'},
+                                                       {'tag': 'button', 'value': value}]}}
+        stored = self.request('/remote/desktop/automation/card', card)
+        self.assertEqual(stored[0], 200)
+        now = [self.hub.store.clock()]
+        self.hub.store.clock = lambda: now[0]
+        claim = '/remote/producer/automation/outbound/claim'
+        leases = []
+        for _ in range(_CARD_SEND_ATTEMPTS):
+            status, body, _ = self.request(claim, {'producer_id': 'producer-a'}, token=self.producer_token)
+            self.assertEqual(status, 200)
+            self.assertEqual(body['id'], stored[1]['id'])
+            leases.append(body['lease_id'])
+            now[0] += _CARD_LEASE_SECONDS + 5
+        with self.assertLogs('control_everything.integrations.remote_hub.service', level='ERROR') as logs:
+            exhausted = self.request(claim, {'producer_id': 'producer-a'}, token=self.producer_token)
+        self.assertIsNone(exhausted[1]['card'])
+        self.assertEqual(len(set(leases)), _CARD_SEND_ATTEMPTS)
+        self.assertTrue(any('automation_waiting_card_abandoned' in line for line in logs.output))
+        replay = self.request('/remote/desktop/automation/card', card)
+        self.assertEqual(replay[1]['state'], 'abandoned')
+        self.assertNotIn(card['body']['elements'][0]['content'], '\n'.join(logs.output))
+        self.assertIsNone(self.claim_card()['card'])
+
+        def mark(lease, message):
+            return self.request('/remote/producer/automation/outbound/sent', {
+                'producer_id': 'producer-a', 'id': stored[1]['id'], 'lease_id': lease,
+                'message_id': message}, token=self.producer_token)
+
+        self.assertEqual(mark(leases[-2], 'om_stale')[0], 409)
+        expected = (200, {'id': stored[1]['id'], 'state': 'sent'})
+        self.assertEqual(mark(leases[-1], 'om_last')[:2], expected)
+        self.assertEqual(mark(leases[-1], 'om_last')[:2], expected)
+        self.assertEqual(mark(leases[-1], 'om_conflict')[0], 409)
+        self.assertEqual(self.request('/remote/desktop/automation/card', card)[1]['state'], 'sent')
+        self.assertIsNone(self.claim_card()['card'])

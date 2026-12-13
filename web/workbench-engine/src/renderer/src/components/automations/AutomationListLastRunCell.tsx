@@ -1,5 +1,6 @@
 import React from 'react'
 import { cn } from '@/lib/utils'
+import { translate } from '@/i18n/i18n'
 import {
   formatAutomationLastRunCell,
   type AutomationLastRunSnapshot
@@ -31,7 +32,11 @@ export function AutomationListLastRunCell({
           aria-hidden="true"
         />
       ) : null}
-      <span className="truncate">{cell.text}</span>
+      <span className="truncate">
+        {cell.tone === 'unknown' && !snapshot.statusLabel
+          ? translate('auto.components.automations.scheduleUX.unknown', 'Result unknown')
+          : cell.tone === 'never' ? translate('auto.components.automations.scheduleUX.never', 'Not run yet') : cell.text}
+      </span>
     </span>
   )
 }

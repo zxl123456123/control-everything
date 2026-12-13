@@ -33,6 +33,7 @@ import { resolveAgentSessionReplayOutcome } from './structured-agent-session-rep
 import type { AgentSessionExecutionOptions } from '../../../shared/agent-session-execution-options'
 
 export type StructuredAgentSessionCreateOptions = {
+  embeddedHandoff?: string
   firstMessage?: { clientMessageId: string; body: AgentJournalMessageItem }
   hostLaunchDirectory?: string
   /** The saved list the chat's options are admitted against, for the folder its picker read. */
@@ -125,6 +126,7 @@ async function foundConversation(
       ...(await pinnedAgentSessionLaunchEnv(deps.resolveLaunchEnv, params))
     }
   })
+  if (options.embeddedHandoff) request.embeddedHandoff = options.embeddedHandoff
   const candidate = store.founding.prepare(request)
   if (!hostCanStartRecord(deps, candidate.record)) {
     return {

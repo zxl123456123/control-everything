@@ -8,6 +8,7 @@ from control_everything.input_validation import ProfileError
 from control_everything.sessions.source import canonical_uuid
 from control_everything.workspace import agent_runs
 from control_everything.workspace import dispatch as dispatch_module
+from control_everything.workspace.automation_boundaries import automation_control_state, public_review
 from control_everything.workspace.store import WorkspaceError, now_utc
 from control_everything.workspace.task_schema import MAX_REVISION
 from control_everything.workspace.validation import project_id_valid
@@ -194,6 +195,8 @@ def save_review(store, body):
         if row is None:
             raise WorkspaceError('item_not_found')
         old = dict(row)
+        if automation_control_state(connection, identity)['managed']:
+            raise ProfileError('automation_managed_item', status=409, message='请在任务流水线核对本版交付')
         if connection.execute("SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1", (identity,)).fetchone():
             raise ProfileError('native_managed_item', status=409)
         if old['revision'] != revision:
@@ -252,9 +255,8 @@ def list_reviews(store, *, offset=0, limit=50, task_id=None, project_id=None, ve
                                   (*args, limit, offset)).fetchall()
         items = []
         for row in rows:
-            item = dict(row)
-            item['evidence'] = json.loads(item.pop('evidence_json') or '[]')
-            for key in ('delivery_id', 'native_run_id', 'client_token', 'request_hash'):
+            item = public_review(row)
+            for key in ('delivery_id', 'native_run_id'):
                 if item.get(key) is None:
                     item.pop(key, None)
             items.append(item)

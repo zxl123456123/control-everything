@@ -1,22 +1,23 @@
 import React from 'react'
+import { getIntlLocale, translate } from '@/i18n/i18n'
+import { formatUiRelativeTime } from '@/i18n/relative-time-format'
 import type { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { AutomationRun } from '../../../../shared/automations-types'
 
-// Frozen at module scope: every run row formats a date, and constructing a
-// DateTimeFormat per cell dominates the render of a long runs table.
-const automationDateTimeFormatter = new Intl.DateTimeFormat(undefined, {
-  month: 'short',
-  day: 'numeric',
-  hour: 'numeric',
-  minute: '2-digit'
-})
+let dates: { locale: string; formatter: Intl.DateTimeFormat } | undefined
 
 export function formatAutomationDateTime(value: number | null | undefined): string {
   if (!value) {
-    return 'Never'
+    return translate('auto.components.automations.scheduleUX.never', 'Never')
   }
-  return automationDateTimeFormatter.format(value)
+  const locale = getIntlLocale()
+  if (dates?.locale !== locale) {
+    dates = { locale, formatter: new Intl.DateTimeFormat(locale, {
+      month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'
+    }) }
+  }
+  return dates.formatter.format(value)
 }
 
 export function formatAutomationRelativeTime(
@@ -27,6 +28,7 @@ export function formatAutomationRelativeTime(
     return null
   }
   const diffMs = value - now
+  if (!getIntlLocale().startsWith('en')) return formatUiRelativeTime(diffMs)
   const absMs = Math.abs(diffMs)
   const minuteMs = 60 * 1000
   const hourMs = 60 * minuteMs
@@ -75,23 +77,23 @@ export function getAutomationRunStatusVariant(
 export function getAutomationRunStatusLabel(status: AutomationRun['status']): string {
   switch (status) {
     case 'pending':
-      return 'Queued'
+      return translate('auto.components.automations.scheduleUX.queued', 'Queued')
     case 'dispatching':
-      return 'Starting'
+      return translate('auto.components.automations.scheduleUX.starting', 'Starting')
     case 'dispatched':
-      return 'Launched'
+      return translate('auto.components.automations.scheduleUX.launched', 'Launched')
     case 'completed':
-      return 'Done'
+      return translate('auto.components.automations.scheduleUX.done', 'Done')
     case 'skipped_precheck':
-      return 'Precheck skipped'
+      return translate('auto.components.automations.scheduleUX.precheck', 'Precheck skipped')
     case 'skipped_missed':
-      return 'Skipped'
+      return translate('auto.components.automations.scheduleUX.skipped', 'Skipped')
     case 'skipped_unavailable':
-      return 'Unavailable'
+      return translate('auto.components.automations.scheduleUX.unavailable', 'Unavailable')
     case 'skipped_needs_interactive_auth':
-      return 'Needs credentials'
+      return translate('auto.components.automations.scheduleUX.needsAuth', 'Needs credentials')
     case 'dispatch_failed':
-      return 'Failed'
+      return translate('auto.components.automations.scheduleUX.failed', 'Failed')
   }
 }
 

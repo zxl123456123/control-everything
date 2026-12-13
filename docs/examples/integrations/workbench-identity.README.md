@@ -44,9 +44,25 @@ python tools/scripts/keycloak_add_mobile_client.py --dry-run
 
 发布新版桌面包时，须同步登记资源：普通资源取同版 `gateway.WEB_ASSETS`、`workbench.STUDIO_RESOURCES`、`news_reader.ASSETS` 中的非 HTML 项；原生资源取完整包 `workbench-build/web-assets.json` 的非 HTML `files`，路径加 `/workbench/` 前缀。只合并仍受支持版本的精确路径，保留旧版条目，不加入 HTML、API 或通配路径。更新私有配置并重启 hub 后，从远程浏览器实测项目与终端。漏登记会使初始脚本返回 `403 context_required`，出现白屏或资源加载失败；仅重新构建桌面包不能替代这一步。
 
+## Keycloak 登录主题
+
+`web/workspace/identity-theme/control-everything/login` 是继承官方 `keycloak.v2` 的子主题，只含 `theme.properties`、`resources/css/studio.css` 与 `messages/messages_zh_Hans.properties` 三个文件，不改模板、不含脚本。样式覆盖登录、注册、错误和设备授权（输入短码、确认授权、成功、拒绝）页面，明暗模式随父主题的 `pf-v5-theme-dark` 类切换，并遵守 `prefers-reduced-motion`。启用主题不会开启自助注册。
+
+1. 部署时，把整个 `control-everything` 目录挂载或复制到 Keycloak 的 `/opt/keycloak/themes/control-everything`（容器可用只读 bind mount），然后重启 Keycloak。开发预览可用 `--spi-theme--cache-themes=false --spi-theme--cache-templates=false --spi-theme--static-max-age=-1`，生产恢复缓存。
+2. 启用：管理控制台选择 realm → Realm settings → Themes → Login theme 选 `control-everything`；在 Localization 启用 `zh-Hans` 与 `en`，默认语言设为 `zh-Hans`。设备授权页使用同一登录主题，无需另配。
+3. 缓存：改动 `studio.css` 后同步递增 `theme.properties` 中 `studio.css?v=` 的版本号，否则浏览器可能继续使用旧样式。
+4. 约束：样式表除生成的 Geist 字体块外不得出现 `url()`、外链、`@import`；新增文件须同时更新 `tests/backend/test_identity_theme.py`、`MANIFEST.in` 与 `check_architecture.py`。
+5. 验证时，在实际部署的 realm 与版本上复核登录、错误、设备授权和已启用的注册页面，分别检查明暗模式、桌面和手机显示。升级 Keycloak 大版本后须重新核对父主题的类名。
+
 ## 管理员与注册成员
 
 注册和密码由自建 Keycloak 处理。管理员使用同一 `/remote` 账号入口登录，账号与设备页显示注册成员、接入状态、角色、当前电脑及注册时间；未使用邀请码的注册者也会列出。注册成功不会自动激活接入，电脑仍须在桌面端授权并明确确认绑定。管理员身份只认私有配置中的精确 `sub`，不能因用户名相同而授予权限。
+
+### 远程 Studio 中的成员启停
+
+已开通的管理员登录自己绑定的远程工作台后，可在 Studio 的“成员管理”入口（`/studio#settings/members`）查看已开通成员并停用或恢复其平台接入。停用会使该成员已有的浏览器会话失效。恢复后，成员需重新取得有效会话才能进入工作台。管理员账号及绑定到同一管理员的身份都受保护。发放新账号仍在“账号与设备”中操作。
+
+部署这一版本时，更新设备端工作台和 Hub 服务代码，在 Hub 的 `static_paths` 中精确加入 `/studio-members-admin.js`。中央站点也要将新版 `web/workspace/account-device.js` 同步到 Caddy 提供 `/remote/account-device.js` 的 `remote-ui` 目录。从已登录浏览器进入成员页，验证脚本已加载、名册可读，再用专用测试成员核对停用和恢复。独立账号页提示登录过期时，可点“重新登录”，完成登录后回到原标签继续。
 
 ### 管理员发放固定普通账号
 
@@ -95,6 +111,20 @@ oauth2-proxy 样例使用通用的 `provider = "oidc"`，端点由 issuer 的发
 ```
 
 成员目录是可选项。未配置 `user_directory` 时，管理员页只列出 hub 已有记录的成员（登录或激活过的账号），响应带 `"source": "hub_members"`，页面会提示“未配置成员目录，仅显示已在 hub 登录或激活的成员”，成员名称显示为 `sub`；从未访问过 hub 的注册者不会出现。已配置目录但身份服务读取失败时，仍报告目录不可用，不把空列表冒充全部注册者。目录为只读分页；普通成员不可读取。登录、注册与成员列表分别通过真实浏览器验证，不能只凭样例字段存在判断现场可用。客户端权限配置依据 [Keycloak 服务账号与角色范围](https://www.keycloak.org/docs/latest/server_admin/index.html#_service_accounts)。
+
+### 重置单个成员的密码
+
+管理员在自建 Keycloak 中选定 Hub 使用的 realm，打开 **Users**，核对目标成员的用户名与 **User ID**，在该用户的 **Credentials → Reset password** 中设置新密码。需要成员在下次登录时自行改密，可启用 **Temporary**。通过私下渠道交付新密码，保留原用户、成员资格和电脑绑定。[Keycloak 26.2.5 凭据管理指南](https://www.keycloak.org/docs/26.2.5/server_admin/index.html)
+
+核验时用独立浏览器配置打开登录页，确认出现密码输入框。用旧密码尝试一次，再用新密码登录，分别记录结果。启用了临时密码时，同时核对改密提示。登录后核对原有电脑和测试项目仍可访问。原先已登录的窗口单独观察，避免把复用登录态记为新密码验证。
+
+### 两名普通成员的现场验收
+
+1. 准备两个授权测试成员 A、B，各自使用独立登录环境和受控电脑。管理员预先开通成员，两人分别用用户名和密码首次登录，确认无需邮箱或邀请码，在电脑端确认绑定。分别从手机打开自己的远程测试项目和终端，核对设备列表只显示本人的电脑。用 B 的会话打开 A 的测试项目或终端入口，核对 B 看不到 A 的内容。保留两人的可用终端作为对照。
+2. 管理员在“成员管理”中对 A 点击“停用成员”，回读名册并记下时间。先保持 A 原终端页面打开，记录最后一次成功收发与首次断开的时间。若观察结束时仍可操作，写明持续时长。再用 A 的原浏览器会话重新打开工作台，记录请求结果。同期在 B 的原终端确认仍能收发。
+3. 用另一个独立登录环境重新输入 A 的凭据，分别记录 Keycloak 登录结果与 Hub 工作台准入结果。身份验证成功时，账号页应显示“接入已停用”，再次访问工作台应受限。按测试安排点击“恢复成员”后，再用新取得的 Hub 会话检查原电脑和项目。
+
+验收记录写明手机端、桌面端和 Hub 版本、登录入口、测试代号、动作时间和实际结果。浏览器与原生 App 分开记录。截图仅保留测试标记和状态提示，隐去用户名、设备名、地址和终端正文。密码、Cookie、令牌及授权码不进入记录。缺少设备或未观察到结果的步骤标为“未验证”。
 
 ## 身份提供方与令牌校验
 

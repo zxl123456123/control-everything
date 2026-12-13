@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 import hashlib
 import json
+import logging
 import os
 from pathlib import Path
 import re
@@ -14,7 +15,7 @@ import uuid
 from .identity import HubError
 
 RECOVERABLE = ("pending", "provisioned", "online", "offline")
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 # Heartbeat freshness window shared with the browser authorization path.
 ONLINE_WINDOW = 45
 # Copy of a pre-account-id database, written next to it before the first v3 migration.
@@ -23,6 +24,8 @@ MAILBOX_BACKUP_SUFFIX = ".pre-automation-inbox"
 IDENTITY_SEND_BACKUP_SUFFIX = ".pre-identity-send"
 CARD_BACKUP_SUFFIX = ".pre-outbound-card"
 LEASE_BACKUP_SUFFIX = ".pre-outbound-lease"
+RELIABILITY_BACKUP_SUFFIX = ".pre-automation-reliability"
+CARD_ATTEMPT_BACKUP_SUFFIX = ".pre-card-first-attempt"
 # v6 introduced the queue without a claim lease. Fresh databases use the current table instead.
 _OUTBOUND_V6 = """CREATE TABLE automation_outbound_cards(
         id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL, producer_id TEXT NOT NULL,
@@ -65,11 +68,13 @@ _TABLES = {
         id TEXT PRIMARY KEY NOT NULL, device_id TEXT NOT NULL, producer_id TEXT NOT NULL,
         flow_id TEXT NOT NULL, requirement_revision INTEGER NOT NULL, card_json TEXT NOT NULL,
         message_id TEXT, lease_id TEXT, leased_at REAL, created_at REAL NOT NULL,
+        send_attempts INTEGER NOT NULL DEFAULT 0, last_failure TEXT, abandoned_at REAL, first_attempt_at REAL,
         UNIQUE(device_id, flow_id, requirement_revision))""",
     "automation_inbox": """CREATE TABLE automation_inbox(id TEXT PRIMARY KEY NOT NULL,
         source TEXT NOT NULL, event_id TEXT NOT NULL, device_id TEXT NOT NULL REFERENCES devices(device_id),
         generation INTEGER NOT NULL, payload_json TEXT NOT NULL, created_at REAL NOT NULL,
         lease_id TEXT, lease_until REAL, lease_revision INTEGER, acknowledged_at REAL,
+        dead_lettered_at REAL, dead_letter_reason TEXT,
         UNIQUE(source,event_id))""",
 }
 _INDEXES = (
@@ -133,9 +138,11 @@ class RemoteHubStore:
                 row = source.execute("SELECT version FROM schema_version").fetchone()
             except sqlite3.OperationalError:
                 return
-            if row is None or row[0] not in (1, 2, 3, 4, 5, 6):
+            if row is None or row[0] not in (1, 2, 3, 4, 5, 6, 7, 8):
                 return
-            target_path = self.path + (LEASE_BACKUP_SUFFIX if row[0] == 6 else
+            target_path = self.path + (CARD_ATTEMPT_BACKUP_SUFFIX if row[0] == 8 else
+                                       RELIABILITY_BACKUP_SUFFIX if row[0] == 7 else
+                                       LEASE_BACKUP_SUFFIX if row[0] == 6 else
                                        CARD_BACKUP_SUFFIX if row[0] == 5 else
                                        IDENTITY_SEND_BACKUP_SUFFIX if row[0] == 4 else
                                        MAILBOX_BACKUP_SUFFIX if row[0] == 3 else BACKUP_SUFFIX)
@@ -156,7 +163,8 @@ class RemoteHubStore:
     def _migrate(db):
         """Forward-only migrations in the caller's single transaction; a newer version is refused."""
         version = db.execute("SELECT version FROM schema_version").fetchall()[0][0]
-        if version not in (1, 2, 3, 4, 5, 6, SCHEMA_VERSION):
+        untracked_card_claims = version == 6
+        if version not in (1, 2, 3, 4, 5, 6, 7, 8, SCHEMA_VERSION):
             raise ValueError("unsupported_hub_schema")
         if version == 1:
             # v2: nullable mobile-facing metadata. Existing rows stay valid with NULLs.
@@ -187,6 +195,34 @@ class RemoteHubStore:
             db.execute("ALTER TABLE automation_outbound_cards ADD COLUMN lease_id TEXT")
             db.execute("ALTER TABLE automation_outbound_cards ADD COLUMN leased_at REAL")
             db.execute("UPDATE schema_version SET version=7")
+            version = 7
+        if version == 7:
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'send_attempts', 'INTEGER NOT NULL DEFAULT 0')
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'last_failure', 'TEXT')
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'abandoned_at', 'REAL')
+            RemoteHubStore._add_column(db, 'automation_inbox', 'dead_lettered_at', 'REAL')
+            RemoteHubStore._add_column(db, 'automation_inbox', 'dead_letter_reason', 'TEXT')
+            db.execute("UPDATE schema_version SET version=8")
+            version = 8
+        if version == 8:
+            RemoteHubStore._add_column(db, 'automation_outbound_cards', 'first_attempt_at', 'REAL')
+            # Old retries overwrote leased_at. Creation is a safe lower bound for already claimed cards.
+            db.execute("""UPDATE automation_outbound_cards SET first_attempt_at=created_at
+                       WHERE message_id IS NULL AND (lease_id IS NOT NULL OR send_attempts>0)
+                       AND flow_id NOT LIKE 'acceptance-edit:%'""")
+            if untracked_card_claims:
+                # v6 did not record claims. Any unacknowledged create may already have reached Feishu.
+                pending = db.execute("""UPDATE automation_outbound_cards SET abandoned_at=unixepoch(),
+                                     last_failure='send_outcome_unknown' WHERE message_id IS NULL""")
+                if pending.rowcount:
+                    logging.getLogger(__name__).warning('automation_v6_card_send_outcome_unknown count=%s', pending.rowcount)
+            db.execute("UPDATE schema_version SET version=9")
+
+    @staticmethod
+    def _add_column(db, table, name, declaration):
+        present = {row[1] for row in db.execute(f'PRAGMA table_info({table})')}
+        if name not in present:
+            db.execute(f'ALTER TABLE {table} ADD COLUMN {name} {declaration}')
 
     @staticmethod
     def _migrate_account_ids(db):
@@ -348,6 +384,45 @@ class RemoteHubStore:
                        (account, status))
             if status == "disabled":
                 self.invalidate_account_sessions(account, db=db)
+
+    def change_existing_membership(self, db, account, status):
+        row = db.execute("SELECT status FROM members WHERE account_id=?", (account,)).fetchone()
+        if row is None:
+            raise HubError("member_not_found", 404)
+        if row["status"] != status:
+            db.execute("UPDATE members SET status=? WHERE account_id=?", (status, account))
+            # Sessions can be issued for the account page while disabled. A real transition in
+            # either direction requires a new session before the member can re-enter the workbench.
+            self.invalidate_account_sessions(account, db=db)
+
+    def roster_page(self, db, issuer, limit, offset, admin_subjects):
+        """Project public status for one row per enrolled account in the requested issuer."""
+        total = db.execute("SELECT COUNT(DISTINCT m.account_id) FROM members m JOIN identities i "
+                           "ON i.account_id=m.account_id WHERE i.issuer=?", (issuer,)).fetchone()[0]
+        members = db.execute("SELECT m.account_id, MIN(i.sub) AS sub, m.status FROM members m "
+                             "JOIN identities i ON i.account_id=m.account_id WHERE i.issuer=? "
+                             "GROUP BY m.account_id ORDER BY sub LIMIT ? OFFSET ?", (issuer, limit, offset))
+        admins, now, items = self.admin_accounts(db, admin_subjects), self.clock(), []
+        for member in members:
+            account = member["account_id"]
+            devices = []
+            for row in db.execute("SELECT device_id, name, state, generation, last_heartbeat AS last_seen, "
+                                  "cleanup_error IS NOT NULL AS cleanup_failed FROM devices "
+                                  "WHERE account_id=? ORDER BY generation DESC LIMIT 5", (account,)):
+                device = dict(row)
+                if device["state"] == "online" and (device["last_seen"] is None or now - device["last_seen"] > ONLINE_WINDOW):
+                    device["state"] = "offline"
+                device["cleanup_failed"] = bool(device["cleanup_failed"])
+                devices.append(device)
+            live, expires = db.execute("SELECT COUNT(CASE WHEN invalidated=0 AND expires>? THEN 1 END), "
+                                       "MAX(expires) FROM browser_sessions WHERE account_id=?", (now, account)).fetchone()
+            last_seen = [device["last_seen"] for device in devices if device["last_seen"] is not None]
+            if expires is not None:
+                # Browser sessions expire 30 minutes after they are opened.
+                last_seen.append(expires - 1800)
+            items.append({"sub": member["sub"], "membership": member["status"], "admin": account in admins,
+                          "devices": devices, "sessions": live, "last_active": max(last_seen, default=None)})
+        return items, total
 
     def activate_member(self, identity):
         """Activate an ordinary member atomically, without undoing an explicit disable."""

@@ -327347,31 +327347,51 @@
     "src/shared/rpc-contract/markdown-map-bound-read.ts",
     "src/shared/workspace-markdown-map.test.ts",
     "src/shared/workspace-markdown-map.ts",
+    "src/renderer/src/components/tab-bar/project-tab-agent-menu.test.tsx",
+    "src/renderer/src/components/tab-bar/use-project-agent-menu-host.ts",
     "src/renderer/src/web/TaskCandidateComparison.tsx",
     "src/renderer/src/web/TaskCandidateComparison.test.tsx",
     "src/renderer/src/web/workflow-request.ts",
     "src/main/orcad/platform-candidate-chat-methods.ts",
     "src/main/orcad/platform-candidate-chat-methods.test.ts",
-    "src/shared/platform-candidate-chat-contract.ts"
+    "src/shared/platform-candidate-chat-contract.ts",
+    "mobile/src/transport/rpc-client-live-recovery.test-fixture.ts",
+    "src/main/ports/local-workspace-platform-port-scanner.test.ts",
+    "src/renderer/src/web/CandidateFeedback.tsx",
+    "src/renderer/src/web/WorkflowDecision.test.tsx",
+    "src/renderer/src/web/WorkflowDecision.tsx",
+    "src/renderer/src/components/automations/automation-list-schedule.css",
+    "src/renderer/src/components/automations/AutomationTemplateChoice.test.tsx",
+    "src/main/runtime/rpc/methods/chat-handoff-intent.ts",
+    "src/main/runtime/rpc/methods/structured-agent-session-handoff.test.ts",
+    "src/main/runtime/rpc/methods/structured-agent-session-handoff.ts",
+    "src/renderer/src/components/native-chat/NativeChatAgentConversation.test.tsx",
+    "src/renderer/src/components/native-chat/NativeChatAgentConversation.tsx",
+    "src/renderer/src/components/native-chat/NativeChatHandoffPicker.tsx",
+    "src/renderer/src/components/native-chat/use-native-chat-handoff.ts",
+    "src/shared/agent-chat-handoff.ts",
+    "src/shared/rpc-contract/chat-handoff-params.test.ts",
+    "src/renderer/src/components/native-chat/chat-handoff-transcript.ts",
+    "src/main/native-chat/agent-session-wire/structured-agent-session-handoff-close.ts"
   ],
   "adapted_files": [
     {
       "path": "src/main/native-chat/agent-session-wire/structured-agent-session-host.ts",
       "upstream_sha256": "b73df27e61a64332a2083afbfc4ee72d9264ce57b1464999144bcc7116100e74",
-      "current_sha256": "d13ac7d3151be90e52fbfd61d3f472a203dc1aebadd43c1dedf673fddfacdbfd",
-      "reason": "项目事项按指定结构化会话与消息操作标识单独回读收件证据。"
+      "current_sha256": "5bbab5c241cd18d1452cc07b846ec0113c8a99262154f6576d92dac31b2e69fa",
+      "reason": "项目事项按指定结构化会话与消息操作标识单独回读收件证据。 核对候选意见与真实会话轮次。当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
     },
     {
       "path": "src/main/ports/workspace-port-page-probe.ts",
       "upstream_sha256": "1ab5b8a1dcd519553011d56aa59d47638a2666b53b9ac0905e788c89ada672a5",
-      "current_sha256": "88a79826ff430cf5668fdb82d93efd9f7c23c2c4a6e00b6dbec382c6800d981e",
-      "reason": "读取本机网页的嵌入限制，供候选方案预览显示可操作状态。"
+      "current_sha256": "35e24acbc4fd79780466831d782e265bf0346048febcd941bf316e841a69aec7",
+      "reason": "按工作台实际来源和页面强制策略判断预览能否嵌入。"
     },
     {
       "path": "src/shared/workspace-ports.ts",
       "upstream_sha256": "82faef98dc4cb5bd1f2bb1c1dc3fa9fde9c882376866442cb59968704823849f",
-      "current_sha256": "842418e359d2bb9d35a83b43130873bbc0d953ad1b6dfd92508b54e0672fd0c0",
-      "reason": "为页面探测结果可选记录跨源嵌入限制。"
+      "current_sha256": "61a6c489a72e12ae4db20dd5d9bbb86d731724ed0ca49196e4346b57d0463053",
+      "reason": "为页面探测声明可选工作台来源与受限嵌入结果。"
     },
     {
       "path": "config/scripts/orcad-prebuild-node-gyp.mjs",
@@ -328846,20 +328866,20 @@
     {
       "path": "src/renderer/src/components/automations/AutomationEditorDialog.tsx",
       "upstream_sha256": "de13001b37e5cccb63ba84b0210ab5544210ca73b6bca37aa29b2723affbe359",
-      "current_sha256": "df9ce11b6fb802505c7d7ef2d672ba59c4c5eca059283fb8e9ca6f269ca1b1b0",
-      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationEditorDialog.tsx."
+      "current_sha256": "fc1d984797b35f2538903c78652cd0cba2def4ba7c7acf7d6738523d3d53fc79",
+      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationEditorDialog.tsx. 定时自动化的模板选择、规则状态与运行结果操作。"
     },
     {
       "path": "src/renderer/src/components/automations/AutomationEditorSettingsSidebar.tsx",
       "upstream_sha256": "973d1952294622226e928a0c94cf95771b184aee18776ce5b3f50d70b3888074",
-      "current_sha256": "c10159415e7d90aede0b9e23015a087543ebe8e4022f3f9d7d01f3c499344ec9",
-      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationEditorSettingsSidebar.tsx."
+      "current_sha256": "ce88c21665761eec7c1e0f87933c3e2cc166ff5def852dd5df44764dd9de50ce",
+      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationEditorSettingsSidebar.tsx. 定时自动化的模板选择、规则状态与运行结果操作。"
     },
     {
       "path": "src/renderer/src/components/automations/AutomationsPageSurface.tsx",
       "upstream_sha256": "116b18a372ce0d8d92a8fffa24f5af06a37a4613ab113e91dffe3fff1dffac8b",
-      "current_sha256": "8b74b669ffe6c7e37b9566c2ec587cb4bb45c0fcc00148ca21e038b07fefb6e0",
-      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationsPageSurface.tsx."
+      "current_sha256": "644bc01651a646ebd78426313d02c8ca57fd0488d83fe5efb054ae809679ed80",
+      "reason": "UI r1 S8: native nondevelopment presentation with original actions and gates; AutomationsPageSurface.tsx. 定时自动化的模板选择、规则状态与运行结果操作。"
     },
     {
       "path": "src/renderer/src/components/confirmation-dialog-context.ts",
@@ -329218,8 +329238,8 @@
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "upstream_sha256": "a7ceebd563b9c0405b9b72489d6d3386dae6fe24a7abe68d1d2185df3b1231e7",
-      "current_sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
-      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+      "current_sha256": "76ca2e22108bc22d64433dc76b7add88e761ca012fab3f22072a24b3391ccd3f",
+      "reason": "iPhone终端触控回车标签；UI r1 S8: fixed window appearance and bounded recovery/help presentation; zh.json. DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。 定时自动化的模板选择、规则状态与运行结果操作。"
     },
     {
       "path": "src/renderer/src/lib/app-font-family.ts",
@@ -329482,8 +329502,8 @@
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "upstream_sha256": "80d9d9800a00b8441914d0f223af22c4bbc66318ab27141506c9b33edfe35209",
-      "current_sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
-      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。"
+      "current_sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
+      "reason": "iPhone终端触控回车标签；DEV-VIEWS: bounded on-demand repository graph and self-backed tab lifecycle adapted from stablyai/orca PR 6746 at 7ebd5727916d95181089effb393d5338a1a73bf5; current owner routing and layout contracts retained.；配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证；暖色玻璃工作台及可持久透明度设置；桌面可读性优化：正文共同预算、搜索名称位置层次、紧凑标签和已有定位入口、透明度叠加说明。 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/lib/tab-number-shortcuts.ts",
@@ -330160,32 +330180,32 @@
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "upstream_sha256": "23bf50fa0feac6e876c21c41adcb92badd4912f21ad21d3b0ad107db20b2e281",
-      "current_sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "upstream_sha256": "2513e02bc2a98cc2e307df970af346bc93919e388cb22fcc27c85a2df9455796",
-      "current_sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "upstream_sha256": "17cacca69bdcbbc321e6dab8a6b0e950f3d2d7ccb03f5f259e7fac5e3e3fbc9b",
-      "current_sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "upstream_sha256": "efd93a9740a88438cc5c17d3db077172e1de23d7d370628ac952520c29d5d20d",
-      "current_sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为"
+      "current_sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "upstream_sha256": "d28d34edd8a908bbcf85131235bff6fda0b1133558e21d2ad5ad87703864a1a0",
-      "current_sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
-      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证"
+      "current_sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
+      "reason": "配对链接生成解析和手机注册统一zkyq协议，迁移已保存VM配对链接并保留凭据及用户数据，更新脱敏和提示；浏览器路径配置统一ZKYQ_BROWSER_EXECUTABLE，清理状态与远程浏览器权限文案，保留路径和权限范围；六个技能统一zkyq名称与目录，更新扫描识别旧副本并核验新内容后改名保全，同步调用方与生成物；移除 CLI 技能区域重复的旧品牌说明及对应翻译；账号设置的当前产品名称及语言目录统一；CLI 注册状态和错误提示统一当前命令名称；模拟器命令、错误和提示统一 zkyq；项目配置统一新文件名，保留旧文件迁移与信任行为；统一用量分享卡片和分享文案的产品身份；统一智能体状态钩子与文件夹信任设置的产品身份；统一会话 ID 复制文案并保留功能验证；同步服务接入当前变量名与产品文案，保留翻译键和控件行为；SSH/WSL 规范安装根改为 .zkyq-remote；保留机器归属、冻结旧读者与最新写入，原子移动同一数据目录并在已登记读者确认退出后移除旧入口，修正内部链接；同步安装/快照/GC/历史/旧 relay census 与直接回归，不改变业务数据位置或许可证 为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
     },
     {
       "path": "src/renderer/src/lib/ephemeral-vm-workspace-target.integration.test.ts",
@@ -332956,8 +332976,8 @@
     {
       "path": "src/shared/rpc-contract/rpc-params-catalog.generated.ts",
       "upstream_sha256": "165420b63f49dc20d9d1387e1a341f92a51dcbfc5cfa3cdd3a6126eed0632c28",
-      "current_sha256": "ea603142f58cd7dfc784f0383240ed924b167849a1fed6501d433d796cc8a5fe",
-      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用；工作区 Markdown 文档导图接入与验证"
+      "current_sha256": "c6b788a46b3756ef54481f27ead204cc9cb1151214a5c524493f72d6a6a19ba6",
+      "reason": "提供受权限保护的技能旧名称保全迁移入口及合同；迁移会话身份 RPC 字段并验证跨版本调用；工作区 Markdown 文档导图接入与验证当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
     },
     {
       "path": "src/shared/rpc-contract/skills-params.ts",
@@ -339546,6 +339566,318 @@
       "upstream_sha256": "7c5f6dfa03bbb4e2baee6ddb0e390bd863051ae066697577ed4d58d5fa8f4454",
       "current_sha256": "7a6286ee0c0675dee9e13abeed282017e75bae82ea5e1d29c45110db92e9bd43",
       "reason": "工作区 Markdown 文档导图接入与验证"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/QuickLaunchButton.tsx",
+      "upstream_sha256": "cc72f7f9ddddf35bbcafe18f3e9cfeec05b16ee9a5fe507748eb7e7b2ecb943e",
+      "current_sha256": "cc5be88683832b3e11afde1ef959da7d3fc3f5329a8fd0c98def1fcecaee90cb",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/tab-agent-row-presentation.ts",
+      "upstream_sha256": "0b6fa2688e5d034f1a40afe0f5ffaddc23e9ff42194f1470b6a25149fd7444ac",
+      "current_sha256": "5f0e76bba8171224f8857cd4da84c56c736a00264390e699b7d12d34115c8f1c",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-new-tab-agent-menu-rows.test.tsx",
+      "upstream_sha256": "007779424e4e651c779b8f6f2e2a175aed38bfd599d579015046bf960bf62d0f",
+      "current_sha256": "6d740677ba53193da7073a3860d593855454d34e8086b2624df6ff5eac671545",
+      "reason": "验证新建标签按当前执行主机展示可用启动方式。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-new-tab-agent-menu-rows.ts",
+      "upstream_sha256": "c55db06538f630492abbd84a32cca1cec2b59d4b64f5d40d95c6d797666777d3",
+      "current_sha256": "2108f1bc2d6e0e7d4c44a16251b0013db230f343feee09474f011bc520316c03",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/tab-bar/use-tab-bar-create-menu-controller.ts",
+      "upstream_sha256": "b33957e03a3cfd2bde9c0a9a42276175465119b5dd35bf5b54ceb6945bcec4a5",
+      "current_sha256": "dcb1df03577cea27695b801b4d62c17928e5d967986988606d36644706b4e853",
+      "reason": "为项目新建标签提供按执行主机筛选的 Agent 启动入口及状态提示。"
+    },
+    {
+      "path": "src/main/ipc/workspace-ports.ts",
+      "upstream_sha256": "fa8a49b34984e15e1930d3cf7720f3562572d3736e184eb72448629c41412ad1",
+      "current_sha256": "a40a4b1bb1b4366e60dadb635a90d4e6b47aaff11c15be2119e299ea297605af",
+      "reason": "转交已校验的页面预览请求及可选工作台来源。"
+    },
+    {
+      "path": "src/main/ports/workspace-port-page-probe.test.ts",
+      "upstream_sha256": "2fac558b624f9bf2bab3140b26dd956c6fd34d2a1190b18810c8d641ad548b9d",
+      "current_sha256": "5a5fa6ea5dc11e4cda53f67249218ca3b6b5a56692d822a03e9a3bfc2046db75",
+      "reason": "验证不同工作台来源、最终响应和组合策略的嵌入结果。"
+    },
+    {
+      "path": "src/shared/rpc-contract/workspace-ports-params.ts",
+      "upstream_sha256": "b1b4498cf40a48ffc84ff2a3903689edc4df89308468a11c500f78f986cf83d1",
+      "current_sha256": "0a84fc34eb4c49370a7ed5ef2de9eef3ff78411c91a1eb04489ee521029330f0",
+      "reason": "在页面探测契约中接受可选的工作台来源。"
+    },
+    {
+      "path": "mobile/src/transport/rpc-client-live-recovery.test.ts",
+      "upstream_sha256": "3d04f1eb03fc1242d174ebe69736c726513f3168ff30898619d35d9755814af6",
+      "current_sha256": "e3fda6edaa18c82ef003ee4610ddbae8ac1e1be9713c2028243390326a7536dd",
+      "reason": "用 v2 回环连接核验前台恢复、慢速重连及原终端输入的实际接收次数。"
+    },
+    {
+      "path": "src/renderer/src/store/slices/store-session-terminal-reconnect.test.ts",
+      "upstream_sha256": "d7d07ed43a23a8771ae34dc1cd47825efc9c8b1d4461753282993922da2ce897",
+      "current_sha256": "887d9239193ff2812a2e02bcaf25d592f82b19eecf8807e02b4c7676d3eeb5af",
+      "reason": "测试实例独立装配状态切片，避免测试收集时初始化全局工作台。"
+    },
+    {
+      "path": "src/main/ports/local-workspace-platform-port-scanner.ts",
+      "upstream_sha256": "76fcd7af0e1380c9386b6d56fa87befe9dca688035168274dde0c9f8bb99de5f",
+      "current_sha256": "8ec0cb49acc9734f9e24c8847c72a9bae53590ab0da92feac5f9238bc28e0cff",
+      "reason": "Windows 一次枚举 IPv4 和 IPv6 的 TCP 监听，保留现有解析与进程归属。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationEditorDialogFooter.tsx",
+      "upstream_sha256": "8f25756d740aa94b14c8152feb281b5dc32413928e24f141cfee82088e366c57",
+      "current_sha256": "f1742a3c638a45042f7cb3141f1dae2275a08b6eec1a5e857ed9631b4431abd0",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationEditorDialogHeader.tsx",
+      "upstream_sha256": "e970eb5d0ef9126cf99bf6b556f9df6de29f1d43839fec3809230d41a2a025bf",
+      "current_sha256": "4fc0c347e4f1c65a7e0d02353b29f942497c40eaf27d9b3a3a19898788245b40",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationListExternalRow.tsx",
+      "upstream_sha256": "9dc0a949603e097d0d94c696c2f85ff58e4f367c61c1b90b2a78f6b7214f7a37",
+      "current_sha256": "40424f41e6ce41b21196bec78a826a9fa3d022d11a6695c54f903add40057d16",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationListLastRunCell.tsx",
+      "upstream_sha256": "d08540e3be31e06bee14312b9dd1807da8565f08795e090f752c8310447cf244",
+      "current_sha256": "f040531b69f93231b11cdb95e947d99f21c7c1e40898da94f5e0b9c4c2ddcc35",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationListLocalRow.tsx",
+      "upstream_sha256": "d878c66b8d6b5517562c06465f28f4ae9ac51b30e005fed41a86433b4d4d9fc5",
+      "current_sha256": "9f49908b2c1a90b20c21c57fb0dacba9ff507c7e88dcaa1a2b146f3adeb5a408",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationListTableHeader.tsx",
+      "upstream_sha256": "84bb9f0100910f5914b963ff4f0a4cde156cc8646e998e0421dd8e68c68eae5b",
+      "current_sha256": "d6a50cbfb77fb8dc80027eebd60ecb4310b438af326b4a434305366eec010260",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationListToolbar.tsx",
+      "upstream_sha256": "8543e9b03369b3d489c41345928697e281207184383d2b811319cf476c1900ef",
+      "current_sha256": "2c784e47461278c17d4b412a7f4aa10476ebe08d50144e8b7a348fa0846bc918",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationTemplateEmptyState.tsx",
+      "upstream_sha256": "b8655c7f524dc08113af0be93c132ad75f1135ddefbd6b330154eeb672708496",
+      "current_sha256": "2eaf12d60e6b2eb02b295ef9590ea6907870c3f76efeeea4e745f07d3401cf6b",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationsListPanel.tsx",
+      "upstream_sha256": "833ff32e3ad3bf9f11c486c065aca95f88e511c6a37a081bcd99b8dd4c39c215",
+      "current_sha256": "59222f5d952addacb59b33ec49efe9d0532611ae0e6003b7d4921610723bf9d4",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/use-automation-draft-effects.ts",
+      "upstream_sha256": "a7544ae50438212eac38258d0cf497917c9863f514cb56ba61b45590664c53bf",
+      "current_sha256": "ddc3cb6c44ff6ceb6df9dbec6e57231373de31e5b0e1c373766aa64377900385",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationRunDetailsPage.tsx",
+      "upstream_sha256": "7e6406e9522d686f1849e3ddc65595388d5fb85a1bdd9a547b95c1f6892f2a31",
+      "current_sha256": "efc73a9ae46613daf0d4232188e94c33542094f6454e529dc3ba610eb2c65818",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationRunPageFrame.tsx",
+      "upstream_sha256": "1d3399b91284034f4bdc016322429f7fb5aafc7d7b6f95216963d8f1a7aae617",
+      "current_sha256": "f474b41935673d2b2548f7ea307dd9d06377457a7375332f0d2d5cb07ac033f9",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/automation-page-parts.tsx",
+      "upstream_sha256": "90e755ac8ef5baaa0134e2323276fc540cf3497d20febeebbdcba0b89971cca5",
+      "current_sha256": "5a5b4a69b6d7a63d94e1d86a8fa9f06184e26737079d81f7640a21878071a40e",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/automation-run-actions.ts",
+      "upstream_sha256": "3e2f6696b84043775596cb80aad3daec5c104c3904aee91aee8b42a410dc8442",
+      "current_sha256": "0adb9c8410ffa13ce48353911c5cf8729bf8703fa52e001d71c9ac15027f301a",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/automation-target-availability.test.ts",
+      "upstream_sha256": "f74c716a8a3771763690a5d84178a5e72a813d637632abf469175aa4a38f899d",
+      "current_sha256": "1538f42f55ee81e197e881cdf2e8360681c58ed294da17e0ac8795ecadc533c1",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationRunDetailsPage.test.tsx",
+      "upstream_sha256": "3e9a31d5fd0a785b507694fdd647d9362dd865266147410d70837b791d5a8255",
+      "current_sha256": "5408e4d63ddc1a35b4adbf725f9c8f11065f5955995ede60f4310a39c5cf86d6",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/AutomationsListPanel.test.tsx",
+      "upstream_sha256": "87e12a348287598b980d84249505c8a7caedb808fb9b76531a9f1bf67ff6e1a4",
+      "current_sha256": "1e22c9d34310b7ad03e026d14bce51042b17eed3e6fdf2c657b25db2e5abdd45",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/renderer/src/components/automations/automation-target-availability.ts",
+      "upstream_sha256": "00bb4ef4a9faa0833309504e927ab6d24021043a52df4720c9162d3a06361f31",
+      "current_sha256": "95c206c6d4b9e8a8021d013e329f170257079c3d46121e6727060670b92db58c",
+      "reason": "定时自动化的模板选择、规则状态与运行结果操作。"
+    },
+    {
+      "path": "src/main/native-chat/agent-session-wire/structured-agent-session-create.ts",
+      "upstream_sha256": "48301f86a645de6f9a743f6738af141536cc5e4e31a428007fc23542595f3fb4",
+      "current_sha256": "ac8d5a497a96dd45165d809de1324336661520b48d8c5977e5e2714c28f65b91",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/agent-session-founding-admission.ts",
+      "upstream_sha256": "e0fb7bfa46521ec06aa1bb734f87db73014f0bad0a43609f41073708095f0889",
+      "current_sha256": "3796dc89f30777e3ec6ee8e89ecbba110fd03c036bfad5cd3e173d1e3b8f9063",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/agent-session-record-store.ts",
+      "upstream_sha256": "46ce1d0f63f5137293d053b9efe21570db876e9740e62e3016ce98127eab721c",
+      "current_sha256": "ad12ca142e8ef72d86e18c133f89d114d90b57585f9171a8a73a143917f7744a",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/agent-session-reservation-admission.ts",
+      "upstream_sha256": "4f1a434055e09be700b38d563fb19a04a6827495239dcba408305f81faae726d",
+      "current_sha256": "525e4cb278ffce66001310406cffc5d192adaef76dee3ee01bc1d9125a297bf6",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/mobile-rpc-allowlist.test.ts",
+      "upstream_sha256": "eafffba091e7166775ac9d1130c72b191bfda9dd0ba44476daebe341f5f6f61f",
+      "current_sha256": "e4b9ec924d7ed15802b7fd3b81a3ea22debfac10e495c65696a1622f87f1b2d7",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/structured-agent-session-create.ts",
+      "upstream_sha256": "be51c11863b7585f4ce5babc95d2eff9ab7b7afaf44bb386f8a3e94f6d3b9233",
+      "current_sha256": "720de0e44165d670068a27b7146bef5f6a88e070e046a82826027013c7130774",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/structured-agent-session-gate-classification.test-fixture.ts",
+      "upstream_sha256": "32befdc53bcc0a6d4a6c8e97b907b885ad6d38a4f4a8e0a5d9b62fd991903aff",
+      "current_sha256": "caeb6882b7ea88716b2c4b618c43bffec555f5f4cfcd915461ece768e03861e6",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/rpc/methods/structured-agent-session.ts",
+      "upstream_sha256": "7ecc7de00e124a1e936799a0e570b5f9b530f1dde6f1d475c1b14edfef7f3bef",
+      "current_sha256": "b5383bca7b9a34e211cc6e558026797148202d125bbb8025bdb885feb3605ee6",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/runtime/runtime-rpc/runtime-rpc-mobile-agent-session-methods.ts",
+      "upstream_sha256": "4fb55d870598a9822991172665da56334d809e58f3492a89ff96993b5ab80f94",
+      "current_sha256": "1b3ede803db4aba9af20a84173f855c78161cbc82dd551490d59523a265afdca",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/NativeChatStructuredSession.tsx",
+      "upstream_sha256": "930dae6e03bf72c20309cbdd673c464fd7300271b7e0c51ebd43af0b91cfbb0b",
+      "current_sha256": "928a07dea0d33f8d5adab395505bd8105dc3287911a3e6d6543869c24c9db0b5",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/NativeChatView.tsx",
+      "upstream_sha256": "26b3f352a06cdfca11336024c38cd009e4fd31b44b7f8ab800d73fe26582012b",
+      "current_sha256": "d47e0106503aef5dea833a70bdc7a2f48443108091e92ff54d27adfb685a0fb7",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/native-chat-composer-types.ts",
+      "upstream_sha256": "67754b36c2134bff0c039d493bbb4acd28343ca21f13f45bb47cfbd644076136",
+      "current_sha256": "48a6b7154ed0ffecd6a959b5ec5c4fb0ab4c6a85dfd59929b30340ecfc612bbd",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/native-chat-structured-composer-dispatch.ts",
+      "upstream_sha256": "26859496a53ed353cb46bcec5f99a99bc9056b900cbf6ed802da5a8a63c5257d",
+      "current_sha256": "f23adfbcdc4a5d55bf7ef71cb0d9ab232368c43e8be59ebcc96217b57d4eb517",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/use-native-chat-composer-submit.ts",
+      "upstream_sha256": "0588baa7f2d3fb73a3048e0713c08681efbc34d14a1c6e24980ce7d59633dd56",
+      "current_sha256": "2f8cc5ea5df640614e0ebc322fd29a40ae1ad81be03294f960fd8c56a3a3f36a",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/use-native-chat-structured-composer-send.test.tsx",
+      "upstream_sha256": "eb74259a5b54bc15aa3734df8714111d64176c4f741b2c4c220bf5f08b75fdce",
+      "current_sha256": "4f1f5c6540039e01e26e71bf0f5cc1e32e00eb577c9fbc61e9c52366bf36d42f",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/use-native-chat-structured-composer-send.ts",
+      "upstream_sha256": "4aaf9f2cb1fbc7146c8150e31d89fc36121767bc2afcfd5113eeb0056124a5a7",
+      "current_sha256": "679f3910b15811d0bf0b4e5e38ba62809843157dc12a1f01e7ac65090e2119b4",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/components/native-chat/use-structured-agent-session.ts",
+      "upstream_sha256": "34d84afe2968980dab384119c1017f6992318898a5750aee4193c50562877fba",
+      "current_sha256": "7e38137ef651501f3bde6d0d1aea4bfd59193ba2fa84d737c490d560e45f64ed",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/shared/agent-session-create-capabilities.ts",
+      "upstream_sha256": "f960dcc736510b6d26e6fd3d934b0928c6d0574240595fd610932906ad3d9409",
+      "current_sha256": "2a1a33de11e8f0da0a5a770eaac2db41cb84f3339e1a599bf344f05a5020fb83",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/shared/agent-session-record.ts",
+      "upstream_sha256": "842c4dbd8395a26ff50adf7da3fafdfe959e04eb314c7caf6c725a6df7050747",
+      "current_sha256": "b16f1d390e0134297fff231ccf7ca7bfb21290416c1ae9061b12f94356572ba7",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/shared/rpc-contract/structured-agent-session-params.ts",
+      "upstream_sha256": "e9fabccca5f3f31a4342d7fc7bf2330ecbb27097afae324839fcc922e75983d3",
+      "current_sha256": "49bcbbc08cc72c92c9f5547345e0b597819d246f7ae708c740393f6e5871d1e3",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/lib/new-tab-agent-menu-rows.test.ts",
+      "upstream_sha256": "4afea01225cf5a12fecd113ca5630121850e77cba058d5f08a904bdd766e80cb",
+      "current_sha256": "61461730fd3344bcde0d85c8cde8fa503ae190d0dca59cc1b009f9e09de3ff62",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/renderer/src/lib/new-tab-agent-menu-rows.ts",
+      "upstream_sha256": "a997189d0584f067fd188e248d18f5677c3172806897908725b338efdabea68b",
+      "current_sha256": "fa10d2e74f64be8cc5ec00316d09c96e5db27d724e18aa2f8317c22899e1b291",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
+    },
+    {
+      "path": "src/main/native-chat/agent-session-wire/structured-agent-session-conversation-lifetime.ts",
+      "upstream_sha256": "89ee40eaeb7b7a257ba27788d793293f1a18767e39e77d75af722fa1451a66c7",
+      "current_sha256": "a23d61fde00e71fb52c1256de38c13e7588cc5a0ed66d033971fd5fb9cd0cc9f",
+      "reason": "当前聊天按执行主机选择目标 Agent，沿用原审批并追踪跨 Agent 追问的单次送达。"
     }
   ],
   "reviewed_findings": [
@@ -340945,197 +341277,197 @@
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
-      "line": 12227,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12229,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
-      "line": 12227,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12229,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "absolute-windows-path",
-      "line": 12213,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12215,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/en.json",
       "rule": "personal-home-path",
-      "line": 12213,
-      "sha256": "b3414af02c89b4873ba88966a4b370e452c95dfee25870ad0f9e3dcc69fb4543",
+      "line": 12215,
+      "sha256": "3bc82034e8b8a99722e8c47b20815709111620c05fbd195a68cbbca4eacfe6cd",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "absolute-windows-path",
-      "line": 11868,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11870,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "personal-home-path",
-      "line": 11868,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11870,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "absolute-windows-path",
-      "line": 11882,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11884,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/es.json",
       "rule": "personal-home-path",
-      "line": 11882,
-      "sha256": "97ec934c4a9a683f1e45a0b72788fb1997d110eea30d2e5dbc3a7f177c39384e",
+      "line": 11884,
+      "sha256": "d050068a567ae1d38d8ef99cc3b3cd68bdcb3d536beb1ec264965f25230c9a62",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "absolute-windows-path",
-      "line": 11972,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11974,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "personal-home-path",
-      "line": 11972,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11974,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "absolute-windows-path",
-      "line": 11986,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11988,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/fr.json",
       "rule": "personal-home-path",
-      "line": 11986,
-      "sha256": "77b673ef53925ea40266c11ead93cc99dd4dca93f7eb7c62a6672915dac8a58a",
+      "line": 11988,
+      "sha256": "afdba76d11997505045a93e21cbbc717c5eeeaac849f576e0b856f26ea56021d",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "absolute-windows-path",
-      "line": 11873,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11875,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "personal-home-path",
-      "line": 11873,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11875,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "absolute-windows-path",
-      "line": 11887,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11889,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ja.json",
       "rule": "personal-home-path",
-      "line": 11887,
-      "sha256": "ad809e00c2733d26d62f1c9c7f9fc461ab486a155a1f76da33f2faa424b08fd1",
+      "line": 11889,
+      "sha256": "ba3ef7abfd1f33221dc3bb9b665a29c4054c38fb0890bf204ae5615bb404ca66",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "absolute-windows-path",
-      "line": 11873,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11875,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "personal-home-path",
-      "line": 11873,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11875,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "absolute-windows-path",
-      "line": 11887,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11889,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/ko.json",
       "rule": "personal-home-path",
-      "line": 11887,
-      "sha256": "fe7883f521b6c6334b04d1b1c66e857da24c3ee93311704ad9e808bb0b5e4c6d",
+      "line": 11889,
+      "sha256": "e4bacaae5309e74de6289a6e6f7c597c017b9f65726180df42ab282a16bfb139",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "absolute-windows-path",
       "line": 6723,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "personal-home-path",
       "line": 6723,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "absolute-windows-path",
       "line": 7905,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/pt.json",
       "rule": "personal-home-path",
       "line": 7905,
-      "sha256": "69f31e9cc345cf5f95afd4ff91ba6f2869a0131edc670727ba26461eb177dab7",
+      "sha256": "5d2959e77697408e13cc077ffa17f8ed2f7f0656277fc65dbd8fd7d1a6a2f7e1",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
-      "line": 11935,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11937,
+      "sha256": "76ca2e22108bc22d64433dc76b7add88e761ca012fab3f22072a24b3391ccd3f",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
-      "line": 11935,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11937,
+      "sha256": "76ca2e22108bc22d64433dc76b7add88e761ca012fab3f22072a24b3391ccd3f",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "absolute-windows-path",
-      "line": 11921,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11923,
+      "sha256": "76ca2e22108bc22d64433dc76b7add88e761ca012fab3f22072a24b3391ccd3f",
       "reason": "上游公开代码注释、CLI/界面示例中的路径语法，用来解释drive/root/UNC/转义等规则；非读取的个人配置，限定具体行及文件hash。"
     },
     {
       "path": "src/renderer/src/i18n/locales/zh.json",
       "rule": "personal-home-path",
-      "line": 11921,
-      "sha256": "13a2b19a10730518f8213514703f8b80dd3b3b9216259d50d29597adc8df745c",
+      "line": 11923,
+      "sha256": "76ca2e22108bc22d64433dc76b7add88e761ca012fab3f22072a24b3391ccd3f",
       "reason": "公开的路径模板、跨平台解析说明或通用示例；未读取本机账号/目录，保留语义并限定具体行及文件hash。"
     },
     {

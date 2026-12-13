@@ -392,6 +392,18 @@ def _parse_identity_send_status(value, challenge_id, expected=None):
             'expires_at': value['expires_at'], 'context': context, 'message_id': message_id}
 
 
+def _mailbox_messages(response):
+    if not isinstance(response, dict):
+        raise ValueError('remote_mailbox_response_invalid')
+    if set(response) == {'message'}:
+        return [] if response['message'] is None else [response['message']]
+    if (set(response) == {'message', 'messages'} and isinstance(response.get('messages'), list)
+            and ((response['message'] is None and not response['messages'])
+                 or (response['messages'] and response['messages'][0] == response['message']))):
+        return list(response['messages'])
+    raise ValueError('remote_mailbox_response_invalid')
+
+
 class RemoteConnector:
     def __init__(self, config, store, *, peer=None, keys=None, tunnel_factory=RemoteTunnel,
                  now=time.monotonic, on_revoked=None, mailbox_sink=None):
@@ -420,6 +432,8 @@ class RemoteConnector:
         self._health_identity = None
         self.mailbox_sink = mailbox_sink
         self.mailbox_code = None
+        self._decision_context = None
+        self._decision_epoch = 0
 
     def status(self):
         with self._lock:
@@ -704,6 +718,14 @@ class RemoteConnector:
             return []
         config = self._check_config(credential, self.peer.request(
             'GET', '/remote/desktop/config', token=credential['control_token']))
+        result = self._identity_routes(config, credential, config_snapshot.hub_origin)
+        with self._lock, self.store.locked():
+            if self.config != config_snapshot or self._identity_credential() != credential:
+                raise ConnectorError('remote_identity_context_changed')
+        return result
+
+    @staticmethod
+    def _identity_routes(config, credential, hub_origin):
         fields = {'producer_id', 'channel_account_id', 'app_id', 'chat_id',
                   'project_id', 'device_id', 'generation'}
         contexts = config.get('automation_identity_contexts', [])
@@ -721,11 +743,52 @@ class RemoteConnector:
                     or context['producer_id'] in seen):
                 raise ConnectorError('remote_identity_context_invalid')
             seen.add(context['producer_id'])
-            result.append(dict(context, hub_origin=config_snapshot.hub_origin))
-        with self._lock, self.store.locked():
-            if self.config != config_snapshot or self._identity_credential() != credential:
-                raise ConnectorError('remote_identity_context_changed')
+            result.append(dict(context, hub_origin=hub_origin))
         return result
+
+    def _set_decision_context(self, credential, contexts):
+        if not credential:
+            self._decision_context = None
+            self._decision_epoch += 1
+            return
+        routes = []
+        for context in contexts:
+            route = {key: value for key, value in context.items() if key != 'hub_origin'}
+            encoded = json.dumps(route, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            routes.append(dict(route, route_ref=hashlib.sha256(encoded.encode()).hexdigest()))
+        self._decision_context = dict(hub_origin=self.config.hub_origin, routes=routes, **{
+            key: credential[key] for key in ('device_id', 'generation', 'credential_revision')})
+        self._decision_epoch += 1
+
+    def decision_snapshot(self):
+        """No IO or locks here: a workspace writer may be checking a grant."""
+        context = self._decision_context
+        credential = self._credentials
+        if (context is None or not credential or self._state != 'online' or self._stop.is_set()
+                or self.config.hub_origin != context['hub_origin']
+                or any(credential[k] != context[k] for k in ('device_id', 'generation', 'credential_revision'))):
+            return None
+        return dict(context, routes=[dict(route) for route in context['routes']])
+
+    def refresh_decision_context(self):
+        """Refresh outside the writer. A newer heartbeat or disconnect wins a race."""
+        with self._lock:
+            if self._state != 'online' or self._stop.is_set():
+                return None
+            epoch = self._decision_epoch
+            binding = self.current_binding()
+        try:
+            contexts = self.list_identity_contexts() if binding else []
+        except (ConnectorError, OSError, ValueError, KeyError):
+            contexts, binding = [], None
+        with self._lock:
+            if epoch != self._decision_epoch:
+                return self.decision_snapshot()
+            if binding is None or binding != self.current_binding():
+                self._set_decision_context(None, [])
+                return None
+            self._set_decision_context(binding, contexts)
+            return self.decision_snapshot()
 
     def identity_context(self, producer_id, project_id):
         for context in self.list_identity_contexts():
@@ -843,8 +906,15 @@ class RemoteConnector:
                         raise ConnectorError("remote_recovery_required")
                     credential = self.store.read("credentials.bin", protected=True)
                     if not credential:
+                        self._set_decision_context(None, [])
                         return self.status()
                     config = self._check_config(credential, self.peer.request("GET", "/remote/desktop/config", token=credential["control_token"]))
+                    try:
+                        contexts = self._identity_routes(config, credential, self.config.hub_origin)
+                    except ConnectorError:
+                        # A malformed producer catalog disables named actions only.
+                        contexts = []
+                    self._set_decision_context(credential, contexts)
                     if not runtime_ready:
                         raise ConnectorError("remote_runtime_unavailable")
                     access = RemoteAccess(config["public_origin"], config["proxy_token"])
@@ -886,6 +956,86 @@ class RemoteConnector:
             return None
         return self.peer.request('POST', '/remote/desktop/automation/card', card, credential['control_token'])
 
+    def _selected_mailbox_request(self, binding, path, body=None):
+        fields = ('device_id', 'generation', 'credential_revision')
+        if (not isinstance(binding, dict) or not binding.get('hub_origin')
+                or type(binding.get('device_id')) is not str or not 1 <= len(binding['device_id']) <= 256
+                or any(type(binding.get(k)) is not int or binding[k] < 1 for k in fields[1:])):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        expected = {key: binding[key] for key in fields}
+        origin = binding['hub_origin']
+
+        def matches(value):
+            return isinstance(value, dict) and all(
+                type(value.get(k)) is type(v) and value[k] == v for k, v in expected.items())
+
+        def authority():
+            with self._lock, self.store.locked():
+                credential = self._identity_credential()
+                if (self.config.hub_origin != origin or binding.get('hub_origin') != origin
+                        or not matches(binding) or not matches(credential)):
+                    raise ConnectorError('remote_mailbox_binding_changed', 409)
+                return self.config, self.peer, credential
+
+        config, peer, credential = authority()
+
+        def request(method, endpoint, content=None):
+            # Keep network waits outside both locks, including when recovering a pending ACK.
+            try:
+                return peer.request(method, endpoint, content, credential['control_token'])
+            finally:
+                if authority() != (config, peer, credential):
+                    raise ConnectorError('remote_mailbox_binding_changed', 409)
+
+        if path.endswith('/ack'):
+            return request('POST', path, body)
+        remote = request('GET', '/remote/desktop/config')
+        if not matches(remote):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        version = remote.get('automation_claim_selected_version')
+        supported = type(version) is int and version == 2
+        if path.endswith('/config'):
+            return supported
+        if not supported:
+            raise ConnectorError('remote_mailbox_selection_unsupported', 404)
+        if authority() != (config, peer, credential):
+            raise ConnectorError('remote_mailbox_binding_changed', 409)
+        try:
+            return request('POST', path, dict(body, **expected, selection_version=2))
+        except ConnectorError as error:
+            # A legacy route rejects the additional version field. Never retry without it.
+            if error.status in (404, 405) or (error.status == 400 and error.code == 'invalid_request_fields'):
+                raise ConnectorError('remote_mailbox_selection_unsupported', error.status) from None
+            raise
+
+    def supports_selected_claim(self, binding):
+        """Check the current Hub before inspecting the ordered inbox."""
+        return self._selected_mailbox_request(binding, '/remote/desktop/config')
+
+    def claim_selected(self, binding, expected_message_id, event_id):
+        """Request only the inspected event under the ordered selection protocol."""
+        if any(type(v) is not str or not 1 <= len(v) <= 256 for v in (expected_message_id, event_id)):
+            raise ConnectorError('invalid_mailbox_selection', 400)
+        reply = self._selected_mailbox_request(binding, '/remote/desktop/automation/claim-selected', {
+            'expected_message_id': expected_message_id, 'event_id': event_id})
+        if not isinstance(reply, dict) or set(reply) != {'message'}:
+            raise ConnectorError('remote_mailbox_response_invalid')
+        message = reply['message']
+        if message is not None and (not isinstance(message, dict) or message.get('id') != expected_message_id
+                                    or message.get('event_id') != event_id):
+            raise ConnectorError('remote_mailbox_response_invalid')
+        return message
+
+    def acknowledge_selected(self, binding, message_id, lease_id):
+        """Confirm one persisted lease even if the Hub no longer advertises selection."""
+        if any(type(v) is not str or not 1 <= len(v) <= 128 for v in (message_id, lease_id)):
+            raise ConnectorError('invalid_mailbox_ack', 400)
+        reply = self._selected_mailbox_request(binding, '/remote/desktop/automation/ack',
+                                               {'message_id': message_id, 'lease_id': lease_id})
+        if reply != {'id': message_id, 'state': 'acknowledged'}:
+            raise ConnectorError('remote_mailbox_response_invalid')
+        return reply
+
     def _poll_mailbox(self, credential, stop_event):
         if self.mailbox_sink is None:
             return
@@ -902,33 +1052,48 @@ class RemoteConnector:
         ack = None
         try:
             ack = self.mailbox_sink.pending_ack(binding)
+            messages = []
             if ack is None:
-                response = self.peer.request('POST', '/remote/desktop/automation/claim', {},
+                response = self.peer.request('POST', '/remote/desktop/automation/claim', {'limit': 8},
                                              credential['control_token'])
                 if not current():
                     return
-                if set(response) != {'message'}:
-                    raise ValueError('remote_mailbox_response_invalid')
-                if response['message'] is None:
+                messages = _mailbox_messages(response)
+                if not messages:
                     self.mailbox_code = None
                     return
-                ack = self.mailbox_sink.receive(binding, response['message'])['ack']
-                wake = getattr(self, 'on_mailbox', None)
-                if callable(wake):
+            else:
+                messages = [None]
+            for message in messages:
+                if not current():
+                    return
+                if ack is None:
                     try:
-                        wake()
-                    except Exception:
-                        self.mailbox_code = 'remote_mailbox_wake_failed'
-            if not current():
-                return
-            response = self.peer.request('POST', '/remote/desktop/automation/ack', ack,
-                                         credential['control_token'])
-            if not current():
-                return
-            if response != {'id': ack['message_id'], 'state': 'acknowledged'}:
-                raise ValueError('remote_mailbox_response_invalid')
-            self.mailbox_sink.acknowledge(binding, ack['message_id'], ack['lease_id'])
-            self.mailbox_code = None
+                        ack = self.mailbox_sink.receive(binding, message)['ack']
+                    except ValueError as error:
+                        if str(error) in ('remote_mailbox_conflict', 'remote_mailbox_message_invalid'):
+                            self._dead_letter(credential, message, str(error))
+                            self.mailbox_code = 'remote_mailbox_dead_lettered'
+                            ack = None
+                            continue
+                        raise
+                    wake = getattr(self, 'on_mailbox', None)
+                    if callable(wake):
+                        try:
+                            wake()
+                        except Exception:
+                            self.mailbox_code = 'remote_mailbox_wake_failed'
+                if not current():
+                    return
+                response = self.peer.request('POST', '/remote/desktop/automation/ack', ack,
+                                             credential['control_token'])
+                if not current():
+                    return
+                if response != {'id': ack['message_id'], 'state': 'acknowledged'}:
+                    raise ValueError('remote_mailbox_response_invalid')
+                self.mailbox_sink.acknowledge(binding, ack['message_id'], ack['lease_id'])
+                self.mailbox_code = None
+                ack = None
         except ConnectorError as error:
             if error.status in (401, 403, 410):
                 raise
@@ -942,6 +1107,15 @@ class RemoteConnector:
         except Exception:
             # Receipt failure must not tear down a healthy tunnel or expose message data.
             self.mailbox_code = 'remote_mailbox_receipt_failed'
+
+    def _dead_letter(self, credential, message, reason):
+        if not isinstance(message, dict) or not isinstance(message.get('id'), str) or not isinstance(message.get('lease_id'), str):
+            raise ValueError('remote_mailbox_message_invalid')
+        response = self.peer.request('POST', '/remote/desktop/automation/reject',
+                                     {'message_id': message['id'], 'lease_id': message['lease_id'], 'reason': reason},
+                                     credential['control_token'])
+        if response != {'id': message['id'], 'state': 'dead_lettered'}:
+            raise ValueError('remote_mailbox_response_invalid')
 
     def _tunnel_config(self, config):
         host, user, port = config["ssh"]["host"], config["ssh"]["user"], config["ssh"]["port"]
@@ -996,6 +1170,7 @@ class RemoteConnector:
                 raise
 
     def _disconnect(self):
+        self._set_decision_context(None, [])
         self._access = None
         self._health_identity = None
         tunnel, self._tunnel = self._tunnel, None

@@ -23,6 +23,14 @@ import {
 } from './structured-agent-session-turn-item-capability'
 import { defineMethod, defineStreamingMethod } from '../core'
 import {
+  ChatHandoffParams,
+  ChatHandoffStateParams
+} from '../../../../shared/rpc-contract/structured-agent-session-params'
+import {
+  handleStructuredAgentSessionHandoff,
+  readStructuredAgentSessionHandoff
+} from './structured-agent-session-handoff'
+import {
   ensureStructuredHostInstalled as ensureHostInstalled,
   requireInstalledStructuredHost as requireInstalledHost,
   requireStructuredCapability,
@@ -80,6 +88,18 @@ import {
 } from './structured-agent-session-close-before-create'
 
 export const STRUCTURED_AGENT_SESSION_METHODS = [
+  defineMethod({
+    name: 'agentSession.handoff',
+    permission: 'workspace',
+    params: ChatHandoffParams,
+    handler: handleStructuredAgentSessionHandoff
+  }),
+  defineMethod({
+    name: 'agentSession.handoffState',
+    permission: 'workspace',
+    params: ChatHandoffStateParams,
+    handler: readStructuredAgentSessionHandoff
+  }),
   defineMethod({
     name: 'agentSession.rewind',
     permission: 'workspace',

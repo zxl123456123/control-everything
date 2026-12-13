@@ -1,7 +1,9 @@
 """View immutable, task-scoped evidence through the normal authenticated task API."""
 from http.client import HTTPConnection
+import hashlib
 import json
 import threading
+from unittest.mock import patch
 
 from control_everything.http.gateway import HOST, PanelHandler, PanelServer
 from control_everything.workspace.automation_consumer import AutomationConsumer
@@ -9,7 +11,7 @@ from control_everything.workspace.automation_flow import AutomationQueue
 from control_everything.workspace.automation_human_decisions import apply_waiting_reply
 from tests.backend import test_automation_consumer as automation
 from tests.backend.test_automation_queue import AutomationQueueFixture
-from tests.backend.test_verification_evidence import WRITE_EVIDENCE
+from tests.backend.test_verification_evidence import WRITE_EVIDENCE, rgb_png
 
 
 class DeliveryEvidenceTests(AutomationQueueFixture):
@@ -118,3 +120,21 @@ class DeliveryEvidenceTests(AutomationQueueFixture):
         self.assertEqual(self.get(path)['checks'][1]['status'], 'unverified')
         self.get(path + '/1', status=404)
         self.assertEqual(self.get(path + '/0')[0], 'image/png')
+
+    def test_historical_passed_screenshot_must_still_decode_when_viewed(self):
+        bad_png = rgb_png(1, 1, b'damaged pixels')
+        self.configure_verification(WRITE_EVIDENCE + f"\n(root / 'screen.png').write_bytes({bad_png!r})")
+        # The previous producer checked PNG chunks and recorded these exact bytes as passed.
+        with patch('PIL.PngImagePlugin.PngImageFile.load'):
+            view = self.pump()
+        old_check = view['step']['result']['receipt']['evidence'][0]
+        self.assertEqual(old_check['status'], 'passed')
+        self.assertEqual(old_check['artifact']['sha256'], hashlib.sha256(bad_png).hexdigest())
+        task, delivery = self.item['id'], view['flow']['attention']['delivery_id']
+        path = f'/api/workspace/agent-tasks/{task}/deliveries/{delivery}/evidence'
+        for _ in range(2):
+            checks = self.get(path)['checks']
+            self.assertEqual([(row['status'], row['kind']) for row in checks],
+                             [('unverified', None), ('passed', 'record'), ('unverified', None)])
+            self.get(path + '/0', status=404)
+            self.assertEqual(self.get(path + '/1')[1], b'observed cwd: repo-b')

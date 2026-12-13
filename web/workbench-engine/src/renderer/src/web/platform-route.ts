@@ -38,6 +38,10 @@ export function readPlatformRoute(location: Pick<Location, 'hash' | 'search'>): 
   }
 }
 
+export function isNativeGlobalSettings(route: PlatformRoute): boolean {
+  return route.view === 'settings' && !['appearance', 'account', 'sources', 'members'].includes(route.tab)
+}
+
 export function projectRoute(id: string, tab = 'workspace'): string {
   return `#project/${encodeURIComponent(id)}/${tab}`
 }

@@ -85,9 +85,11 @@ export function AutomationListExternalRow({
   const scheduleLabel = getExternalAutomationScheduleDisplay(entry.manager, entry.job).label
   const hostLabel = entry.manager.targetLabel || entry.manager.label || 'Local'
   const projectLabel = entry.job.workdir ?? providerLabel
-  const nextRunLabel = entry.job.enabled
-    ? formatExternalDate(entry.job.nextRunAt, relativeNow)
-    : translate('auto.components.automations.AutomationsPage.paused', 'Paused')
+  const nextRunLabel = !entry.job.enabled ? '—'
+    : entry.manager.status === 'available' && entry.job.nextRunAt &&
+      (entry.manager.target.type !== 'ssh' || sshStatus === 'connected')
+      ? formatExternalDate(entry.job.nextRunAt, relativeNow)
+      : translate('auto.components.automations.scheduleUX.pendingTime', 'Unconfirmed')
   const lastRunSnapshot = getExternalAutomationLastRunSnapshot(entry.job)
 
   return (
@@ -114,6 +116,7 @@ export function AutomationListExternalRow({
           }}
           className={cn(
             AUTOMATIONS_TABLE_GRID_CLASS,
+            'automation-list-schedule-row',
             LIST_TABLE_ROW_CLASS,
             isSelected && LIST_TABLE_ROW_SELECTED_CLASS
           )}
@@ -131,6 +134,8 @@ export function AutomationListExternalRow({
             {hostLabel}
           </span>
           <span className="min-w-0 truncate text-muted-foreground" title={nextRunLabel}>
+            {entry.job.enabled && <span className="automation-next-caption">
+              {translate('auto.components.automations.AutomationDetail.578ff46987', 'Next run')} · </span>}
             {nextRunLabel}
           </span>
           <AutomationListLastRunCell snapshot={lastRunSnapshot} now={relativeNow} />

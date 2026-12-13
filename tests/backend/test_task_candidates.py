@@ -105,6 +105,83 @@ class CandidatesTests(NativeFixture):
                                               (self.task,)).fetchone()), ('todo', 1, None))
             self.assertEqual(db.execute('SELECT count(*) FROM task_reviews').fetchone()[0], 0)
 
+    def test_status_freezes_each_window_and_never_calls_the_host(self):
+        self.prepare_selected()
+        first = {**self.edit, 'text': '总结这版改动\n保留原文  '}
+        second = {**first, 'client_token':'other-window'}
+        self.assertEqual(self.service.feedback_status(self.task, first),
+                         {'request_id':None, 'slot':'B', 'state':'not_observed'})
+        self.service.feedback(self.task, first)
+        self.service.feedback(self.task, second)
+        self.service.select(self.task, {'slot':'A', 'expected_version':2})
+        with patch.object(self.service, 'get', side_effect=AssertionError), patch.object(
+                self.host, 'candidate_feedback_receipt', side_effect=AssertionError):
+            for index, body in enumerate((first, second)):
+                self.assertEqual(self.service.feedback_status(self.task, body),
+                                 {'request_id': self.host.inputs[index]['operationId'],
+                                  'slot':'B', 'state':'input_accepted'})
+            for changed in ({'text':first['text'].strip()}, {'slot':'A'}, {'expected_version':3}):
+                with self.assertRaisesRegex(ProfileError,'item_changed'):
+                    self.service.feedback_status(self.task, {**first, **changed})
+        self.assertNotEqual(*(row['operationId'] for row in self.host.inputs))
+        with self.store.connection() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM task_candidate_feedback').fetchone()[0], 2)
+            self.assertEqual(db.execute('SELECT selected FROM task_comparisons').fetchone()[0], 'A')
+
+    def test_start_requires_evidence_for_the_accepted_operation_and_cannot_regress(self):
+        self.prepare_selected()
+        self.service.feedback(self.task, self.edit)
+        operation = self.host.inputs[0]['operationId']
+        accepted = self.host.receipts[operation]
+        for mismatch in ({'providerItemId':'unknown'}, {'sessionId':'other'}, {'operationId':'other'},
+                         {'turnStarted':1}, {'state':'refused'}):
+            self.host.receipts[operation] = {**accepted, 'turnStarted':True, **mismatch}
+            self.assertEqual(self.service.get(self.task)['comparison']['feedback'][0]['state'], 'input_accepted')
+        self.host.receipts[operation] = {**accepted, 'turnStarted':True}
+        self.assertEqual(self.service.feedback_status(self.task, self.edit)['state'], 'input_accepted')
+        self.assertEqual(self.service.get(self.task)['comparison']['feedback'][0]['state'], 'turn_started')
+        self.service._receipt(self.host.inputs[0], accepted)
+        self.assertEqual(self.service.feedback_status(self.task, self.edit)['state'], 'turn_started')
+        self.assertEqual(len(self.host.inputs), 1)
+
+    def test_status_http_is_local_post_only_without_delivery_side_effects(self):
+        from http.client import HTTPConnection
+        from threading import Thread
+        from types import SimpleNamespace
+        from control_everything.http.gateway import HOST, PanelHandler, PanelServer
+        self.prepare_selected()
+        server = PanelServer((HOST, 0), PanelHandler)
+        server.profile = self.profile
+        server.workspace = SimpleNamespace(task_candidates=self.service)
+        server.expected_host = f'{HOST}:{server.server_port}'
+        server.origin = server.local_origin = 'http://' + server.expected_host
+        server.csrf_token = 'temporary-client'
+        thread = Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(thread.join, 3)
+        self.addCleanup(server.shutdown)
+        def request(body, status, extra=None, method='POST'):
+            with closing(HTTPConnection(HOST, server.server_port, timeout=5)) as conn:
+                conn.request(method, f'/api/workspace/tasks/{self.task}/candidates/feedback/status',
+                             json.dumps(body) if method == 'POST' else None,
+                             {'Origin':server.origin, 'Content-Type':'application/json', 'X-Session-Client':'panel',
+                              'X-Session-CSRF':server.csrf_token, **(extra or {})})
+                response = conn.getresponse()
+                data = json.loads(response.read())
+                self.assertEqual(response.status, status, data)
+                return data
+        request(self.edit, 405, method='GET')
+        request(self.edit, 403, {'X-Session-CSRF':'wrong'})
+        request(self.edit, 403, {'X-CE-Proxy-Token':'remote'})
+        self.assertEqual(request(self.edit, 200), {'request_id':None, 'slot':'B','state':'not_observed'})
+        self.assertEqual(self.host.inputs, [])
+        self.service.feedback(self.task, self.edit)
+        request({**self.edit,'text':'a different message'}, 409)
+        self.assertEqual(request(self.edit, 200),
+                         {'request_id':self.host.inputs[0]['operationId'], 'slot':'B','state':'input_accepted'})
+        self.assertEqual(len(self.host.inputs), 1)
+
     def test_disabled_agent_leaves_sibling_available(self):
         self.host.disabled.add('claude')
         self.service.create(self.task, self.pair)

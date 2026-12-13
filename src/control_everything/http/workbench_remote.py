@@ -58,6 +58,8 @@ def _handle_account(handler, path, *, write=False):
                 raise ConnectorError("remote_configuration_locked", 409)
             setup.configure(body['issuer'], body['hub_origin'])
             desktop.configuration_changed = True
+            if getattr(handler.server, 'decision_windows', None):
+                handler.server.decision_windows.reset()
             value = {"saved": True, "restart_required": True}
         elif account is None:
             if name != "status" or write:
@@ -76,6 +78,8 @@ def _handle_account(handler, path, *, write=False):
                 raise ValueError("invalid_pagination")
             value = account.members(limit, offset)
         elif write and name in ("authorize", "logout"):
+            if getattr(handler.server, 'decision_windows', None):
+                handler.server.decision_windows.reset()
             value = getattr(account, name)()
         elif write and name in ("invitations", "activate"):
             value = account.mutate(name, body)

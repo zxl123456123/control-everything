@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from control_everything.input_validation import ProfileError
 from control_everything.workspace import dispatch, task_messages
+from control_everything.workspace.automation_config import AGENT, MAX_VERIFICATION_TIMEOUT_SECONDS
 from control_everything.workspace.automation_integration_targets import validate_project_target
 from control_everything.workspace.automation_identities import confirmed_identity, decision_authorized, trusted_context
 from control_everything.workspace.native_progress import body_fields, check_versions, digest, packed, task_access
@@ -25,7 +26,22 @@ def event_view(row):
 ASSIGNMENT = '请做这个任务'
 
 
-def apply_feishu_assignments(store, binding):
+def _deny(on_deny, payload, row, reason, *, task_id=None, code=None):
+    if not callable(on_deny):
+        return
+    trusted = trusted_context(payload) or {}
+    project_id = trusted.get('project_id') or payload.get('project_id')
+    if not isinstance(project_id, str) or not project_id:
+        return
+    info = {'action': 'deny', 'reason': reason, 'event_id': row['event_id'], 'project_id': project_id}
+    if isinstance(task_id, str) and task_id:
+        info['task_id'] = task_id
+    if isinstance(code, str) and code:
+        info['code'] = code
+    on_deny(info)
+
+
+def apply_feishu_assignments(store, binding, *, on_deny=None):
     """Apply stored assignments. A stored row is not permission to choose a directory."""
     if any(not binding.get(key) for key in ('hub_origin', 'device_id', 'generation')):
         return []
@@ -46,25 +62,40 @@ def apply_feishu_assignments(store, binding):
         if payload.get('kind') == 'feishu_new_task':
             try:
                 result = _accept_new_feishu_task(store, binding, row, payload)
-            except (ProfileError, WorkspaceError, UnicodeError):
+            except (ProfileError, WorkspaceError, UnicodeError) as error:
+                code = str(error) if isinstance(error, ProfileError) else 'command_failed'
+                _deny(on_deny, payload, row, 'command_failed', code=code)
                 continue
-            if result is not None:
-                applied.append(result)
+            if result is None:
+                _deny(on_deny, payload, row, 'not_an_assignment')
+                continue
+            if result.get('action') == 'deny':
+                _deny(on_deny, payload, row, result.get('reason') or 'not_authorized',
+                      task_id=result.get('task_id'))
+                continue
+            applied.append(result)
             continue
-        if (payload.get('kind') != 'feishu_assignment' or assignment.get('text') != ASSIGNMENT
-                or not isinstance(payload.get('actor_open_id'), str)):
+        if payload.get('kind') != 'feishu_assignment' or not isinstance(payload.get('actor_open_id'), str):
+            continue
+        if assignment.get('text') != ASSIGNMENT:
+            _deny(on_deny, payload, row, 'not_an_assignment', task_id=assignment.get('task_id'))
             continue
         if not decision_authorized(store, payload['actor_open_id'], task_id=assignment.get('task_id'),
                                    trusted=trusted_context(payload), device=binding):
+            _deny(on_deny, payload, row, 'not_authorized', task_id=assignment.get('task_id'))
             continue
         try:
             result = accept_feishu_assignment(store, assignment.get('task_id'), {
                 'source': 'human', 'quoted': False, 'actor_id': payload['actor_open_id'],
                 'event_id': row['event_id'], 'text': ASSIGNMENT})
-        except ProfileError:
+        except ProfileError as error:
+            _deny(on_deny, payload, row, 'command_failed', task_id=assignment.get('task_id'), code=str(error))
             continue
         if result['action'] == 'execute':
             applied.append(result)
+        elif result.get('action') == 'reject':
+            _deny(on_deny, payload, row, result.get('reason') or 'command_failed',
+                  task_id=assignment.get('task_id'))
     return applied
 
 
@@ -116,7 +147,7 @@ def _accept_new_feishu_task(store, device, inbox, payload):
             if (initiator and reviewer and tuple(initiator)[1:] == tuple(reviewer)[1:] == expected_context):
                 choices.append((grant, reviewer))
         if len(choices) != 1:
-            return None
+            return {'action': 'deny', 'reason': 'not_authorized', 'task_id': None}
         grant, reviewer = choices[0]
         directory = dispatch._directory(connection, project, grant['directory_id'])
         if directory['path'] != grant['directory_path']:
@@ -132,7 +163,7 @@ def _accept_new_feishu_task(store, device, inbox, payload):
             VALUES(?,?,?,?,?,?,1,?)''', (task_id, text, '', '', '[]', directory['binding_id'], stamp))
         connection.execute('INSERT INTO automation_task_acceptors(task_id,app_id,open_id,set_at) VALUES(?,?,?,?)',
                            (task_id, reviewer['app_id'], reviewer['open_id'], stamp))
-        request = {'agent': 'codex', 'worktree_id': directory['binding_id']}
+        request = {'agent': AGENT, 'worktree_id': directory['binding_id']}
         verification = _project_verification(connection, project, directory)
         if verification is not None:
             request['verification'] = verification
@@ -171,7 +202,7 @@ def accept_feishu_assignment(store, task_id, message):
                               (task_id,)).fetchone():
             return {'action': 'reject', 'reason': 'task_already_active'}
         directory = dispatch._directory(connection, item['project_id'], brief['execution_directory_id'])
-        payload = {'request': {'agent': 'codex', 'worktree_id': directory['binding_id']}, 'title': item['title'],
+        payload = {'request': {'agent': AGENT, 'worktree_id': directory['binding_id']}, 'title': item['title'],
                    'brief': brief, 'directory': directory, 'assignment_text': text}
         if existing:
             verification = event_view(existing)['payload']['request'].get('verification')
@@ -204,7 +235,8 @@ def _validate_verification(spec):
             or any(type(name) is not str or not name.strip() or '\0' in name or Path(name).anchor
                    or not Path(name).parts or '..' in Path(name).parts for name in sources)
             or len({os.path.normcase(str(Path(name))) for name in sources}) != len(sources)
-            or type(timeout) not in (int, float) or not 0 < timeout <= 20 or not math.isfinite(timeout)):
+            or type(timeout) not in (int, float) or not 0 < timeout <= MAX_VERIFICATION_TIMEOUT_SECONDS
+            or not math.isfinite(timeout)):
         raise ProfileError('invalid_progress_request', 'verification')
 
 

@@ -40,10 +40,10 @@ def dispatch(service, method, uri, headers, body):
     parsed = urlsplit(uri)
     path = parsed.path
     if parsed.fragment or (parsed.query and (method != "GET" or path not in (
-            "/remote/api/admin/members", "/remote/desktop/admin/members"))):
+            "/remote/api/admin/members", "/remote/api/admin/roster", "/remote/desktop/admin/members"))):
         raise HubError("invalid_request_uri", 400)
     if method == "POST" and "?" in uri and path in (
-            "/remote/api/admin/members", "/remote/api/admin/members/activate",
+            "/remote/api/admin/members", "/remote/api/admin/members/activate", "/remote/api/admin/members/status",
             "/remote/desktop/admin/members", "/remote/desktop/admin/members/activate"):
         raise HubError("invalid_request_uri", 400)
     if path.startswith("/remote/producer/"):
@@ -87,14 +87,28 @@ def dispatch(service, method, uri, headers, body):
             if method != "POST":
                 raise HubError("method_not_allowed", 405)
             return 200, service.enqueue_waiting_card(token, body), {}
-        if path in ("/remote/desktop/automation/claim", "/remote/desktop/automation/ack"):
+        if path in ("/remote/desktop/automation/claim", "/remote/desktop/automation/claim-selected",
+                    "/remote/desktop/automation/ack", "/remote/desktop/automation/reject"):
             if "?" in uri:
                 raise HubError("invalid_request_uri", 400)
             if method != "POST":
                 raise HubError("method_not_allowed", 405)
             if path.endswith("/claim"):
-                _fields(body, ())
-                return 200, service.claim_automation_message(token), {}
+                fields = _fields(body, (), ("limit",))
+                limit = fields.get("limit", 1)
+                if type(limit) is not int or not 1 <= limit <= 8:
+                    raise HubError("invalid_request_fields", 400)
+                return 200, service.claim_automation_message(token, limit), {}
+            if path.endswith("/claim-selected"):
+                values = _fields(body, ("selection_version", "device_id", "generation", "credential_revision",
+                                        "expected_message_id", "event_id")).copy()
+                version = values.pop("selection_version")
+                if type(version) is not int or version != 2:
+                    raise HubError("invalid_request_fields", 400)
+                return 200, service.claim_selected_automation_message(token, values), {}
+            if path.endswith("/reject"):
+                values = _fields(body, ("message_id", "lease_id", "reason"))
+                return 200, service.reject_automation_message(token, **values), {}
             values = _fields(body, ("message_id", "lease_id"))
             return 200, service.acknowledge_automation_message(token, **values), {}
         if path in ("/remote/desktop/config", "/remote/desktop/heartbeat", "/remote/desktop/revoke"):
@@ -179,10 +193,13 @@ def dispatch(service, method, uri, headers, body):
     if path == "/remote/api/session" and method == "GET":
         result, set_cookie = service.session(identity, session_cookie)
         return 200, result, {"Set-Cookie": set_cookie} if set_cookie else {}
-    if path == "/remote/api/admin/members" and method == "GET":
+    if path == "/remote/api/admin/roster" and method != "GET":
+        raise HubError("method_not_allowed", 405)
+    if path in ("/remote/api/admin/members", "/remote/api/admin/roster") and method == "GET":
         _fields(body, ())
         service.sessions.validate_read(identity, session_cookie, csrf=headers.get("X-CE-CSRF", ""), origin=headers.get("Origin"))
-        return 200, service.admin_members(identity, **_pagination(parsed.query)), {}
+        read = service.admin_roster if path.endswith("/roster") else service.admin_members
+        return 200, read(identity, **_pagination(parsed.query)), {}
     if method != "POST":
         raise HubError("method_not_allowed", 405)
     service.sessions.validate(identity, session_cookie, csrf=headers.get("X-CE-CSRF", ""), origin=headers.get("Origin"))
@@ -191,6 +208,8 @@ def dispatch(service, method, uri, headers, body):
         return 201 if result["membership"] == "active" else 202, result, {}
     if path == "/remote/api/admin/members/activate":
         return 200, service.admin_activate_member(identity, **_fields(body, ("sub",))), {}
+    if path == "/remote/api/admin/members/status":
+        return 200, service.set_member_status(identity, **_fields(body, ("sub", "status"))), {}
     if path == "/remote/api/invitations":
         _fields(body, ())
         return 200, service.create_invitation(identity), {}

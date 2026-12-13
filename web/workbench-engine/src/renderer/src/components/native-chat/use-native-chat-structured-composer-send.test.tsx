@@ -63,6 +63,35 @@ function harness(
 // The guard exists because a host command sends no message, so its attachments
 // would be dropped without a word. A pass-through command IS the message, so the
 // attachments ride along with it.
+describe('cross-agent follow-ups', () => {
+  it('dispatches only the follow-up, retaining a refused draft', async () => {
+    const { send, structuredTransport } = harness('codex')
+    const handoff = vi.fn().mockResolvedValue(false)
+    structuredTransport.sendHandoff = handoff
+    const sourceCommand = vi.spyOn(structuredTransport, 'dispatchCommand')
+    updateNativeChatComposerDraft('tab-1:pane', { text: 'Review the change' }, 'immediate')
+    await send('Review the change', [])
+    expect(handoff).toHaveBeenCalledExactlyOnceWith('Review the change')
+    expect(structuredTransport.send).not.toHaveBeenCalled()
+    expect(sourceCommand).not.toHaveBeenCalled()
+    expect(readNativeChatComposerDraft('tab-1:pane').text).toBe('Review the change')
+  })
+
+  it('keeps attachments and slash commands away from both agents', async () => {
+    const { send, structuredTransport } = harness('codex')
+    const handoff = vi.fn()
+    structuredTransport.sendHandoff = handoff
+    await send('/clear', [])
+    await send('Review the image', [ATTACHMENT])
+    expect(handoff).not.toHaveBeenCalled()
+    expect(structuredTransport.send).not.toHaveBeenCalled()
+    expect(structuredTransport.onError).toHaveBeenLastCalledWith(
+      expect.stringContaining('Send text only'),
+      undefined
+    )
+  })
+})
+
 describe('attachment guard follows what the host claims', () => {
   it.each([
     ['claude', '/clear'],

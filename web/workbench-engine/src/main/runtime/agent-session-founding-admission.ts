@@ -65,11 +65,14 @@ export function commitAgentSessionFounding(
     ...decision.row,
     outcome: { status: 'succeeded' as const, sessionId: request.sessionId }
   }
+  if (request.embeddedHandoff) record.chatHandoffSourceId = request.embeddedHandoff
   state.records.set(request.sessionId, record)
   state.operations.set(
     agentSessionOperationKey(operationRow.callerKey, operationRow.operationId),
     operationRow
   )
-  setAgentSessionTabVisibility(state, request.sessionId, true, request.surfaceTabId)
+  if (!request.embeddedHandoff) {
+    setAgentSessionTabVisibility(state, request.sessionId, true, request.surfaceTabId)
+  }
   return { record, disposition: 'created', operationRow }
 }

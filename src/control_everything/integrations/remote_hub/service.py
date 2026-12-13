@@ -3,6 +3,7 @@
 import base64
 import hmac
 import json
+import logging
 import re
 import secrets
 import sqlite3
@@ -12,8 +13,9 @@ from urllib.parse import parse_qs, urlsplit
 
 from .identity import HubError, Identity, public_key_fingerprint
 from .automation_mailbox import AutomationMailbox
-from .automation_producer import AutomationProducers, valid_plan_choice
+from .automation_producer import AutomationProducers, clarification_marker, clarification_route, valid_plan_choice
 from .automation_identity_send import AutomationIdentitySend
+from . import decision_cards
 from .provisioning import validate_new_account
 from .sessions import BrowserSessions
 from .store import ONLINE_WINDOW, RECOVERABLE, public_device
@@ -21,7 +23,22 @@ from .store import ONLINE_WINDOW, RECOVERABLE, public_device
 
 _ACCEPTANCE_EDIT = 'acceptance-edit:'
 _EDIT_LEASE_SECONDS = 180
+_CARD_LEASE_SECONDS = 60
+_CARD_SEND_ATTEMPTS = 5
+_CREATE_DEDUP_SECONDS = 3600
 _CARD_UPDATE_WINDOW = 14 * 24 * 60 * 60
+
+
+def _card_state(row, now):
+    if row['message_id']:
+        return 'sent'
+    if row['abandoned_at'] is not None:
+        return 'send_outcome_unknown' if row['last_failure'] == 'send_outcome_unknown' else 'abandoned'
+    if row['lease_id']:
+        window = _EDIT_LEASE_SECONDS if str(row['flow_id']).startswith(_ACCEPTANCE_EDIT) else _CARD_LEASE_SECONDS
+        if row['leased_at'] is not None and row['leased_at'] > now - window:
+            return 'leased'
+    return 'pending'
 
 
 def _updated_acceptance_card(original, decision, sha):
@@ -44,6 +61,9 @@ def _card_identity(card):
     elements = ((card or {}).get('body') or {}).get('elements') if type(card) is dict else None
     if type(card) is not dict or card.get('schema') != '2.0' or not isinstance(elements, list):
         raise HubError('invalid_waiting_card', 400)
+    marker = clarification_marker(card)
+    if marker:
+        return 'clarify:' + marker['flow_id'] + ':' + marker['decision_id'], marker['requirement_revision']
     for element in elements:
         if type(element) is dict and element.get('tag') == 'button' and valid_plan_choice(element.get('value')):
             choice = element['value']
@@ -53,13 +73,24 @@ def _card_identity(card):
     text = lambda key: isinstance(value.get(key), str) and 1 <= len(value[key]) <= 256
     plan = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'choice'}
     blocked = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'reason'}
+    stage = {'namespace', 'task_id', 'flow_id', 'requirement_revision', 'step_id', 'wait_revision', 'action'}
     acceptance = {'namespace', 'decision_id', 'task_id', 'delivery_id', 'flow_id',
                   'expected_revision', 'progress_revision', 'verdict'}
     if type(value) is not dict:
         raise HubError('invalid_waiting_card', 400)
-    if (set(value) == plan and value['namespace'] == 'control-everything.automation.v1'
+    if (set(value) == stage and value['namespace'] == 'control-everything.automation.v1'
+            and value.get('action') in ('retry', 'cancel') and text('task_id') and text('flow_id') and text('step_id')
+            and type(value['wait_revision']) is int and value['wait_revision'] > 0
+            and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
+        wait = [value['flow_id'], value['step_id'], value['wait_revision']]
+        return 'stage-wait:' + json.dumps(wait, separators=(',', ':')), value['requirement_revision']
+    if (set(value) in (plan, plan | {'decision_id'}) and value['namespace'] == 'control-everything.automation.v1'
             and value['choice'] == '按已审方案实现' and text('task_id') and text('flow_id')
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
+        if 'decision_id' in value:
+            if not text('decision_id'):
+                raise HubError('invalid_waiting_card', 400)
+            return 'plan-release:' + value['flow_id'] + ':' + value['decision_id'], value['requirement_revision']
         return value['flow_id'], value['requirement_revision']
     if (set(value) == acceptance and value['namespace'] == 'control-everything.automation.v1'
             and value['verdict'] == 'approved' and all(text(key) for key in ('decision_id', 'task_id', 'delivery_id', 'flow_id'))
@@ -78,7 +109,7 @@ def _card_identity(card):
                                     'verification_callback_unavailable', 'automation_delivery_unverified',
                                     'automation_project_busy', 'invalid_planning_result',
                                     'automation_plan_changed', 'read_only_launch_args_unsupported',
-                                    'read_only_command_override_unsupported')
+                                    'read_only_command_override_unsupported', 'command_rejected')
             and text('task_id') and text('flow_id')
             and type(value['requirement_revision']) is int and value['requirement_revision'] >= 0):
         prefix = {'integration_retest_failed': 'failure', 'repair_budget_exhausted': 'budget',
@@ -97,7 +128,8 @@ def _card_identity(card):
                   'invalid_planning_result': 'planning',
                   'automation_plan_changed': 'planchanged',
                   'read_only_launch_args_unsupported': 'launch',
-                  'read_only_command_override_unsupported': 'override'}.get(value['reason'], 'target')
+                  'read_only_command_override_unsupported': 'override',
+                  'command_rejected': 'deny'}.get(value['reason'], 'target')
         return prefix + ':' + value['flow_id'], value['requirement_revision']
     raise HubError('invalid_waiting_card', 400)
 
@@ -185,11 +217,15 @@ class RemoteHubService:
         self.limit((identity.issuer, identity.sub, "invitation"), 10)
         return {"invitation": self.store.create_invitation(), "expires_in": 86400}
 
+    @staticmethod
+    def _check_pagination(limit, offset):
+        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 2147483647:
+            raise HubError("invalid_pagination", 400)
+
     def admin_members(self, identity, limit=25, offset=0):
         if not self.is_admin(identity):
             raise HubError("admin_required", 403)
-        if type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or not 0 <= offset <= 2147483647:
-            raise HubError("invalid_pagination", 400)
+        self._check_pagination(limit, offset)
         directory = self.user_directory
         # The identity-provider read stays outside the database transaction.
         listed = directory.page(limit, offset) if directory is not None else None
@@ -214,6 +250,46 @@ class RemoteHubService:
         if self.user_directory is None:
             result["source"] = "hub_members"
         return result
+
+    def _require_active_admin(self, db, identity):
+        if not self._admin_check(db, identity.issuer, identity.sub):
+            raise HubError("admin_required", 403)
+        self.store.require_member(db, identity)
+
+    def admin_roster(self, identity, limit=25, offset=0):
+        """List enrolled accounts in this issuer, even when their optional display names are unavailable."""
+        with self.store.transaction() as db:
+            self._require_active_admin(db, identity)
+            self._check_pagination(limit, offset)
+            items, total = self.store.roster_page(db, identity.issuer, limit, offset, self.admin_subjects)
+        directory = self.user_directory
+        names, names_available = {}, False
+        if directory is not None and directory.issuer == identity.issuer:
+            try:
+                # The hub roster is authoritative. Bound directory enrichment to one request.
+                names = {row["sub"]: row["name"] for row in directory.page(100, 0)[0]}
+                names_available = True
+            except HubError:
+                pass
+            with self.store.transaction() as db:
+                self._require_active_admin(db, identity)
+        for item in items:
+            item["name"] = names.get(item["sub"])
+        return {"items": items, "total": total, "limit": limit, "offset": offset, "names_available": names_available}
+
+    def set_member_status(self, identity, sub, status):
+        with self.store.transaction() as db:
+            self._require_active_admin(db, identity)
+            if not isinstance(sub, str) or not re.fullmatch(r"[^\x00-\x1f\ud800-\udfff]{1,256}", sub):
+                raise HubError("invalid_member", 400)
+            if status not in ("active", "disabled"):
+                raise HubError("invalid_member_status", 400)
+            self.limit((identity.issuer, identity.sub, "member-status"), 30)
+            if self._admin_check(db, identity.issuer, sub):
+                raise HubError("cannot_change_admin", 409)
+            account = self.store.lookup_account(db, identity.issuer, sub)
+            self.store.change_existing_membership(db, account, status)
+        return {"sub": sub, "membership": status}
 
     def _require_account_administrator(self, identity):
         if not self.is_admin(identity):
@@ -393,6 +469,7 @@ class RemoteHubService:
                         "user": "ced_" + device["device_id"], "host_key": self.ssh_host_key},
                 "remote_http_port": device["http_port"], "remote_ws_port": device["ws_port"],
                 "proxy_token": device["proxy_secret"],
+                "automation_claim_selected_version": 2,
                 "automation_identity_contexts": self.automation_producers.identity_contexts(
                     device["device_id"], device["generation"])}
 
@@ -400,25 +477,30 @@ class RemoteHubService:
         return self.automation_producers.receive(self.automation_mailbox, token, body)
 
     def enqueue_waiting_card(self, token, card):
+        if type(card) is dict and {'purpose', 'decision_update', 'decision_status'} & card.keys():
+            return decision_cards.enqueue(self.automation_mailbox, self.automation_producers, token, card)
         device = self.store.authenticate_control(token)
         if type(card) is dict and set(card) == {'acceptance_update'}:
             return self._enqueue_acceptance_update(device, card['acceptance_update'])
         flow_id, revision = _card_identity(card)
+        if flow_id.startswith(decision_cards.PREFIX):
+            raise HubError('invalid_waiting_card', 400)
         matches = self.automation_producers.for_device(device['device_id'], device['generation'])
-        if flow_id.startswith('plan-choice:'):
+        if flow_id.startswith(('plan-choice:', 'clarify:', 'plan-release:')) or 'project_id' in card:
             project_id = card.get('project_id')
             matches = [producer for producer in matches if producer['project_id'] == project_id]
             card = {key: value for key, value in card.items() if key != 'project_id'}
         if len(matches) != 1:
             raise HubError('producer_unavailable', 409)
         producer = matches[0]
+        if flow_id.startswith('clarify:'):
+            flow_id = clarification_route(producer) + flow_id.removeprefix('clarify:')
         encoded = json.dumps(card, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
         with self.store.transaction() as db:
-            existing = db.execute('SELECT id, message_id, lease_id FROM automation_outbound_cards WHERE device_id=? AND flow_id=? AND requirement_revision=?',
+            existing = db.execute('SELECT id, message_id, lease_id, leased_at, flow_id, abandoned_at, last_failure FROM automation_outbound_cards WHERE device_id=? AND flow_id=? AND requirement_revision=?',
                                   (device['device_id'], flow_id, revision)).fetchone()
             if existing:
-                state = 'sent' if existing['message_id'] else 'leased' if existing['lease_id'] else 'pending'
-                return {'id': existing['id'], 'duplicate': True, 'state': state}
+                return {'id': existing['id'], 'duplicate': True, 'state': _card_state(existing, self.store.clock())}
             identity = uuid.uuid4().hex
             db.execute('INSERT INTO automation_outbound_cards(id,device_id,producer_id,flow_id,requirement_revision,card_json,created_at) VALUES(?,?,?,?,?,?,?)',
                        (identity, device['device_id'], producer['producer_id'], flow_id,
@@ -488,53 +570,91 @@ class RemoteHubService:
                 existing = rows[revision]
                 if existing['card_json'] != encoded:
                     raise HubError('acceptance_update_changed', 409)
-                state = 'sent' if existing['message_id'] else 'leased' if existing['lease_id'] else 'pending'
-                return {'id': existing['id'], 'duplicate': True, 'state': state}
+                return {'id': existing['id'], 'duplicate': True, 'state': _card_state(existing, now)}
             identity = uuid.uuid4().hex
             db.execute('INSERT INTO automation_outbound_cards(id,device_id,producer_id,flow_id,requirement_revision,card_json,created_at) VALUES(?,?,?,?,?,?,?)',
                        (identity, device['device_id'], producer_id, flow, revision, encoded, now))
             return {'id': identity, 'duplicate': False, 'state': 'pending'}
 
     def lookup_outbound_card(self, token, body):
+        if type(body) is dict and 'protocol' in body:
+            result = decision_cards.lookup(self.automation_mailbox, self.automation_producers, token, body)
+            if result is not None:
+                return result
+            body = {'producer_id': body['producer_id'], 'message_id': body['message_id']}
         if (type(body) is not dict or set(body) != {'producer_id', 'message_id'}
                 or any(not isinstance(body.get(key), str) or not body[key] or len(body[key]) > 256
                        for key in ('producer_id', 'message_id'))):
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
-            row = db.execute("SELECT card_json FROM automation_outbound_cards WHERE producer_id=? AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%'",
-                             (config['producer_id'], body['message_id'])).fetchone()
+            row = db.execute("SELECT card_json FROM automation_outbound_cards WHERE producer_id=? AND device_id=? "
+                             "AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%' AND flow_id NOT GLOB 'ce2:*' "
+                             "AND (flow_id NOT GLOB 'clarify:*' OR flow_id GLOB ?)",
+                             (config['producer_id'], config['device_id'], body['message_id'],
+                              clarification_route(config) + '*')).fetchone()
             if row is None:
                 return {'card': None}
             return {'card': json.loads(row['card_json'])}
 
     def claim_outbound_card(self, token, body):
+        if type(body) is dict and 'protocol' in body:
+            claim = decision_cards.claim(self.automation_mailbox, self.automation_producers, token, body)
+            if claim is not None:
+                return claim
+            body = {'producer_id': body['producer_id']}
         if type(body) is not dict or set(body) != {'producer_id'} or not isinstance(body.get('producer_id'), str):
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
             now = self.store.clock()
-            row = db.execute('''SELECT q.id,q.flow_id,q.card_json FROM automation_outbound_cards AS q
-                WHERE q.producer_id=? AND q.message_id IS NULL
-                AND (q.lease_id IS NULL OR (q.flow_id LIKE 'acceptance-edit:%' AND q.leased_at<=?))
-                AND (q.flow_id NOT LIKE 'acceptance-edit:%' OR (q.device_id=?
-                    AND json_extract(q.card_json,'$.generation')=? AND json_extract(q.card_json,'$.expires_at')>?
-                    AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id=q.device_id AND d.generation=?
-                        AND d.state IN ('provisioned','online','offline')) AND NOT EXISTS (
-                    SELECT 1 FROM automation_outbound_cards AS prior WHERE prior.device_id=q.device_id
-                    AND prior.flow_id=q.flow_id AND prior.requirement_revision<q.requirement_revision AND prior.message_id IS NULL)))
-                ORDER BY q.created_at,q.id LIMIT 1''',
-                (config['producer_id'], now - _EDIT_LEASE_SECONDS, config['device_id'], config['generation'], now,
-                 config['generation'])).fetchone()
-            if row is None:
-                return {'card': None}
-            lease_id = secrets.token_urlsafe(32)
-            db.execute('UPDATE automation_outbound_cards SET lease_id=?,leased_at=? WHERE id=?', (lease_id, now, row['id']))
-            content = json.loads(row['card_json'])
-            claim = {'id': row['id'], 'lease_id': lease_id}
-            if row['flow_id'].startswith(_ACCEPTANCE_EDIT):
-                return {**claim, 'card': content['card'], 'update_message_id': content['update_message_id']}
-            return {**claim, 'card': content}
+            while True:
+                row = db.execute('''SELECT q.id,q.flow_id,q.card_json,q.send_attempts,q.first_attempt_at FROM automation_outbound_cards AS q
+                    WHERE q.producer_id=? AND q.message_id IS NULL AND q.abandoned_at IS NULL
+                    AND q.flow_id NOT GLOB 'ce2:*'
+                    AND (q.flow_id NOT GLOB 'clarify:*' OR q.flow_id GLOB ?)
+                    AND (q.lease_id IS NULL OR (q.flow_id LIKE 'acceptance-edit:%' AND q.leased_at<=?)
+                         OR (q.flow_id NOT LIKE 'acceptance-edit:%' AND q.leased_at<=?))
+                    AND (q.flow_id NOT LIKE 'acceptance-edit:%' OR (q.device_id=?
+                        AND json_extract(q.card_json,'$.generation')=? AND json_extract(q.card_json,'$.expires_at')>?
+                        AND EXISTS (SELECT 1 FROM devices d WHERE d.device_id=q.device_id AND d.generation=?
+                            AND d.state IN ('provisioned','online','offline')) AND NOT EXISTS (
+                        SELECT 1 FROM automation_outbound_cards AS prior WHERE prior.device_id=q.device_id
+                        AND prior.flow_id=q.flow_id AND prior.requirement_revision<q.requirement_revision AND prior.message_id IS NULL)))
+                    ORDER BY q.created_at,q.id LIMIT 1''',
+                    (config['producer_id'], clarification_route(config) + '*', now - _EDIT_LEASE_SECONDS,
+                     now - _CARD_LEASE_SECONDS, config['device_id'], config['generation'], now,
+                     config['generation'])).fetchone()
+                if row is None:
+                    return {'card': None}
+                attempts = int(row['send_attempts'] or 0)
+                first_attempt = row['first_attempt_at']
+                if not row['flow_id'].startswith(_ACCEPTANCE_EDIT):
+                    if first_attempt is None:
+                        first_attempt = now
+                    # A full lease must fit inside Feishu's one-hour message UUID window.
+                    elif now + _CARD_LEASE_SECONDS >= first_attempt + _CREATE_DEDUP_SECONDS:
+                        db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=? WHERE id=?',
+                                   (now, 'send_outcome_unknown', row['id']))
+                        logging.getLogger(__name__).error(
+                            'automation_waiting_card_send_outcome_unknown id=%s attempts=%s', row['id'], attempts)
+                        continue
+                    attempts += 1
+                    if attempts > _CARD_SEND_ATTEMPTS:
+                        db.execute('UPDATE automation_outbound_cards SET abandoned_at=?,last_failure=? WHERE id=? AND abandoned_at IS NULL',
+                                   (now, 'send_attempts_exhausted', row['id']))
+                        logging.getLogger(__name__).error(
+                            'automation_waiting_card_abandoned id=%s flow=%s attempts=%s',
+                            row['id'], row['flow_id'], attempts - 1)
+                        continue
+                lease_id = secrets.token_urlsafe(32)
+                db.execute('UPDATE automation_outbound_cards SET lease_id=?,leased_at=?,send_attempts=?,first_attempt_at=? WHERE id=?',
+                           (lease_id, now, attempts, first_attempt, row['id']))
+                content = json.loads(row['card_json'])
+                claim = {'id': row['id'], 'lease_id': lease_id}
+                if row['flow_id'].startswith(_ACCEPTANCE_EDIT):
+                    return {**claim, 'card': content['card'], 'update_message_id': content['update_message_id']}
+                return {**claim, 'card': content}
 
     def mark_outbound_card(self, token, body):
         if (type(body) is not dict or set(body) != {'producer_id', 'id', 'message_id', 'lease_id'}
@@ -543,9 +663,13 @@ class RemoteHubService:
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
-            row = db.execute('SELECT message_id,lease_id,flow_id,card_json FROM automation_outbound_cards WHERE id=? AND producer_id=?',
+            row = db.execute('SELECT * FROM automation_outbound_cards WHERE id=? AND producer_id=?',
                              (body['id'], config['producer_id'])).fetchone()
             if row is None or row['lease_id'] != body['lease_id']:
+                raise HubError('outbound_card_changed', 409)
+            if row['flow_id'].startswith(decision_cards.PREFIX):
+                return decision_cards.mark(db, self.store, config, row, body['message_id'])
+            if row['flow_id'].startswith('clarify:') and not row['flow_id'].startswith(clarification_route(config)):
                 raise HubError('outbound_card_changed', 409)
             if row['flow_id'].startswith(_ACCEPTANCE_EDIT):
                 content = json.loads(row['card_json'])
@@ -555,18 +679,28 @@ class RemoteHubService:
                 return {'id': body['id'], 'state': 'sent'}
             if row['message_id'] is not None:
                 raise HubError('outbound_card_changed', 409)
-            changed = db.execute('''UPDATE automation_outbound_cards SET message_id=?
+            changed = db.execute('''UPDATE automation_outbound_cards SET message_id=?,abandoned_at=NULL,last_failure=NULL
                 WHERE id=? AND producer_id=? AND lease_id=? AND message_id IS NULL''',
                 (body['message_id'], body['id'], config['producer_id'], body['lease_id']))
             if changed.rowcount != 1:
                 raise HubError('outbound_card_changed', 409)
         return {'id': body['id'], 'state': 'sent'}
 
-    def claim_automation_message(self, token):
-        return {'message': self.automation_mailbox.claim(token)}
+    def claim_automation_message(self, token, limit=1):
+        claimed = self.automation_mailbox.claim(token, limit)
+        if limit == 1:
+            return {'message': claimed}
+        messages = claimed or []
+        return {'message': messages[0] if messages else None, 'messages': messages}
+
+    def claim_selected_automation_message(self, token, selection):
+        return {'message': self.automation_mailbox.claim_selected(token, **selection)}
 
     def acknowledge_automation_message(self, token, message_id, lease_id):
         return self.automation_mailbox.acknowledge(token, message_id, lease_id)
+
+    def reject_automation_message(self, token, message_id, lease_id, reason):
+        return self.automation_mailbox.reject(token, message_id, lease_id, reason)
 
     @staticmethod
     def _device_info(**values):

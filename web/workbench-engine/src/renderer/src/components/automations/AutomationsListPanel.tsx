@@ -48,6 +48,8 @@ import { LIST_TABLE_CONTAINER_CLASS } from '@/lib/list-table-layout'
 import { translate } from '@/i18n/i18n'
 import { AutomationTemplateEmptyState } from './AutomationTemplateEmptyState'
 import { AutomationListTableHeader } from './AutomationListTableHeader'
+import { hostStableKey } from '../../../../shared/automation-owner-key'
+import './automation-list-schedule.css'
 import { AutomationListToolbar } from './AutomationListToolbar'
 
 const TEMPLATE_EMPTY_STATES: ReadonlySet<string> = new Set(['host-empty', 'all-hosts-empty'])
@@ -321,6 +323,10 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
         className="mb-2"
       />
       <AutomationHostLoadSummary {...hostCatalog.loadCounts} />
+      {hasFilteredListItems && <p className="pb-2 text-sm text-muted-foreground">
+        {translate('auto.components.automations.scheduleUX.timezone', 'Run times on this device · {{zone}}',
+          { zone: Intl.DateTimeFormat().resolvedOptions().timeZone })}
+      </p>}
       {externalManagersUncheckedNotice ? (
         <p className="pb-2 text-[11px] text-muted-foreground" data-external-managers="unchecked">
           {externalManagersUncheckedNotice}
@@ -329,15 +335,16 @@ export function AutomationsListPanel(props: AutomationsListPanelProps): React.JS
 
       <div
         ref={listRef}
-        className={cn('scrollbar-sleek min-h-0 flex-1 overflow-auto', LIST_TABLE_CONTAINER_CLASS)}
+        className={cn('automation-list-viewport scrollbar-sleek min-h-0 flex-1 overflow-auto', LIST_TABLE_CONTAINER_CLASS)}
       >
         {hasFilteredListItems ? (
-          <div className="min-w-full w-fit">
+          <div className="automation-list-schedule">
             <AutomationListTableHeader sort={listSort} onSort={onListSortChange} />
             <div className="divide-y divide-border/50">
               {sortedListItems.map((item) =>
                 item.kind === 'local' ? (
-                  <AutomationListLocalRow key={item.id} {...rowProps} row={item.row} />
+                  <AutomationListLocalRow key={item.id} {...rowProps} row={item.row}
+                    host={item.row.catalogRef ? hostCatalog.catalog.byStableKey.get(hostStableKey(item.row.catalogRef)) : undefined} />
                 ) : (
                   <AutomationListExternalRow
                     key={item.id}

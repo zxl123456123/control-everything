@@ -9,6 +9,8 @@ import {
   RUNTIME_PROTOCOL_VERSION
 } from '../../../../shared/protocol-version'
 import type { AutomationHostTarget } from './automation-host-client'
+import type { AutomationHostCatalogEntry } from './automation-host-catalog-types'
+import type { AutomationListRow } from './automation-list-row-identity'
 import type { SshConnectionState } from '../../../../shared/ssh-types'
 import type { TaskSourceContext } from '../../../../shared/task-source-context'
 import type { ProjectHostSetup } from '../../../../shared/project-types'
@@ -44,6 +46,17 @@ export type AutomationTargetAvailability =
         | 'source-host-unavailable'
       message: string
     }
+
+// A cached rule can outlive a dropped connection. The bootstrap list has no
+// catalog owner yet and still uses its project and execution-target checks.
+export function automationScheduleHostReady(
+  row: Pick<AutomationListRow, 'catalogRef'>,
+  host?: AutomationHostCatalogEntry | null
+): boolean {
+  return !row.catalogRef || (host?.catalogState === 'authoritative' && host.querySupport === 'scoped' &&
+    (host.authorityHealth === 'fresh' || host.authorityHealth === 'refreshing') &&
+    host.executionHealth === 'connected')
+}
 
 type AutomationTargetAvailabilityArgs = {
   automation: Automation
