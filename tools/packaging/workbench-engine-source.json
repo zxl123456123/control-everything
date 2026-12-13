@@ -327838,6 +327838,12 @@
       "reason": "Skip already-excluded test files before reading their contents, preserving the complete production source guard while reducing filesystem work."
     },
     {
+      "path": "mobile/src/home/MobileHomeEmptyState.tsx",
+      "upstream_sha256": "e693e0e65beb352c4f7122c54f451b87e16eef6fd5263728df05d12a7abc2e91",
+      "current_sha256": "a8db6adbfa36c5b637961a02f1e8bed5d7bf117672cfa83221ea0fd556c12532",
+      "reason": "Keep the existing pairing action prominent on the Chinese mobile home screen."
+    },
+    {
       "path": "mobile/src/home/MobileHomeScreen.tsx",
       "upstream_sha256": "e829d38edd458c51f1745cfbcedbc9dd865b02fd354a3f4fc259d41f49687aba",
       "current_sha256": "c50d8f37bcf0e290f6597285e235e8d6aa08f1fa9600627e73c46cfc20186889",

@@ -48,15 +48,34 @@
     const menu = `<button type="button" class="ce-iconbtn" data-project-menu="${id}" aria-label="项目菜单：${name}" aria-haspopup="menu" aria-expanded="false">${icon('more')}</button>`;
     return `<article class="ce-overview-card${project.archived ? ' is-archived' : ' is-active'}" data-project-card="${id}" data-project-phase="${phase}"><div class="ce-overview-title"><h2><a class="ce-project-title-link" href="${escape(developmentUrl(project.id))}" data-open-project="${id}" aria-label="打开 ${name} 工作区">${name}</a></h2>${status ? `<span class="ce-project-status ce-project-lifecycle">${icon('dot')}${status}</span>` : ''}<span class="ce-card-arrow">${icon('arrow')}</span>${menu}</div></article>`;
   }
-  function renderOverview({ projects, query, projectFilter = 'active', sort, viewMode, developmentUrl, writable = true, runtimeAvailable = true }) {
+  function renderOverview({ projects, query, projectFilter = 'active', sort, viewMode, developmentUrl, runtimeAvailable = true, optionsOpen = false }) {
     const filtered = projects.map(project => ({ project })).filter(row => (projectFilter === 'all' || Boolean(row.project.archived) === (projectFilter === 'archived')) && row.project.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
     filtered.sort((a, b) => (sort === 'updated' ? String(b.project.updated_at || '').localeCompare(String(a.project.updated_at || '')) : 0) || a.project.name.localeCompare(b.project.name, 'zh-CN'));
     const noMatch = Boolean(query);
     const unavailable = !runtimeAvailable || projects.some(project => !project.archived) && !projects.some(available);
-    const unavailableMessage = !runtimeAvailable ? '项目运行组件未连接，暂时只能查看项目总览' : projects.every(project => project.archived) ? '项目均已归档' : '当前项目目录不可用';
-    const heading = `<div class="ce-heading ce-overview-heading"><h1 tabindex="-1">项目总览</h1>${runtimeAvailable ? '<button type="button" class="ce-button ce-primary" data-action="add-project">打开项目</button>' : ''}</div>`;
-    if (!projects.length) return heading + '<section class="ce-empty ce-projects-empty"><h2>还没有项目</h2></section>';
-    return `${heading}${unavailable ? `<section class="ce-setup-notice" role="status"><span>${unavailableMessage}</span></section>` : ''}<div class="ce-toolbar ce-overview-toolbar"><label class="ce-search">${icon('search')}<input id="studio-project-search" type="search" aria-label="搜索项目名称" placeholder="按名称查找项目" value="${escape(query)}"></label><div class="ce-segment" aria-label="项目筛选"><button type="button" data-action="active-projects" aria-pressed="${projectFilter === 'active'}">未归档</button><button type="button" data-action="all-projects" aria-pressed="${projectFilter === 'all'}">全部</button><button type="button" data-action="archived-projects" aria-pressed="${projectFilter === 'archived'}">已归档</button></div><label class="ce-project-sort-control" title="项目排序：${sort === 'name' ? '项目名称' : '最近更新'}"><select id="studio-project-sort" aria-label="项目排序"><option value="updated"${sort === 'updated' ? ' selected' : ''}>最近更新</option><option value="name"${sort === 'name' ? ' selected' : ''}>项目名称</option></select></label><div class="ce-segment" aria-label="项目视图"><button type="button" data-action="view-cards" aria-label="卡片视图" title="卡片视图" aria-pressed="${viewMode === 'cards'}">${icon('cards')}</button><button type="button" data-action="view-list" aria-label="列表视图" title="列表视图" aria-pressed="${viewMode === 'list'}">${icon('list')}</button></div></div><p class="ce-overview-count" role="status">${filtered.length} 个项目</p><div class="ce-overview-list" data-view="${viewMode}">${filtered.map(row => projectCard(row, { developmentUrl, writable })).join('') || `<div class="ce-empty">${noMatch ? '没有匹配的项目。<button type="button" class="ce-button" data-action="clear-project-filters">清除筛选</button>' : projectFilter === 'active' ? '暂无未归档项目' : '暂无归档项目'}</div>`}</div>`;
+    const unavailableMessage = !runtimeAvailable ? '项目运行组件未连接，暂时只能查看项目总览' : '当前项目目录不可用';
+    const openProject = runtimeAvailable ? '<button type="button" class="ce-button ce-primary" data-action="add-project">进入工作台</button>' : '';
+    const heading = '<div class="ce-heading ce-overview-heading"><h1 tabindex="-1">项目总览</h1>';
+    if (!projects.length) return heading + '</div><section class="ce-empty ce-projects-empty">' + icon('folder') + '<h2>还没有项目</h2>' + (openProject || '<p>当前服务仅支持查看项目。</p>') + '</section>';
+    const filterNames = { active: '未归档', all: '全部', archived: '已归档' };
+    const option = (action, selected, label, artwork = '') => `<button type="button" data-action="${action}" aria-pressed="${selected}"${artwork ? ` aria-label="${label}" title="${label}"` : ''}>${artwork || label}</button>`;
+    const search = `<label class="ce-search">${icon('search')}<input id="studio-project-search" type="search" aria-label="搜索项目名称" placeholder="搜索项目" value="${escape(query)}"></label>`;
+    const filter = Object.entries(filterNames).map(([key, label]) => option(key + '-projects', projectFilter === key, label)).join('');
+    const displayButton = `<button type="button" class="ce-button ce-display-toggle" data-action="project-options" aria-expanded="${optionsOpen}" aria-controls="studio-display-options">${icon('sort')}<span>显示选项</span></button>`;
+    const displayOptions = `<div id="studio-display-options" class="ce-display-options"${optionsOpen ? '' : ' hidden'}>
+      <div class="ce-segment" role="group" aria-label="项目筛选">${filter}</div>
+      <label class="ce-project-sort-control"><select id="studio-project-sort" aria-label="项目排序"><option value="updated"${sort === 'updated' ? ' selected' : ''}>最近更新</option><option value="name"${sort === 'name' ? ' selected' : ''}>项目名称</option></select></label>
+      <div class="ce-segment" role="group" aria-label="项目视图">${option('view-cards', viewMode === 'cards', '卡片视图', icon('cards'))}${option('view-list', viewMode === 'list', '列表视图', icon('list'))}</div>
+    </div>`;
+    const count = `<p class="ce-overview-count" role="status">${filtered.length} 个项目${projectFilter === 'active' ? '' : ' · ' + filterNames[projectFilter]}</p>`;
+    const archivedOnly = projectFilter === 'active' && projects.every(project => project.archived);
+    let empty = '暂无归档项目';
+    if (noMatch) empty = '没有匹配的项目。<button type="button" class="ce-button" data-action="clear-project-filters">清除筛选</button>';
+    else if (archivedOnly) empty = '项目均已归档 <button type="button" class="ce-button" data-action="show-archived">查看已归档</button>';
+    const cards = filtered.map(row => projectCard(row, { developmentUrl })).join('');
+    return `${heading}${openProject}</div>${unavailable ? `<section class="ce-setup-notice" role="status"><span>${unavailableMessage}</span></section>` : ''}
+      <div class="ce-toolbar ce-overview-toolbar">${search}${displayButton}${displayOptions}</div>${count}
+      <div class="ce-overview-list" data-view="${viewMode}">${cards || `<div class="ce-empty">${empty}</div>`}</div>`;
   }
   function renderSettingsLanding({ section, integrated }) {
     const title = labels[section] || labels.development;

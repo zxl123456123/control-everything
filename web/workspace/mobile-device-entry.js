@@ -10,7 +10,6 @@ window.StudioMobileEntry = {
     };
     const page = make('section', '', 'ce-mobile-entry');
     const account = make('div', '', 'ce-mobile-account');
-    page.append(account);
     const connection = make('section', '', 'ce-mobile-entry-card');
     const label = make('label', '账号网页地址');
     const input = make('input');
@@ -22,17 +21,16 @@ window.StudioMobileEntry = {
     const feedback = make('p', '', 'ce-mobile-entry-feedback');
     feedback.setAttribute('role', 'status');
     feedback.setAttribute('aria-live', 'polite');
-    const open = make('a', '网页登录 / 注册', 'ce-button');
+    const open = make('a', '打开账号网页', 'ce-button');
     open.target = '_blank'; open.rel = 'noopener noreferrer';
     const actions = make('div', '', 'ce-mobile-entry-actions'); actions.append(copy, open);
     connection.append(label, actions, feedback);
-    const back = make('a', returnHash === '#home' ? '返回项目总览' : returnHash === '#workbench' ? '返回工作台' : '返回原项目', 'ce-button');
+    const back = make('a', returnHash === '#home' ? '返回项目总览' : returnHash === '#workbench' ? '返回工作台' : '返回原项目', 'ce-account-back');
     back.href = returnHash;
     const guide = make('details', '', 'ce-mobile-guide');
     guide.hidden = true;
     guide.append(make('summary', '手机访问'), connection);
-    const footer = make('div', '', 'ce-mobile-entry-footer');
-    footer.append(guide, back); page.append(footer);
+    page.append(back, account, guide);
     container.replaceChildren(page);
     const remote = Boolean(window.CERemoteContext?.context);
     const setPortal = value => {

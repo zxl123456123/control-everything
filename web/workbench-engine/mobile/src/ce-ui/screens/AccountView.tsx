@@ -5,7 +5,6 @@ import type { AccountSnapshot } from '../../platform-account/controller'
 import { Avatar } from '../components/Avatar'
 import { Banner } from '../components/Banner'
 import { Button } from '../components/Button'
-import { Card } from '../components/Card'
 import { CeText } from '../components/CeText'
 import { Expandable, Note } from '../components/Expandable'
 import { MockBadge } from '../components/MockBadge'
@@ -68,9 +67,9 @@ export function AccountView(props: AccountViewProps) {
         />
       ) : null}
 
-      <Animated.View entering={motion ? FadeInDown.duration(280) : undefined}>
-        <Card style={{ alignItems: 'center', gap: ceSpace.md, paddingVertical: ceSpace.xxl }}>
-          <Avatar name={name} seed={seed} size={72} />
+      <Animated.View entering={motion ? FadeInDown.duration(180) : undefined}>
+        <View style={{ alignItems: 'center', gap: ceSpace.sm, paddingVertical: ceSpace.lg }}>
+          <Avatar name={name} seed={seed} size={56} />
           <View style={{ alignItems: 'center', gap: ceSpace.xs }}>
             <CeText variant="title" numberOfLines={1} testID="ce-account-name">
               {name ?? '未命名账号'}
@@ -113,10 +112,10 @@ export function AccountView(props: AccountViewProps) {
             </CeText>
           ) : null}
           <MockBadge kind={hubKind} align="center" />
-        </Card>
+        </View>
       </Animated.View>
 
-      <View style={{ gap: ceSpace.md }}>
+      <View>
         <NavRow
           testID="ce-nav-computers"
           icon={<Monitor size={22} color={c.accentText} />}

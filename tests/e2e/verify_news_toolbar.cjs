@@ -87,6 +87,35 @@ const jobs = {
     const {context, page} = await open(width, 800);
     const fit = await fits(page);
     check(`the toolbar neither clips nor scrolls sideways at ${width}px`, fit.bar && fit.page && fit.label);
+    if (width === 390) {
+      const filter = page.locator('#news-filter-toggle');
+      check('the source controls start collapsed', await filter.getAttribute('aria-expanded') === 'false' && !await page.locator('#news-filters').isVisible());
+      check('the first title appears in the upper part of the narrow viewport', (await page.locator('.title-row:not([hidden]) .title-row-title').first().boundingBox()).y < 280);
+      const defaultsFit = await page.locator('#stream').evaluate(stream => {
+        const bounds = stream.getBoundingClientRect();
+        return [...stream.querySelectorAll('[role=tab]')].every(tab => {
+          const rect = tab.getBoundingClientRect(), name = tab.querySelector('.tab-name');
+          return rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1 && name.scrollWidth <= name.clientWidth + 1;
+        });
+      });
+      check('both default section names are fully visible on first paint at 390px', defaultsFit);
+      await page.locator('#stream [data-value=ai]').focus();
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => {
+        const tab = document.querySelector('#stream [data-value=hn]'), box = document.getElementById('stream').getBoundingClientRect(), selected = tab.getBoundingClientRect();
+        return tab.getAttribute('aria-selected') === 'true' && selected.right <= box.right + 1;
+      });
+      await page.keyboard.press('Home');
+      await filter.click();
+      const targets = await page.locator('#section-management-slot button, #refresh').evaluateAll(nodes => nodes.length === 3 && nodes.every(node => {
+        const rect = node.getBoundingClientRect(); return rect.width >= 44 && rect.height >= 44;
+      }));
+      check('the disclosure gives section management labelled controls with full touch targets', targets && await page.locator('#section-add span').isVisible() && await page.locator('#section-edit span').isVisible());
+      check('the filter disclosure exposes both defaults and source settings', await page.locator('#source-filter').isVisible() && await page.locator('#group-filter').isVisible() && await page.locator('#source-settings').isVisible());
+      await page.locator('#source-settings').focus();
+      await page.keyboard.press('Escape');
+      check('Escape closes filters and restores keyboard focus', await filter.getAttribute('aria-expanded') === 'false' && await filter.evaluate(node => document.activeElement === node));
+    }
     await page.evaluate(() => window.NewsReader.setPetEnabled(true));
     const withPet = await fits(page);
     check(`and still fits with the pet on at ${width}px`, withPet.bar && withPet.page && withPet.label);

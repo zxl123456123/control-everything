@@ -46,9 +46,10 @@ async function fixture(t, rows = []) {
   return { w, host, state, reads, writes, open, el, click, change, submit, deactivate() { w.CERemoteContext.active = false; for (const fn of [...inactive]) fn(); } };
 }
 
-test('legacy page keeps only the compatibility link and Studio has no retired access row', () => {
+test('management settings link to the available tools view without duplicating access forms', () => {
   assert.doesNotMatch(html, /id="agent-form"|id="agent-kind"|id="agent-adapter"|旧执行配置/);
-  assert.equal((html.match(/href="\/studio#settings\/sources">外部程序接入/g) || []).length, 1);
+  assert.match(html, /href="\/workspace-admin#agents">工具与接入/);
+  assert.match(html, /id="agents-view"/);
   const shell = fs.readFileSync(path.join(root, 'web/workspace/studio-shell.js'), 'utf8');
   assert.doesNotMatch(shell, /data-action="external-access"/);
   assert.doesNotMatch(shell, /id="agent-form"|agent-command|agent-permission/);

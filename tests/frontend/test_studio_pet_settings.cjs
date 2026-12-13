@@ -100,14 +100,21 @@ test('size and dock are segmented radios that store their value and move the thu
 });
 
 test('follows changes made elsewhere, such as the wheel hiding the pet', () => {
-  const {window, toggle, quiet, cards, storage, listeners} = setup();
+  const {window, container, toggle, quiet, cards, storage, listeners} = setup();
+  const behavior = container.all(node => node.className === 'ce-pet-section')[1];
+  const currentPet = container.find(node => node.className === 'ce-current-pet');
+  assert.equal(behavior.hidden, true);
   storage.set('news-reader-pet', 'tabbycat'); storage.set('news-reader-pet-enabled', 'true'); storage.set('news-reader-pet-quiet', 'true');
   listeners.forEach(fn => fn({key: 'news-reader-pet-enabled'}));
   assert.equal(checked(toggle), 'true');
   assert.equal(checked(quiet), 'true');
   assert.equal(cards()[2].checked, true);
+  assert.equal(behavior.hidden, false);
+  assert.equal(currentPet.textContent, '狸花猫');
   window.NewsPetPrefs.setEnabled(false);
   assert.equal(checked(toggle), 'false');
+  assert.equal(behavior.hidden, true);
+  assert.equal(currentPet.textContent, '狸花猫');
 });
 
 test('the page keeps its helper text in tooltips', () => {

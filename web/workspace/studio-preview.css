@@ -6,8 +6,8 @@
 #ce-studio .ce-mobile-entry>p,#ce-studio .ce-mobile-entry-note{color:var(--ce-sub)}
 #ce-studio .ce-mobile-entry-card{display:grid;gap:14px;padding:20px;border:1px solid var(--ce-faint);border-radius:10px;background:var(--ce-panel);min-width:0}
 #ce-studio .ce-mobile-entry-card h2{font-size:18px}
-#ce-studio .ce-mobile-entry label{display:grid;gap:8px;min-width:0}
-#ce-studio .ce-mobile-entry input{width:100%;min-width:0;min-height:44px;padding:9px 12px;border:1px solid var(--ce-line);border-radius:8px;background:var(--ce-bg)}
+#ce-studio .ce-mobile-entry-card label{display:grid;gap:8px;min-width:0}
+#ce-studio .ce-mobile-entry-card input{width:100%;min-width:0;min-height:44px;padding:9px 12px;border:1px solid var(--ce-line);border-radius:8px;background:var(--ce-bg)}
 #ce-studio .ce-mobile-entry .ce-button{justify-self:start;display:inline-flex;align-items:center;text-decoration:none}
 #ce-studio .ce-mobile-entry-feedback{font-size:14px;min-height:21px}
 #ce-studio .ce-mobile-entry ol{margin:0;padding-left:24px;display:grid;gap:10px}
@@ -64,33 +64,35 @@
 #ce-studio .ce-pet-section+.ce-pet-section,#ce-studio .ce-pet-section+.ce-pet-status{margin-top:24px}
 #ce-studio .ce-pet-title{margin:0 0 10px;font-size:14px;font-weight:500;line-height:24px;color:var(--ce-sub)}
 #ce-studio .ce-pet-settings input[type=radio]{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
-#ce-studio .ce-press{transition:transform .55s var(--spring),background-color .2s,border-color .2s,box-shadow .25s}
-#ce-studio .ce-press:active{transform:scale(.95);transition-duration:.08s,.2s,.2s,.25s}
-#ce-studio .ce-switch{position:relative;flex:none;width:52px;height:32px;min-height:32px;padding:0;border:0;border-radius:16px;background:var(--ce-faint);cursor:pointer;transition:background-color .3s var(--glide)}
-#ce-studio .ce-switch-thumb{position:absolute;top:3px;left:3px;width:26px;height:26px;border-radius:13px;background:#fff;box-shadow:0 1px 3px #0003,0 3px 8px #0002;transition:transform .5s var(--spring),width .28s var(--glide)}
-#ce-studio .ce-switch:active .ce-switch-thumb{width:32px}
+#ce-studio .ce-press{transition:transform .18s var(--glide),background-color .2s,border-color .2s,box-shadow .25s}
+#ce-studio .ce-press:active{transform:translateY(1px);transition-duration:.08s,.2s,.2s,.25s}
+#ce-studio .ce-switch{position:relative;flex:none;width:44px;height:26px;min-height:26px;padding:0;border:0;border-radius:13px;background:var(--ce-faint);cursor:pointer;transition:background-color .18s var(--glide)}
+#ce-studio .ce-switch-thumb{position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px #0003,0 3px 8px #0002;transition:transform .2s var(--glide),width .16s var(--glide)}
 #ce-studio .ce-switch[aria-checked="true"]{background:var(--ce-green)}
-#ce-studio .ce-switch[aria-checked="true"] .ce-switch-thumb{transform:translateX(20px)}
-#ce-studio .ce-switch[aria-checked="true"]:active .ce-switch-thumb{transform:translateX(14px)}
+#ce-studio .ce-switch[aria-checked="true"] .ce-switch-thumb{transform:translateX(18px)}
+@media(prefers-reduced-motion:no-preference){
+  #ce-studio .ce-switch:active .ce-switch-thumb{width:23px}
+  #ce-studio .ce-switch[aria-checked="true"]:active .ce-switch-thumb{transform:translateX(15px)}
+}
 #ce-studio .ce-switch:hover:not([aria-checked="true"]){background:var(--ce-input-border)}
-#ce-studio .ce-pet-settings .ce-switch:focus-visible,#ce-studio .ce-pet-card:has(input:focus-visible),#ce-studio .ce-seg-option:has(input:focus-visible){outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio .ce-pet-settings .ce-switch:focus-visible,#ce-studio .ce-pet-card:has(input:focus-visible),#ce-studio .ce-seg-option:has(input:focus-visible){outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio .ce-pet-picker{padding:4px 20px 20px}
 #ce-studio .ce-pet-cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-#ce-studio .ce-pet-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 10px 14px;border:1.5px solid var(--ce-line);border-radius:18px;background:var(--ce-panel);cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent}
-#ce-studio .ce-pet-card:hover{transform:translateY(-3px);border-color:var(--ce-ring);box-shadow:0 10px 24px var(--ce-shadow-deep)}
-#ce-studio .ce-pet-card:active{transform:scale(.95)}
-#ce-studio .ce-pet-card:has(input:checked){border-color:var(--ce-primary);box-shadow:0 0 0 1px var(--ce-primary)}
-#ce-studio .ce-pet-art{display:grid;place-items:center;width:100%;aspect-ratio:1.25;max-height:112px;border-radius:12px;background:light-dark(#eef2f7,#d6dde8);color:#0f172a;overflow:hidden}
+#ce-studio .ce-pet-card{position:relative;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 10px 14px;border:1px solid var(--ce-line);border-radius:12px;background:var(--ce-panel);cursor:pointer;text-align:center;-webkit-tap-highlight-color:transparent}
+#ce-studio .ce-pet-card:hover{background:var(--ce-hover);border-color:var(--ce-ring)}
+#ce-studio .ce-pet-card:active{transform:translateY(1px)}
+#ce-studio .ce-pet-card:has(input:checked){border-color:var(--ce-primary);background:var(--ce-soft)}
+#ce-studio .ce-pet-art{display:grid;place-items:center;width:100%;aspect-ratio:1.25;max-height:112px;border-radius:12px;background:light-dark(#eff1f4,#41414c);color:light-dark(#252934,#e7e5ee);overflow:hidden}
 #ce-studio .ce-pet-portrait{width:72px;height:72px;transform-origin:50% 90%}
-#ce-studio .ce-pet-card:hover .ce-pet-portrait,#ce-studio .ce-pet-card:has(input:checked) .ce-pet-portrait{animation:ce-pet-hop .7s var(--spring)}
+#ce-studio .ce-pet-card:active .ce-pet-portrait{animation:ce-pet-hop .2s var(--glide)}
 #ce-studio .ce-pet-meta{display:grid;gap:2px;min-width:0}
 #ce-studio .ce-pet-name{font-size:15px;font-weight:500;line-height:22px}
 #ce-studio .ce-pet-blurb{font-size:13px;line-height:18px;color:var(--ce-sub)}
-#ce-studio .ce-pet-tick{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ce-primary);color:var(--ce-on-primary);opacity:0;transform:scale(.3);transition:transform .5s var(--spring),opacity .2s}
+#ce-studio .ce-pet-tick{position:absolute;top:8px;right:8px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ce-primary);color:var(--ce-on-primary);opacity:0;transform:scale(.3);transition:transform .2s var(--glide),opacity .16s}
 #ce-studio .ce-pet-card:has(input:checked) .ce-pet-tick{opacity:1;transform:none}
-@keyframes ce-pet-hop{0%{transform:translateY(0) scale(1,1)}30%{transform:translateY(-9px) scale(.94,1.08)}60%{transform:translateY(0) scale(1.08,.92)}100%{transform:translateY(0) scale(1,1)}}
+@keyframes ce-pet-hop{0%{transform:translateY(0) scale(1,1)}50%{transform:translateY(-2px)}100%{transform:translateY(0) scale(1,1)}}
 #ce-studio .ce-seg{position:relative;display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;flex:none;padding:3px;border-radius:12px;background:var(--ce-soft)}
-#ce-studio .ce-seg-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:9px;background:var(--ce-panel);box-shadow:0 1px 2px #0002,0 2px 8px var(--ce-shadow-deep);transition:transform .5s var(--spring)}
+#ce-studio .ce-seg-thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:9px;background:var(--ce-panel);box-shadow:0 1px 3px var(--ce-shadow);transition:transform .2s var(--glide)}
 #ce-studio .ce-seg[data-index="1"] .ce-seg-thumb{transform:translateX(100%)}
 #ce-studio .ce-seg[data-index="2"] .ce-seg-thumb{transform:translateX(200%)}
 #ce-studio .ce-seg-option{position:relative;z-index:1;display:grid;place-items:center;min-width:56px;min-height:34px;padding:0 12px;border-radius:9px;color:var(--ce-sub);font-size:14px;cursor:pointer}
@@ -493,7 +495,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-overview-actions .ce-button{font-size:12px;min-height:32px;padding:6px 11px;white-space:nowrap;box-shadow:none}
 #ce-studio .ce-development-shortcut{color:var(--ce-blue);border-color:var(--ce-line)}
 #ce-studio .ce-overview-list .ce-empty{display:grid;justify-items:center;gap:14px;padding:40px 20px;border:1px dashed var(--ce-line);border-radius:10px}
-#ce-studio .ce-overview-list :is(a,button):focus-visible,#ce-studio .ce-overview-toolbar :is(button,input,select):focus-visible{outline:2px solid var(--ce-ring);outline-offset:3px;border-radius:5px}
+#ce-studio .ce-overview-list :is(a,button):focus-visible,#ce-studio .ce-overview-toolbar :is(button,input,select):focus-visible{outline:2px solid var(--ce-ring);outline-offset:-2px;border-radius:5px}
 #ce-studio .ce-project-state,#ce-studio .ce-project-archived{padding:3px 8px;border-radius:5px;background:var(--ce-soft);color:var(--ce-sub);font-size:12px}
 #ce-studio .ce-project-state[data-state="blocked"]{color:var(--ce-red);background:var(--ce-red-bg)}
 #ce-studio .ce-project-state[data-state="review"]{color:var(--ce-amber);background:var(--ce-amber-bg)}
@@ -506,13 +508,13 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-scope-note a{margin-left:10px;color:var(--ce-primary)}
 
 /* Compact project surfaces share the same restrained form controls. */
-#ce-studio[data-unified="true"] :is(.ce-button) {border-radius:7px;box-shadow:0 1px 2px var(--ce-shadow);transition:background-color 150ms,border-color 150ms,box-shadow 150ms,transform 180ms cubic-bezier(.2,.8,.3,1.25)}
+#ce-studio[data-unified="true"] :is(.ce-button) {border-radius:7px;box-shadow:0 1px 2px var(--ce-shadow);transition:background-color 150ms,border-color 150ms,box-shadow 150ms,transform 180ms cubic-bezier(.2,.8,.2,1)}
 #ce-studio[data-unified="true"] :is(.ce-button):hover {background:var(--ce-hover)}
 #ce-studio[data-unified="true"] :is(.ce-button.ce-primary):hover {background:color-mix(in srgb,var(--ce-primary) 90%,var(--ce-bg));box-shadow:0 1px 2px var(--ce-shadow)}
 #ce-studio[data-unified="true"] :is(.ce-button):active {box-shadow:inset 0 1px 3px var(--ce-shadow-deep)}
 #ce-studio[data-unified="true"] :is(.ce-segment,.ce-search) {border-radius:8px}
 #ce-studio[data-unified="true"] .ce-segment button {border-radius:8px}
-#ce-studio[data-unified="true"] :is(.ce-button,.ce-segment button):focus-visible {outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio[data-unified="true"] :is(.ce-button,.ce-segment button):focus-visible {outline:2px solid var(--ce-ring);outline-offset:-2px}
 @media(prefers-reduced-motion:reduce) {
   #ce-studio[data-unified="true"] :is(.ce-button) {transition:none}
 }
@@ -567,17 +569,15 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio :is(h2,h3,h4){font-weight:600;letter-spacing:normal}
 #ce-studio :is(button,input,textarea,select){letter-spacing:normal}
 #ce-studio :is(label,.ce-button,.ce-iconbtn){font-weight:500}
-#ce-studio :is(.ce-mobile-entry input,.ce-creator-address input,.ce-project-settings input[name="name"],.ce-field textarea,.ce-field select,.ce-overview-toolbar select){border-color:var(--ce-input-border);border-radius:8px}
+#ce-studio :is(.ce-mobile-entry-card input,.ce-creator-address input,.ce-project-settings input[name="name"],.ce-field textarea,.ce-field select,.ce-overview-toolbar select){border-color:var(--ce-input-border);border-radius:8px}
 #ce-studio .ce-search{border-color:var(--ce-input-border)}
-#ce-studio[data-unified="true"] :is(a,button,input,textarea,select,summary):focus-visible,
-#ce-studio :is(a,button,input,textarea,select,summary):focus-visible{outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio :is(.ce-topbar,.ce-rail,.ce-navigation-drawer,.ce-overview-toolbar,.ce-pet-settings) :focus-visible{outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio :is(input,textarea,select)[aria-invalid="true"]{border-color:var(--ce-red)}
 @media(pointer:coarse){
  #ce-studio :is(.ce-button,.ce-iconbtn){min-width:44px;min-height:44px}
 }
 @media(forced-colors:active){
- #ce-studio[data-unified="true"] :is(a,button,input,textarea,select,summary):focus-visible,
- #ce-studio :is(a,button,input,textarea,select,summary):focus-visible{outline-color:Highlight}
+ #ce-studio :is(.ce-topbar,.ce-rail,.ce-navigation-drawer,.ce-overview-toolbar,.ce-pet-settings) :focus-visible{outline-color:Highlight}
  #ce-studio :is(input,textarea,select){border-color:ButtonText}
 }
 
@@ -601,13 +601,13 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-overview-toolbar{justify-content:flex-start;flex-wrap:wrap;gap:12px;margin:0 0 16px}
 #ce-studio .ce-overview-toolbar .ce-search{display:flex;gap:8px;flex:0 1 224px;min-width:160px;width:224px;max-width:100%;margin-right:auto;border:1px solid var(--ce-input-border);padding:0 10px;background:var(--ce-bg);border-radius:7px;box-shadow:0 1px 2px var(--ce-shadow);min-height:36px;color:var(--ce-sub);transition:background 140ms,border-color 140ms,box-shadow 140ms}
 #ce-studio .ce-overview-toolbar .ce-search:hover,#ce-studio .ce-overview-toolbar .ce-search:focus-within{background:var(--ce-hover)}
-#ce-studio .ce-overview-toolbar .ce-search:has(input:focus-visible){outline:2px solid var(--ce-ring);outline-offset:2px}
+#ce-studio .ce-overview-toolbar .ce-search:focus-within{border-color:var(--ce-ring);outline:0;box-shadow:none}
 #ce-studio .ce-overview-toolbar .ce-search input{appearance:none;width:100%;height:100%;min-height:0;padding:6px 0;border:0;border-radius:0;background:transparent;font-size:15px;line-height:24px;box-shadow:none}
 #ce-studio .ce-overview-toolbar .ce-search input:focus-visible{outline:none;box-shadow:none}
 #ce-studio .ce-overview-toolbar select{height:36px;padding:6px 10px;border:1px solid var(--ce-input-border);border-radius:7px;background:var(--ce-bg)}
 #ce-studio .ce-project-sort-control{position:relative;display:flex;align-items:center;min-height:36px;border:0;border-radius:10px;background:transparent;flex:none}
 #ce-studio .ce-project-sort-control:hover{background:var(--ce-hover)}
-#ce-studio .ce-project-sort-control:focus-within{outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio .ce-project-sort-control:focus-within{outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio .ce-overview-toolbar .ce-project-sort-control select{position:static;width:auto;min-width:116px;height:36px;padding:6px 10px;opacity:1;cursor:pointer;border:0;background:transparent;color:var(--ce-sub)}
 #ce-studio .ce-overview-toolbar .ce-segment{border:0;background:transparent;border-radius:10px;padding:3px;gap:2px;margin-right:0}
 #ce-studio .ce-overview-toolbar .ce-segment button{display:inline-flex;align-items:center;justify-content:center;min-height:32px;min-width:32px;padding:5px 12px;font-size:14px;line-height:22px;border-radius:5px}
@@ -616,12 +616,13 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-overview-count{margin:0 0 16px;color:var(--ce-sub);font-size:14px;line-height:22px}
 #ce-studio .ce-overview-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 #ce-studio .ce-overview-card{position:relative;display:flex;flex-direction:column;justify-content:center;min-height:80px;padding:18px 20px;border:1px solid color-mix(in srgb,var(--ce-line) 60%,transparent);border-radius:14px;background:light-dark(#776b5310,#e8dcc408);box-shadow:none;transition:border-color 180ms,background-color 180ms}
-#ce-studio .ce-overview-card:hover,#ce-studio .ce-overview-card:focus-within{border-color:var(--ce-ring);background:var(--ce-hover)}
+#ce-studio .ce-overview-card:hover,#ce-studio .ce-overview-card:has(.ce-project-title-link:focus-visible){border-color:var(--ce-ring);background:var(--ce-hover)}
 #ce-studio .ce-overview-title{display:flex;align-items:center;gap:12px;min-width:0}
 #ce-studio .ce-overview-title h2{min-width:0;overflow-wrap:anywhere;font-size:16px;line-height:24px;font-weight:500;letter-spacing:normal}
 #ce-studio .ce-project-title-link{display:inline-block;color:var(--ce-text);text-decoration:none;padding:0}
 #ce-studio .ce-project-title-link::after{content:"";position:absolute;inset:0;border-radius:inherit}
-#ce-studio .ce-overview-card:has(.ce-project-title-link:focus-visible){outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio .ce-overview-list .ce-project-title-link:focus-visible{outline:0;box-shadow:none}
+#ce-studio .ce-overview-card:has(.ce-project-title-link:focus-visible){outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio .ce-overview-title>[data-project-menu]{position:relative;z-index:1;margin-left:auto;flex:none}
 #ce-studio .ce-card-arrow{margin-left:auto;display:flex;color:var(--ce-sub);opacity:.65;transition:opacity 180ms;pointer-events:none}
 #ce-studio .ce-card-arrow+[data-project-menu]{margin-left:0}
@@ -691,7 +692,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 
 @media(pointer:coarse){#ce-studio .ce-overview-toolbar .ce-search{height:44px;min-height:44px}}
 @media(pointer:coarse){#ce-studio #onboarding-dialog :is(button,input:not([type=checkbox]),select){min-height:44px;min-width:44px}}
-@media(forced-colors:active){#ce-studio .ce-overview-toolbar .ce-search:has(input:focus-visible){outline-color:Highlight}}
+@media(forced-colors:active){#ce-studio .ce-overview-toolbar .ce-search:focus-within{border-color:Highlight}}
 @media(pointer:coarse){#ce-studio .ce-project-sort-control{min-height:44px}}
 
 /* Keep navigation and the reader mounted when changing the available content width. */
@@ -705,7 +706,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-iconbtn[aria-busy=true] svg{animation:ce-refresh-spin 1s linear infinite}
 @keyframes ce-refresh-spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:reduce){#ce-studio .ce-iconbtn[aria-busy=true] svg{animation:none}}
-@media(min-width:1024px){
+@media(min-width:761px){
  #ce-studio[data-rail-collapsed=true] .ce-shell{grid-template-columns:64px minmax(0,1fr)}
  #ce-studio[data-rail-collapsed=true] .ce-rail{padding:24px 8px;gap:20px}
  #ce-studio[data-rail-collapsed=true] .ce-rail .ce-nav{font-size:0;gap:0;justify-content:center;padding:10px;min-height:40px}
@@ -714,7 +715,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
  #ce-studio[data-rail-collapsed=true] .ce-brand{justify-content:center}
  #ce-studio[data-rail-collapsed=true] .ce-creator-link svg:last-child{display:none}
 }
-@media(max-width:1023px){#ce-studio .ce-rail-toggle{display:none}}
+@media(max-width:760px){#ce-studio .ce-rail-toggle{display:none}}
 
 
 #ce-studio[data-rail-collapsed=true] .ce-rail .ce-brand{display:none}
@@ -737,7 +738,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-rail,#ce-studio .ce-topbar{background:transparent}
 #ce-studio .ce-topbar{min-height:52px;padding-block:8px}
 #ce-studio .ce-main{padding:28px;max-width:1190px}
-#ce-studio .ce-overview-heading h1{font-size:25px;font-weight:550}
+#ce-studio .ce-overview-heading h1{font-size:25px;font-weight:600}
 #ce-studio .ce-overview-toolbar .ce-search{border-color:var(--ce-line);border-radius:12px;box-shadow:none}
 #ce-studio .ce-overview-toolbar .ce-segment button{border-radius:8px}
 #ce-studio .ce-overview-list[data-view=cards]:has(>.ce-overview-card:only-child){grid-template-columns:minmax(0,36rem)}
@@ -752,19 +753,19 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 #ce-studio .ce-topbar .ce-crumbs>span{color:var(--ce-text)}
 #ce-studio .ce-topbar .ce-crumbs>a:hover{color:var(--ce-text)}
 #ce-studio[data-unified=true] :is(.ce-button:not(.ce-plain),.ce-search){background:var(--ce-workbench-control);box-shadow:none}
-#ce-studio[data-unified=true] .ce-button.ce-primary{background:var(--ce-soft);border-color:var(--ce-line);color:var(--ce-text)}
-#ce-studio[data-unified=true] .ce-button.ce-primary:hover{background:var(--ce-hover)}
+#ce-studio[data-unified=true] .ce-button.ce-primary{background:var(--ce-primary);border-color:var(--ce-primary);color:var(--ce-on-primary)}
+#ce-studio[data-unified=true] .ce-button.ce-primary:hover{background:color-mix(in srgb,var(--ce-primary) 90%,var(--ce-bg))}
 #ce-studio[data-unified=true] :is(.ce-button:not(.ce-primary),.ce-iconbtn,.ce-project-sort-control):hover{background:var(--ce-hover)}
 #ce-studio[data-unified=true] .ce-nav.is-current,#ce-studio[data-unified=true] .ce-segment button[aria-pressed=true]{background:var(--ce-soft);box-shadow:inset 0 0 0 1px var(--ce-line)}
 #ce-studio[data-unified=true] .ce-nav{color:var(--ce-sub)}
 #ce-studio[data-unified=true] .ce-nav.is-current{color:var(--ce-text)}
-#ce-studio[data-unified=true] :is(input,textarea,select):not([type=checkbox]):focus-visible{outline:2px solid var(--ce-ring);outline-offset:2px}
+#ce-studio .ce-project-settings :is(input,textarea,select):focus-visible{border-color:var(--ce-ring);outline:0;box-shadow:none}
 #ce-studio[data-unified=true] :is(.ce-project-menu,.ce-access-menu-items,.ce-navigation-drawer,.ce-project-settings,#onboarding-dialog){background:var(--ce-panel)}
 
 /* Pressed feedback is shared by existing controls, never by static cards. */
-#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,.ce-project-sort-control,[role=menuitem],.ce-mobile-guide>summary),#ce-studio #onboarding-dialog button{transition:background-color 150ms,color 150ms,border-color 150ms,box-shadow 150ms,transform 180ms cubic-bezier(.2,.8,.3,1.25)}
-#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,.ce-project-sort-control,[role=menuitem],.ce-mobile-guide>summary):not(:disabled):not([aria-busy=true]):active,#ce-studio #onboarding-dialog button:not(:disabled):not([aria-busy=true]):active{transform:translateY(1px) scale(.97);transition-duration:70ms}
-#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,[role=menuitem],.ce-mobile-guide>summary):focus-visible,#ce-studio #onboarding-dialog button:focus-visible{outline:2px solid var(--ce-ring);outline-offset:3px}
+#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,.ce-project-sort-control,[role=menuitem],.ce-mobile-guide>summary),#ce-studio #onboarding-dialog button{transition:background-color 150ms,color 150ms,border-color 150ms,box-shadow 150ms,transform 180ms cubic-bezier(.2,.8,.2,1)}
+#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,.ce-project-sort-control,[role=menuitem],.ce-mobile-guide>summary):not(:disabled):not([aria-busy=true]):active,#ce-studio #onboarding-dialog button:not(:disabled):not([aria-busy=true]):active{transform:translateY(1px);transition-duration:70ms}
+#ce-studio :is(.ce-button,.ce-iconbtn,.ce-nav,.ce-segment button,[role=menuitem],.ce-mobile-guide>summary):focus-visible,#ce-studio #onboarding-dialog button:focus-visible{outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio :is(.ce-iconbtn,.ce-button)[aria-busy=true],#ce-studio :is(button,.ce-button):disabled{transform:none;cursor:default}
 #ce-studio .ce-nav:hover{color:var(--ce-text)}
 #ce-studio .ce-button.ce-primary:hover{background:color-mix(in srgb,var(--ce-primary) 90%,var(--ce-bg));opacity:1}
@@ -802,7 +803,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 /* Keyboard door to the dial: invisible until it receives focus, then a normal button. */
 #ce-studio .ce-mascot-key{position:fixed;right:16px;bottom:16px;z-index:31;min-height:36px;padding:0 14px;border:1px solid var(--ce-line);border-radius:999px;background:var(--ce-panel);color:var(--ce-text);font:inherit;font-size:13px;cursor:pointer;box-shadow:0 6px 18px rgba(15,23,42,.18)}
 #ce-studio .ce-mascot-key:not(:focus-visible){width:1px;min-height:1px;height:1px;padding:0;border:0;overflow:hidden;opacity:0;pointer-events:none;clip-path:inset(50%)}
-#ce-studio .ce-mascot-key:focus-visible{outline:2px solid var(--ce-text);outline-offset:2px}
+#ce-studio .ce-mascot-key:focus-visible{outline:2px solid var(--ce-text);outline-offset:-2px}
 #ce-studio .ce-mascot-note{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:32;max-width:min(320px,calc(100vw - 32px));padding:9px 14px;border:1px solid var(--ce-line);border-radius:12px;background:var(--ce-panel);color:var(--ce-text);font-size:13px;line-height:20px;box-shadow:0 6px 18px rgba(15,23,42,.18)}
 #ce-studio .ce-mascot-note[hidden]{display:none}
 @media (prefers-reduced-motion:reduce){#ce-studio .ce-mascot-key,#ce-studio .ce-mascot-note{transition:none}#ce-studio .ce-mascot canvas{animation:none}}
@@ -821,7 +822,7 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
 
 /* UI polish: skip link, settings switcher, larger hit areas and a quieter setup strip. */
 #ce-studio .ce-skip{position:fixed;left:16px;top:-64px;z-index:60;min-height:40px;padding:0 16px;border:1px solid var(--ce-line);border-radius:10px;background:var(--ce-panel);color:var(--ce-text);font:inherit;font-size:14px;box-shadow:0 6px 18px rgba(15,23,42,.18);cursor:pointer;transition:top .15s ease}
-#ce-studio .ce-skip:focus-visible{top:16px;outline:2px solid var(--ce-ring);outline-offset:2px}
+#ce-studio .ce-skip:focus-visible{top:16px;outline:2px solid var(--ce-ring);outline-offset:-2px}
 #ce-studio main.ce-content:focus{outline:none}
 #ce-studio .ce-settings-tabs{width:min(800px,calc(100% - 48px));margin:16px auto 0}
 #ce-studio .ce-settings-tabs a{display:inline-flex;align-items:center;min-height:40px;padding:0;color:var(--ce-sub);text-decoration:none;transition:color .15s ease}
@@ -942,4 +943,102 @@ body:has(#ce-studio){margin:0;background:var(--ce-bg,#ffffff)}
  #ce-studio .ce-mem-toolbar .ce-search{flex-basis:100%}
  #ce-studio .ce-members :is(.ce-button,.ce-segment button,.ce-search){min-height:44px}
  #ce-studio .ce-mem-pager{flex-wrap:wrap;justify-content:space-between}
+}
+
+/* The overview uses one quiet toolbar, with secondary choices disclosed in place. */
+#ce-studio .ce-overview-toolbar {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:10px 12px;
+}
+#ce-studio .ce-overview-toolbar .ce-search {
+  order:0;
+  width:min(100%,320px);
+  min-width:0;
+  margin:0;
+  border-radius:8px;
+}
+#ce-studio .ce-display-toggle {display:inline-flex;align-items:center;gap:6px}
+#ce-studio .ce-display-toggle svg {width:16px;height:16px}
+#ce-studio .ce-display-options {
+  grid-column:1/-1;
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  gap:8px 14px;
+  padding-block:4px 12px;
+  border-bottom:1px solid var(--ce-line);
+}
+#ce-studio .ce-display-options[hidden],#ce-studio .ce-pet-section[hidden] {display:none}
+#ce-studio .ce-overview-toolbar .ce-display-options .ce-segment {margin:0;background:var(--ce-soft)}
+#ce-studio .ce-overview-toolbar .ce-display-options button[aria-pressed=true] {background:var(--ce-panel);box-shadow:none;font-weight:600}
+#ce-studio .ce-project-sort-control:focus-within {outline:0}
+#ce-studio .ce-project-sort-control select:focus-visible {outline:2px solid var(--ce-ring);outline-offset:-2px}
+#ce-studio .ce-projects-empty {gap:12px;padding:clamp(36px,8vh,80px) 20px}
+#ce-studio .ce-projects-empty>svg {width:32px;height:32px;color:var(--ce-sub)}
+#ce-studio .ce-projects-empty h2 {font-size:19px}
+#ce-studio .ce-projects-empty .ce-primary {margin-top:6px}
+#ce-studio .ce-overview-list[data-view=cards] .ce-overview-card {min-height:76px;border-radius:12px;padding:16px}
+#ce-studio .ce-overview-list[data-view=list] {gap:0}
+#ce-studio .ce-overview-list[data-view=list] .ce-overview-card {
+  min-height:54px;
+  padding:6px 10px;
+  border:0;
+  border-bottom:1px solid var(--ce-faint);
+  border-radius:0;
+  background:transparent;
+}
+#ce-studio .ce-overview-list[data-view=list] .ce-overview-card:hover,
+#ce-studio .ce-overview-list[data-view=list] .ce-overview-card:has(.ce-project-title-link:focus-visible) {background:var(--ce-hover)}
+#ce-studio .ce-overview-list[data-view=list] .ce-card-arrow {display:none}
+#ce-studio .ce-rail .ce-nav {min-height:42px}
+#ce-studio .ce-rail .ce-nav.is-current,#ce-studio .ce-navigation-drawer .ce-nav.is-current {box-shadow:none;background:var(--ce-soft)}
+
+/* The disclosure keeps the selected pet visible while its thumbnails are folded. */
+#ce-studio .ce-pet-summary {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  min-height:52px;
+  padding:8px 20px;
+  cursor:pointer;
+  font-weight:500;
+  list-style:none;
+}
+#ce-studio .ce-pet-summary::-webkit-details-marker {display:none}
+#ce-studio .ce-current-pet {margin-inline-start:auto;font-size:14px;color:var(--ce-sub)}
+#ce-studio .ce-pet-summary::after {
+  content:"";
+  width:7px;height:7px;
+  margin-right:3px;
+  border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor;
+  transform:rotate(45deg);
+  transition:transform 180ms ease-out;
+}
+#ce-studio .ce-pet-choices[open] .ce-pet-summary::after {transform:rotate(225deg)}
+#ce-studio .ce-pet-summary:hover {background:var(--ce-hover)}
+#ce-studio .ce-pet-settings .ce-settings-group {border:0;background:var(--ce-soft);border-radius:12px}
+#ce-studio .ce-pet-settings .ce-pet-row {background:transparent}
+#ce-studio .ce-pet-choices {border-top:1px solid var(--ce-faint)}
+#ce-studio .ce-pet-settings .ce-switch::after {content:"";position:absolute;inset:-9px 0}
+#ce-studio .ce-pet-settings input[type=radio]:focus-visible {outline:none}
+#ce-studio .ce-pet-settings :is(.ce-pet-card,.ce-seg-option):has(input:focus-visible) {outline:2px solid var(--ce-ring);outline-offset:-2px}
+@media (min-width:761px) and (max-width:1023px) {
+  #ce-studio .ce-topbar .ce-rail-toggle {display:grid}
+}
+@media (max-width:760px) {
+  #ce-studio .ce-overview-toolbar .ce-search {width:100%}
+  #ce-studio .ce-display-toggle {min-height:44px}
+  #ce-studio .ce-overview-toolbar .ce-display-options {gap:8px}
+}
+@media (prefers-reduced-motion:reduce) {
+  #ce-studio .ce-pet-summary::after {transition:none}
+}
+@media (forced-colors:active) {
+  #ce-studio {--ce-ring:Highlight}
+  #ce-studio .ce-rail .ce-nav.is-current,#ce-studio .ce-navigation-drawer .ce-nav.is-current {color:Highlight;text-decoration:underline}
+  #ce-studio .ce-overview-toolbar .ce-display-options button[aria-pressed=true] {color:Highlight;text-decoration:underline}
+  #ce-studio .ce-overview-card:has(.ce-project-title-link:focus-visible) {outline-color:Highlight}
 }

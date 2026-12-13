@@ -28,7 +28,8 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   let state = { workspace: null }, request = 0, query = '', projectFilter = 'active', initialized = false, disposed = false;
   let projectSort = 'updated', refreshMessage = '', loadFailure = '', viewMode = 'cards';
   let studioVisible = true;
-  let railCollapsed = false, newsHost = null, newsWorkspace = null;
+  let railPreference = null, projectOptionsOpen = false, newsHost = null, newsWorkspace = null;
+  const compactRail = () => railPreference ?? (window.innerWidth > 760 && window.innerWidth <= 1023);
   let overviewReturn = null;
   let refreshPromise = null, refreshAgain = false, refreshTimer = null, lastRead = 0;
   const refreshInterval = 15000;
@@ -272,10 +273,16 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   }
   drawer.addEventListener('close', restoreNavigation);
   drawer.addEventListener('click', event => { if (event.target === drawer) closeNavigation(); });
-  const resizeNavigation = () => { closeProjectMenu(); if (window.innerWidth > 1023) closeNavigation(); };
+  const resizeNavigation = () => {
+    closeProjectMenu();
+    if (window.innerWidth > 760) closeNavigation();
+    if (root.dataset.railCollapsed !== String(compactRail())) renderChrome(route());
+  };
   window.addEventListener('resize', resizeNavigation);
   function renderNav(current) { return window.StudioShell.renderNavigation({ current, members: membersAdmin }); }
   function renderChrome(current) {
+    const railCollapsed = compactRail();
+    root.dataset.railCollapsed = String(railCollapsed);
     setHtml($('studio-rail'), renderNav(current));
     const chosen = projects().find(p => p.id === current.id);
     const accountPage = current.view === 'mobile' || current.view === 'settings' && current.tab === 'account';
@@ -284,7 +291,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   }
   function home() {
     return window.StudioShell.renderOverview({ projects: projects(), query, projectFilter,
-      writable: client.canWrite(), sort: projectSort, viewMode, developmentUrl, runtimeAvailable: root.dataset.unified === 'true' });
+      optionsOpen: projectOptionsOpen, sort: projectSort, viewMode, developmentUrl, runtimeAvailable: root.dataset.unified === 'true' });
   }
   function renderHome() {
     const previousPhases = new Map([...content.querySelectorAll('[data-project-card]')].map(card => [card.dataset.projectCard, card.dataset.projectPhase]));
@@ -526,10 +533,16 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (action === 'refresh') void refresh();
     if (action === 'skip-to-content') root.querySelector('main.ce-content')?.focus();
-    if (action === 'rail-toggle') { railCollapsed = !railCollapsed; root.dataset.railCollapsed = String(railCollapsed); renderChrome(route()); root.querySelector('[data-action="rail-toggle"]')?.focus(); }
+    if (action === 'rail-toggle') { railPreference = !compactRail(); renderChrome(route()); root.querySelector('[data-action="rail-toggle"]')?.focus(); }
+    if (action === 'project-options') { projectOptionsOpen = !projectOptionsOpen; renderHome(); }
     if (action === 'add-project') requestProject();
     if (action === 'view-cards' || action === 'view-list') { viewMode = action === 'view-list' ? 'list' : 'cards'; render(); }
     if (['active-projects', 'all-projects', 'archived-projects'].includes(action)) { projectFilter = ({ 'active-projects': 'active', 'all-projects': 'all', 'archived-projects': 'archived' })[action]; render(); }
+    if (action === 'show-archived') {
+      projectFilter = 'archived';
+      renderHome();
+      content.querySelector('.ce-project-title-link')?.focus();
+    }
     if (action === 'clear-project-filters') { query = ''; projectFilter = 'active'; render(); }
     if (action === 'navigation') openNavigation();
     if (action === 'close-navigation') closeNavigation();
@@ -559,7 +572,7 @@ function mountStudio(root, { onProjects = () => {}, runtimeHost = () => null } =
   });
   root.addEventListener('change', event => {
     if (event.target.id !== 'studio-project-sort') return;
-    projectSort = event.target.value === 'name' ? 'name' : 'updated'; setHtml(content, home());
+    projectSort = event.target.value === 'name' ? 'name' : 'updated'; renderHome();
     $('studio-project-sort').focus();
   });
   const changed = event => {

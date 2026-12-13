@@ -6,41 +6,45 @@
  * Focus: ONE token, --focus-ring. A single 2px ring that replaces the border colour or sits inside the box — never an
  * outline pushed outwards next to a border, which is what drew the "double ring" around the capsule search field.
  */
-:scope { --focus-ring: var(--ce-ring, #626262); --pop-shadow: 0 18px 48px -12px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.06); }
+:scope { --focus-ring: var(--ink); --pop-shadow: 0 18px 48px -12px rgba(0,0,0,.28), 0 2px 6px rgba(0,0,0,.06); }
 :scope[data-theme=dark] { --pop-shadow: 0 18px 48px -10px rgba(0,0,0,.7), 0 2px 6px rgba(0,0,0,.4); }
 
-/* Bordered fields: the border itself turns into the ring (1px border + 1px inset = 2px, same colour, no gap). */
+/* Focus changes the existing field edge without painting another contour. */
 #news-room :is(input, select, textarea):focus-visible,
 #research-panel :is(input, select, textarea):focus-visible,
-#sections-popover :is(input, select, textarea):focus-visible {
-  outline: 0; border-color: var(--focus-ring); box-shadow: inset 0 0 0 1px var(--focus-ring);
+#sections-popover :is(input, select, textarea):focus-visible,
+.news-settings-dialog :is(input, select, textarea):focus-visible {
+  outline: none; border-color: var(--focus-ring); box-shadow: none;
 }
 /* Everything else: the same 2px ring, drawn inside the box so it cannot be clipped by a scroller or sit beside a border. */
 #news-room :is(button, a, summary, [tabindex]):focus-visible,
 #research-panel :is(button, a, summary, [tabindex]):focus-visible,
 #sections-popover :is(button, a, summary, [tabindex]):focus-visible,
-#search-panel :is(button, a, [tabindex]):focus-visible {
+#search-panel :is(button, a, [tabindex]):focus-visible,
+.news-settings-dialog :is(button, summary):focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: -2px;
+  border-color: transparent; box-shadow: none;
 }
-#news-room .pet-select:focus-visible { outline: 0; border-color: var(--focus-ring); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+#news-room .pet-select:focus-visible { outline: none; border-color: var(--focus-ring); box-shadow: none; }
 #article-scroll:focus-visible { outline-offset: -2px; }
 @media (forced-colors: active) {
-  #news-room :is(input, select, textarea):focus-visible, #research-panel :is(input, select, textarea):focus-visible, #sections-popover :is(input, select, textarea):focus-visible {
-    outline: 2px solid Highlight; outline-offset: -2px; box-shadow: none;
-  }
+  :scope { --focus-ring: Highlight; }
 }
 
 /* ---- the capsule search field: one layer ---- */
 #news-room .search-wrap { position: relative; }
 #news-room #search { border: 1px solid var(--ce-input-border, #858585); transition: border-color .15s var(--ease-std), background-color .15s var(--ease-std), box-shadow .2s var(--ease-std); }
 #news-room #search::-webkit-search-cancel-button, #news-room #search::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
-#news-room #search:focus-visible { outline: 0; border-color: var(--focus-ring); box-shadow: inset 0 0 0 1px var(--focus-ring); }
+#news-room #search:focus-visible, #news-room #date-range:focus-visible { outline: none; border-color: var(--focus-ring); box-shadow: none; }
 #news-room #search[aria-expanded=true] { background: var(--paper); }
 
 /* ---- section switcher ---- */
-.section-bar { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 280px; justify-content: flex-end; margin-left: auto; }
+.section-bar { display: flex; align-items: center; gap: 3px; min-width: 0; justify-content: flex-start; }
+#section-management { display: flex; align-items: center; gap: 3px; }
+#section-management button span { display: none; }
+#section-management-slot:empty { display: none; }
 #news-room .section-tabs {
-  position: relative; display: flex; gap: 2px; min-width: 0; max-width: 100%; padding: 3px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper);
+  position: relative; display: flex; gap: 4px; min-width: 0; max-width: 100%; padding: 0; border: 0; border-radius: 0; background: transparent;
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-snap-type: x proximity;
 }
 #news-room .section-tabs::-webkit-scrollbar { display: none; }
@@ -48,14 +52,13 @@
 #news-room .section-tabs[data-more-start=true]:not([data-more-end=true]) { mask-image: linear-gradient(90deg, transparent 0, #000 22px); }
 #news-room .section-tabs[data-more-end=true]:not([data-more-start=true]) { mask-image: linear-gradient(90deg, #000 calc(100% - 22px), transparent 100%); }
 #news-room .section-tab {
-  --sec: var(--muted); flex: none; display: inline-flex; align-items: center; gap: 7px; min-height: 32px; max-width: 220px; padding: 3px 12px; border: 0; border-radius: 9px;
+  --sec: var(--muted); flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 38px; max-width: 220px; padding: 4px 8px; border: 0; border-bottom: 2px solid transparent; border-radius: 0;
   background: transparent; color: var(--muted); font-size: 14px; font-weight: 500; white-space: nowrap; scroll-snap-align: center;
 }
 #news-room .section-tab .tab-name { overflow: hidden; text-overflow: ellipsis; }
 #news-room .section-tab .tab-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--sec); transition: transform .35s var(--ease-spring); }
 #news-room .section-tab .tab-emoji { flex: none; font-size: 15px; line-height: 1; }
-#news-room .section-tab[aria-selected=true] { background: var(--thumb); color: var(--ink); font-weight: 600; }
-#news-room .section-tab[aria-selected=true] .tab-dot { transform: scale(1.35); }
+#news-room .section-tab[aria-selected=true] { border-bottom-color: currentColor; background: transparent; color: var(--ink); font-weight: 650; }
 @media (hover: hover) { #news-room .section-tab:not([aria-selected=true]):hover { background: var(--soft); color: var(--ink); } }
 #news-room .section-add, #news-room .section-edit { flex: none; width: 36px; min-width: 36px; min-height: 36px; padding: 0; display: inline-grid; place-items: center; border-radius: 11px; }
 #news-room .section-add svg, #news-room .section-edit svg { width: 17px; height: 17px; }
@@ -105,7 +108,7 @@
 .sp-hint.err { color: var(--err); }
 .sp-swatches { display: flex; flex-wrap: wrap; gap: 8px; }
 .sp-swatch { width: 28px; height: 28px; min-height: 28px !important; padding: 0; border-radius: 50% !important; border: 2px solid transparent; background: var(--sec); position: relative; transition: transform .25s var(--ease-spring); }
-.sp-swatch[aria-checked=true] { border-color: var(--paper); box-shadow: 0 0 0 2px var(--sec); transform: scale(1.08); }
+.sp-swatch[aria-checked=true] { box-shadow: none; }
 .sp-swatch[aria-checked=true]::after { content: ""; position: absolute; inset: 0; margin: auto; width: 6px; height: 6px; border-radius: 50%; background: #fff; }
 .sp-sources { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .sp-source { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 6px 6px 6px 10px; border: 1px solid var(--line); border-radius: 12px; background: var(--soft); animation: sp-in .3s var(--ease-out); }
@@ -188,7 +191,48 @@
 @media (hover: hover) { #news-room .section-add[data-tip]:hover::after, #news-room .section-edit[data-tip]:hover::after { translate: 0 0; } }
 @media (max-width: 720px) { #news-room .section-edit[data-tip]::after { display: none; } }
 
-/* Reading actions on a phone: four equal cells in two rows instead of a ragged 3 + 1 wrap. */
-@media(max-width:520px){#news-room .article-actions{display:grid;grid-template-columns:1fr 1fr;width:100%}#news-room .article-actions>*{justify-content:center;text-align:center}}
+/* A single action row leaves room to read even with the directory closed. */
+@media(max-width:720px) {
+  #news-room .section-tabs { flex: 0 1 auto; }
+  #news-room .section-bar { width: 100%; overflow: visible; }
+  #news-room .section-bar :is(.section-add, .section-edit) { width: 44px; min-width: 44px; min-height: 44px; }
+  #news-room .section-bar .section-tab { min-height: 44px; padding-inline: 5px; }
+  #news-room .section-tab[data-color=gray] .tab-dot { display: none; }
+  #news-room .reader-footer { padding: 4px 0; min-height: 0; border-top: 1px solid var(--line); }
+  #news-room .reader-footer .article-actions {
+    display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); width: 100%; gap: 3px;
+    padding: 0; border: 0; border-radius: 0; background: transparent;
+  }
+  #news-room .reader-footer .article-actions > :is(button, a) {
+    min-width: 0; min-height: 44px; justify-content: center; padding: 4px 2px;
+    border-color: transparent; background: transparent; font-size: 14px; line-height: 20px; text-align: center; white-space: nowrap;
+  }
+  #news-room .reader-footer .article-actions [aria-pressed=true] { background: var(--soft); color: var(--ink); font-weight: 650; }
+  #news-room .article-actions :is(#mark-read, #save-article)::before { content: none; }
+}
+@media(max-width:560px) {
+  #section-management-slot { grid-column: 1/-1; }
+  #section-management-slot #section-management { gap: 6px; }
+  #section-management-slot button:not([hidden]) {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    width: auto; min-width: 44px; min-height: 44px; padding-inline: 10px; background: var(--soft); color: var(--ink);
+  }
+  #section-management-slot button span { display: inline; }
+  #news-room #section-management-slot [data-tip]::after { display: none; }
+}
+#news-room button:not(:disabled):active, #research-panel button:not(:disabled):active,
+.news-settings-dialog button:not(:disabled):active { transform: translateY(1px); }
+:scope :is(button, summary) { transition: transform .14s cubic-bezier(.2,.75,.25,1), background-color .14s ease-out, color .14s ease-out; }
+@media(prefers-reduced-motion:reduce) {
+  #news-room button:not(:disabled):active, #research-panel button:not(:disabled):active,
+  .news-settings-dialog button:not(:disabled):active { transform: none; }
+  :scope :is(button, a, input, select, summary, dialog, [role=dialog]) { transition: none !important; }
+}
+@media(forced-colors:active) {
+  #sections-popover .sp-swatch[aria-checked=true]::after { background: ButtonText; forced-color-adjust: none; }
+  #news-room .section-tab[aria-selected=true] { border-bottom-color: Highlight; }
+  #news-room .view-tabs [aria-pressed=true], #news-room .article-actions [aria-pressed=true] { text-decoration: underline; }
+  #news-room .primary:focus-visible, #research-panel .primary:focus-visible { outline-color: Highlight; }
+}
 
 }

@@ -169,7 +169,7 @@ async function http() {
       await page.goto(`${base.origin}/`);
       await page.waitForFunction(() => document.getElementById('source').textContent !== '等待来源配置');
       if (!optional.remote_sessions) {
-        check('unconfigured remote has a settings entry', await page.locator('#integration-notice a').getAttribute('href') === '/workspace#settings');
+        check('unconfigured remote has a settings entry', await page.locator('#integration-notice a').getAttribute('href') === '/workspace-admin#settings');
         check('unconfigured remote emits no session request', !report.requests.slice(start).some(item => item.path.startsWith('/api/sessions')));
         check('unconfigured remote refresh disabled', await page.locator('#refresh-sessions').isDisabled());
       }

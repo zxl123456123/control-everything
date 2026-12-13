@@ -151,7 +151,7 @@ body{letter-spacing:normal}body::before{display:none}
 .topbar h1{font-size:24px;line-height:32px;letter-spacing:normal;font-weight:700}
 .date{font-size:13px;line-height:20px;letter-spacing:normal;color:var(--muted)}
 .topbar nav{align-items:center}
-.back,.desk button{font:500 14px/22px var(--ce-font-family,system-ui);min-height:40px;border-radius:12px;padding:8px 12px}
+.back,.desk button{font:500 14px/22px var(--ce-font-family,system-ui);min-height:40px;border-radius:8px;padding:8px 12px}
 .back{display:inline-flex;align-items:center;background:var(--panel)}
 #progress-theme{display:grid;place-items:center;width:40px;min-width:40px;height:40px;padding:8px;border:1px solid var(--line);background:var(--panel);color:var(--text)}
 #progress-theme svg{width:20px;height:20px}
@@ -169,7 +169,7 @@ body{letter-spacing:normal}body::before{display:none}
 .hero h2{font-size:24px;line-height:32px;letter-spacing:normal;font-weight:700}
 .kicker,.records h3{font-size:14px;line-height:22px;letter-spacing:normal}
 .ring{width:140px;height:140px}.ring .track{stroke:var(--line)}.ring .value{stroke:var(--ce-primary)}.ring text{fill:var(--text);font-size:24px}
-.note,.todo-form input,#progress-manual-form label input:not([type=checkbox]),#progress-manual-state{font:400 15px/24px var(--ce-font-family,system-ui);background:var(--panel);color:var(--text);border:1px solid var(--ce-input-border,#858585);border-radius:12px;min-height:40px;padding:8px 12px}
+.note,.todo-form input,#progress-manual-form label input:not([type=checkbox]),#progress-manual-state{font:400 15px/24px var(--ce-font-family,system-ui);background:var(--panel);color:var(--text);border:1px solid var(--ce-input-border,#858585);border-radius:8px;min-height:40px;padding:8px 12px}
 .note{width:100%}.note::placeholder{color:var(--muted)}
 .states{flex-wrap:wrap}.states button{background:var(--ce-soft);color:var(--text);border-color:var(--line)}.states button:hover{transform:none}
 .states button[aria-pressed=true],#progress-manual-form button[type=submit]{background:var(--ce-primary);color:var(--ce-on-primary);border-color:var(--ce-primary);font-weight:500}
@@ -185,7 +185,13 @@ body{letter-spacing:normal}body::before{display:none}
 .news-meta,.news-limit,.news-notice,#legacy-news-status,.source-chip,.group>p,.group button span{font-size:14px;line-height:22px}
 .news-summary{font-size:15px;line-height:24px}
 #progress-manual-form label{font-size:14px;line-height:22px;min-height:44px}
-.desk :focus-visible{outline:2px solid var(--ce-ring,#626262);outline-offset:3px}
+.desk :focus-visible { outline:2px solid var(--ce-ring,#626262); outline-offset:-2px; box-shadow:none; }
+.desk .group { border:0; border-radius:0; background:transparent; }
+.desk .group button,.desk .todos button { border:0; border-bottom:1px solid var(--line); border-radius:0; background:transparent; }
+@media (prefers-reduced-motion:no-preference) {
+  .desk :is(button,.back,summary) { transition:transform 170ms cubic-bezier(.2,.8,.25,1), background-color 140ms; }
+  .desk :is(button:not(:disabled),.back,summary):active { transform:translateY(1px); transition-duration:65ms; }
+}
 @media(max-width:760px){.desk{padding:24px 16px}.zone{padding:16px}.hero{grid-template-columns:1fr}.dial{justify-self:start}.glance{grid-template-columns:1fr}.groups{grid-template-columns:1fr}.hero h2{font-size:24px;line-height:32px}}
 @media(pointer:coarse),(max-width:760px){.desk button,.desk input:not([type=checkbox]),.desk select,.desk .back,.desk .chips a{min-height:44px;min-width:44px}#progress-theme{width:44px;height:44px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

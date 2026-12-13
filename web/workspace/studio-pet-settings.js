@@ -142,6 +142,11 @@
       // One visible line, only while a news-page-only form is selected: the rest of the helper text stays in tooltips.
       const newsOnlyNote = make('p', 'ce-pet-note'); newsOnlyNote.id = 'studio-pet-news-only';
       const pickerRow = make('div', 'ce-pet-picker'); pickerRow.append(cards, newsOnlyNote);
+      const picker = make('details', 'ce-pet-choices');
+      const summary = make('summary', 'ce-pet-summary');
+      const currentPet = make('span', 'ce-current-pet');
+      summary.append(make('span', '', '宠物形象'), currentPet);
+      picker.append(summary, pickerRow);
 
       // --- 行为 ---
       const quiet = makeSwitch('studio-pet-quiet', '安静模式');
@@ -149,14 +154,12 @@
       const size = makeSegmented('studio-pet-size', '宠物大小', SIZE_OPTIONS);
       const dock = makeSegmented('studio-pet-dock', '宠物位置', DOCK_OPTIONS);
 
-      page.append(
-        section('宠物', row('显示宠物', '在工作台各页面显示你选择的宠物', enabled), pickerRow),
-        section('行为',
+      const behavior = section('行为',
           row('安静模式', '宠物原地休息，没有动作和提示', quiet),
           row('新闻页互动', '新文章、读完、采集失败时给一点小反应', newsFx),
           row('大小', '宠物在页面里的大小', size.node),
-          row('位置', '左下会停在侧栏右边', dock.node)),
-        status);
+          row('位置', '左下会停在侧栏右边', dock.node));
+      page.append(section('宠物', row('显示宠物', '在工作台各页面显示你选择的宠物', enabled), picker), behavior, status);
       container.replaceChildren(page);
 
       // --- state -> DOM ---
@@ -190,6 +193,8 @@
         const forms = pets.list();
         if (cardInputs.size !== forms.length || forms.some(form => !cardInputs.has(form.name))) buildCards(forms);
         for (const [name, input] of cardInputs) input.checked = name === next.pet;
+        currentPet.textContent = forms.find(form => form.name === next.pet)?.label || '';
+        behavior.hidden = !next.enabled;
         newsOnlyNote.hidden = true;
         newsOnlyNote.textContent = '';
         mark(enabled, next.enabled); mark(quiet, next.quiet); mark(newsFx, next.newsFx);

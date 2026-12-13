@@ -38,6 +38,7 @@ await shadowPage.evaluate(()=>{
   window.__themeDisposed=0;window.CEUITheme.pageTheme={dispose(){window.__themeDisposed++;}};
   window.__shadowHandle=window.NewsReaderUI.mount(root,{embedded:true});
 });
+await shadowPage.locator('#shadow-fixture #news-filter-toggle').click();
 await shadowPage.locator('#shadow-fixture #source-settings').click();
 await shadowPage.getByRole('dialog',{name:'来源与更新'}).waitFor({state:'visible'});
 check('same-document Shadow settings retain scoped dialog colors',await shadowPage.getByRole('dialog',{name:'来源与更新'}).evaluate(node=>getComputedStyle(node).backgroundColor==='rgb(255, 255, 255)'));

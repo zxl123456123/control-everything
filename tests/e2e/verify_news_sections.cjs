@@ -86,6 +86,15 @@ function backend() {
   await page.locator('#section-add').click();
   await page.waitForFunction(() => document.getElementById('sections-popover').dataset.open === 'true');
   check('the + button opens a floating dialog with the name field focused', await page.evaluate(() => { const p = document.getElementById('sections-popover'); return p.getAttribute('role') === 'dialog' && document.activeElement.id === 'sp-name' && p.getAttribute('aria-labelledby') === 'sp-title'; }));
+  const swatch = page.locator('.sp-swatch[aria-checked=true]');
+  const hasSelectionDot = await swatch.evaluate(node => getComputedStyle(node).boxShadow === 'none' && parseFloat(getComputedStyle(node, '::after').width) > 0);
+  check('a selected swatch uses its centre dot without an outer spread', hasSelectionDot);
+  await page.keyboard.press('Tab');
+  await swatch.focus();
+  check('keyboard focus paints a single in-place contour on the selected swatch', await swatch.evaluate(node => {
+    const style = getComputedStyle(node);
+    return style.boxShadow === 'none' && style.outlineStyle !== 'none' && parseFloat(style.outlineOffset) < 0;
+  }));
   check('the popover has one border and no outline (single layer)', await page.evaluate(() => { const style = getComputedStyle(document.getElementById('sections-popover')); return style.borderTopWidth === '1px' && style.outlineStyle === 'none' && style.boxShadow !== 'none'; }));
   await page.keyboard.press('Escape');
   await page.waitForFunction(() => document.getElementById('sections-popover').dataset.open === 'false');
@@ -151,12 +160,24 @@ function backend() {
   await page.locator('#stream [role=tab]').last().focus();
   await page.keyboard.press('Home');
   check('Home selects the first section even when it is scrolled out of view', await page.evaluate(() => { const tab = document.querySelector('#stream [role=tab][aria-selected=true]'); const list = document.getElementById('stream'), a = tab.getBoundingClientRect(), b = list.getBoundingClientRect(); return a.left >= b.left - 1 && a.right <= b.right + 1; }));
+  await page.setViewportSize({width: 390, height: 800});
+  await page.locator('#stream [role=tab]').first().focus();
+  await page.keyboard.press('End');
+  await page.waitForFunction(() => {
+    const list = document.getElementById('stream'), last = list.lastElementChild;
+    return list.scrollWidth > list.clientWidth && last.getAttribute('aria-selected') === 'true' &&
+      last.getBoundingClientRect().right <= list.getBoundingClientRect().right + 1;
+  });
+  check('a narrow list with many sections can scroll all the way to the last section', await page.locator('#section-management-slot #section-add').isHidden());
   await context.close();
 
   // ---- narrow layout: the editor becomes a bottom sheet inside the viewport; dark theme keeps one border ----
   for (const dark of [false, true]) {
     const {context: narrow, page: small} = await open(390, 800, {colorScheme: dark ? 'dark' : 'light'});
-    await small.locator('#section-add').click();
+    await small.locator('#news-filter-toggle').focus();
+    await small.keyboard.press('Enter');
+    await small.locator('#section-add').focus();
+    await small.keyboard.press('Enter');
     await small.waitForFunction(() => document.getElementById('sections-popover').dataset.open === 'true');
     await small.waitForTimeout(450);
     const box = await small.evaluate(() => { const r = document.getElementById('sections-popover').getBoundingClientRect(); return {left: r.left, right: r.right, bottom: r.bottom, width: innerWidth, height: innerHeight, sheet: document.getElementById('sections-popover').dataset.sheet, page: document.documentElement.scrollWidth <= innerWidth}; });
