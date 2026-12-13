@@ -114,7 +114,17 @@ def ownership_error(value):
             return None if len(parts) == 3 and path.suffix in {'.py', '.cjs', '.ps1'} else 'scripts_are_development_entries'
         return None if section in {'typescript', 'remote-reader', 'architecture', 'packaging'} else 'unknown_development_tool'
     if top == 'native':
-        if value == 'native/desktop/main.cpp':
+        if value in {
+            'native/desktop/main.cpp',
+            'native/desktop/screen-cover/main.cpp',
+            'native/desktop/screen-cover/display_topology.cpp',
+            'native/desktop/screen-cover/display_topology.h',
+            'native/desktop/screen-cover/password.cpp',
+            'native/desktop/screen-cover/password.h',
+            'native/desktop/screen-cover/overlay.cpp',
+            'native/desktop/screen-cover/overlay.h',
+            'native/desktop/screen-cover/screen_cover.manifest',
+        }:
             return None
         return None if section == 'observer' and path.suffix in {'.rs', '.toml', '.lock', '.json'} else 'unknown_native_owner'
     if top == 'docs':
