@@ -3,7 +3,6 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const root = path.resolve(__dirname, '../..');
 const source = fs.readFileSync(path.join(root, 'web/workspace/studio-members-admin.js'), 'utf8');
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -11,7 +10,7 @@ const reply = (status, data) => ({status, ok: status >= 200 && status < 300, jso
 const person = (sub, membership = 'active', admin = false) => ({sub, membership, admin, name: sub, devices: []});
 
 async function setup(t) {
-  const {Window} = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window} = await import('./node_modules/happy-dom/lib/index.js');
   const w = new Window({url:'https://fixture.example/studio#settings/members'});
   const host = w.document.createElement('div'); w.document.body.append(host);
   const session = {csrf:'csrf-fixture', account:{sub:'owner'}, membership:'active', admin:true};

@@ -2,7 +2,6 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { pathToFileURL } = require('node:url');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const root = path.resolve(__dirname, '../..');
@@ -14,7 +13,7 @@ const first = { id: 'external-a', name: 'Daily checker', kind: 'codex', command:
   project_ids: ['p-a'], adapter: 'future-adapter', connection: { args: '--legacy', custom: true },
   permission: 'danger-full-access', network: 'allowed', approval: 'never' };
 async function fixture(t, rows = []) {
-  const { Window } = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const { Window } = await import('./node_modules/happy-dom/lib/index.js');
   const w = new Window({ url: 'http://fixture.test/studio#settings/sources', settings: { disableJavaScriptFileLoading: true, disableCSSFileLoading: true } });
   const host = w.document.createElement('div'); host.id = 'ce-studio'; w.document.body.append(host);
   const state = { rows: clone(rows), revision: 2, tokens: {}, projects: [{ id: 'p-a', name: 'Project A' }, { id: 'p-b', name: 'Project B' }], failProjects: false, failSave: false, failRegistry: false, current: true, response: null, confirm: true, restored: 0, confirmCalls: [] };
@@ -47,11 +46,11 @@ async function fixture(t, rows = []) {
   return { w, host, state, reads, writes, open, el, click, change, submit, deactivate() { w.CERemoteContext.active = false; for (const fn of [...inactive]) fn(); } };
 }
 
-test('legacy page has only a link and latest settings has one optional access row', () => {
+test('legacy page keeps only the compatibility link and Studio has no retired access row', () => {
   assert.doesNotMatch(html, /id="agent-form"|id="agent-kind"|id="agent-adapter"|旧执行配置/);
-  assert.match(html, /href="\/studio#settings\/sources">外部程序接入/);
+  assert.equal((html.match(/href="\/studio#settings\/sources">外部程序接入/g) || []).length, 1);
   const shell = fs.readFileSync(path.join(root, 'web/workspace/studio-shell.js'), 'utf8');
-  assert.equal((shell.match(/data-action="external-access"/g) || []).length, 1);
+  assert.doesNotMatch(shell, /data-action="external-access"/);
   assert.doesNotMatch(shell, /id="agent-form"|agent-command|agent-permission/);
 });
 

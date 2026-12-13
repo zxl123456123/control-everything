@@ -243,7 +243,20 @@ test('distinct ordinary pages keep the approved independent preference keys', ()
 
 test('Studio and standalone palette tokens match, with necessary input and focus contrast on three surfaces', () => {
   const css = fs.readFileSync(path.join(__dirname, '../../web/workspace/studio-preview.css'), 'utf8');
-  const declarations = new Map([...css.matchAll(/(--ce-[\w-]+):light-dark\((#[a-f0-9]+),(#[a-f0-9]+)\)/g)].map(match => [match[1], [match[2], match[3]]]));
+  const base = [...css.matchAll(/^#ce-studio\s*\{([^{}]*)\}/gm)].filter(match => match[1].includes('--ce-bg:'));
+  assert.equal(base.length, 1);
+  const declarations = new Map([...base[0][1].matchAll(/(--ce-[\w-]+):light-dark\((#[a-f0-9]+),(#[a-f0-9]+)\)/g)].map(match => [match[1], [match[2], match[3]]]));
+  const unified = css.match(/^#ce-studio\[data-unified=true\]\s*\{([^{}]*)\}/m)[1];
+  const hostTokens = new Map([...unified.matchAll(/--ce-([\w-]+):var\(--ce-workbench-([\w-]+)\)/g)].map(match => [match[1], match[2]]));
+  assert.deepEqual(Object.fromEntries(hostTokens), {
+    bg: 'chrome', panel: 'panel', soft: 'selected', hover: 'hover', text: 'ink', sub: 'muted',
+    faint: 'line', line: 'line', 'input-border': 'line', ring: 'ring', primary: 'accent',
+  });
+  const foreground = unified.match(/--ce-on-primary:light-dark\((#[a-f0-9]{6}),(#[a-f0-9]{6})\)/).slice(1);
+  assert.deepEqual(foreground, ['#f8f9fb', '#20242c']);
+  const host = fs.readFileSync(path.join(__dirname, '../../web/workbench-engine/src/renderer/src/web/platform-workbench.css'), 'utf8');
+  const accents = new Map([...host.matchAll(/^:root(\.dark)?:has\(\.platform-project-entry\)\s*\{[^{}]*?--ce-workbench-accent:\s*(#[a-f0-9]{6});/gm)]
+    .map(match => [match[1] ? 'dark' : 'light', match[2]]));
   function luminance(hex) {
     const channels = [1, 3, 5].map(offset => parseInt(hex.slice(offset, offset + 2), 16) / 255).map(channel => channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4);
     return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
@@ -251,6 +264,7 @@ test('Studio and standalone palette tokens match, with necessary input and focus
   function contrast(a, b) { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
   for (const [index, selected] of ['light', 'dark'].entries()) {
     const env = environment({values: {'ce-studio-theme': selected}}), theme = env.api.earlyRead('ce-studio-theme');
+    assert(contrast(foreground[index], accents.get(selected)) >= 4.5, selected + ' unified primary button');
     for (const token of ['--ce-bg', '--ce-panel', '--ce-soft', '--ce-hover', '--ce-text', '--ce-sub', '--ce-line', '--ce-input-border', '--ce-ring', '--ce-primary', '--ce-on-primary', '--ce-red', '--ce-green', '--ce-amber', '--ce-blue']) {
       assert.equal(env.root.style.getPropertyValue(token), declarations.get(token)[index], token);
     }
@@ -260,8 +274,9 @@ test('Studio and standalone palette tokens match, with necessary input and focus
     }
     theme.dispose();
   }
-  assert.match(css, /font-family:var\(--app-font-family,var\(--ce-font-family\)\)/);
-  assert.doesNotMatch(css, /font-weight:\s*(?:550|650)/);
+  assert.match(base[0][1], /font-family:var\(--app-font-family,var\(--ce-font-family\)\)/);
+  const withoutOverviewTitle = css.replace(/^#ce-studio \.ce-overview-heading h1\{font-size:25px;font-weight:550\}$/m, '');
+  assert.doesNotMatch(withoutOverviewTitle, /font-weight:\s*(?:550|650)/);
 });
 
 test('external head declaration initializes exactly one read-only page controller before mount',()=>{

@@ -639,6 +639,34 @@ test('native name edits preserve the complete registered project and confirm aft
   f.dispose();
 });
 
+test('a newly published directory rejects an action for the old path before any write', async t => {
+  const f = studioFixture({ unified: true }); t.after(f.dispose); await f.flush();
+  const next = structuredClone(f.snapshot);
+  next.workspace.projects.items[0].directories[0].path = 'C:/example/moved';
+  f.client.snapshot = async () => next;
+  assert.equal(f.projectSnapshots.at(-1).rows[0].directory, 'C:/example/fixture');
+  f.click('refresh'); await f.flush();
+  assert.equal(f.projectSnapshots.at(-1).rows[0].directory, 'C:/example/moved');
+  await assert.rejects(projectAction(f, 'rename', { name: 'Stale' }).result, /项目登记已变化/);
+  assert.equal(f.posts.length, 0);
+});
+
+test('a directory change during the native rename readback prevents confirmation without another POST', async t => {
+  const f = studioFixture({ unified: true }); t.after(f.dispose); await f.flush();
+  const edit = projectAction(f, 'rename', { name: 'Renamed' });
+  const confirm = await edit.result;
+  assert.equal(f.posts.length, 1);
+  assert.equal(f.posts[0].value.expected.directories[0].path, 'C:/example/fixture');
+  const next = structuredClone(f.snapshot), row = next.workspace.projects.items[0];
+  row.name = 'Renamed'; row.directories[0].path = 'C:/example/moved';
+  f.client.snapshot = async () => next;
+  await assert.rejects(confirm(), /项目已保存，但列表尚未确认/);
+  const published = f.projectSnapshots.at(-1).rows[0];
+  assert.equal(published.id, row.id); assert.equal(published.name, 'Renamed');
+  assert.equal(published.directory, 'C:/example/moved');
+  edit.controller.abort(); assert.equal(f.posts.length, 1);
+});
+
 test('native project actions reject wrong hosts, stale context, ambiguous and read-only directories before a write', async () => {
   const f = studioFixture({ unified: true }); await f.flush();
   const row = f.snapshot.workspace.projects.items[0];

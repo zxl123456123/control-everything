@@ -17,20 +17,116 @@ RUNNER = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(RUNNER)
 
 
-class RunTaskTests(unittest.TestCase):
+class TaskEntryTestCase(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.task = 'synthetic-task'
-        self.task_dir = self.root / 'work' / self.task
-        self.task_dir.mkdir(parents=True)
         self.entry = self.root / 'docs/current' / self.task / 'README.md'
         self.entry.parent.mkdir(parents=True)
         self.entry.write_text('Synthetic current task\n', encoding='utf-8')
         self.script = self.root / 'tools/scripts/run_task.py'
         self.script.parent.mkdir(parents=True)
         shutil.copyfile(SOURCE, self.script)
+
+    def link_directory(self, link, target):
+        if os.name == 'nt':
+            process = subprocess.run(['cmd', '/d', '/c', 'mklink', '/J', str(link), str(target)],
+                                     capture_output=True)
+            if process.returncode:
+                self.skipTest('Windows directory junction creation unavailable')
+            self.addCleanup(os.rmdir, link)
+        else:
+            link.symlink_to(target, target_is_directory=True)
+            self.addCleanup(link.unlink)
+
+
+class HandoffTests(TaskEntryTestCase):
+    def invoke(self, *arguments, expected=0):
+        before = self.entry.read_bytes() if self.entry.is_file() else None
+        process = subprocess.run([sys.executable, '-X', 'utf8', str(self.script), *arguments],
+                                 cwd=self.root, capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(process.returncode, expected, process.stderr)
+        output = process.stdout + process.stderr
+        self.assertNotIn(str(self.root), output)
+        self.assertNotIn('private-marker', output)
+        self.assertNotIn('已验收', output)
+        self.assertFalse((self.root / 'work').exists())
+        if before is not None:
+            self.assertEqual(self.entry.read_bytes(), before)
+        return output
+
+    def test_checks_only_the_selected_header_and_keeps_the_task_read_only(self):
+        other = self.entry.parents[1] / 'unrelated'
+        other.mkdir()
+        (other / 'README.md').write_bytes(b'\xffprivate-marker')
+        for state in ('进行中', '暂停', '待验收', '已结束'):
+            with self.subTest(state=state):
+                self.entry.write_text(
+                    f'# Task\n\n* 状态: {state}。private-marker\n- 负责人：private-marker\n'
+                    '验收: private-marker\n- 证据：private-marker\n- 工作树处置：保留。\n'
+                    '## 历史\n- 当前状态：已结束。\n', encoding='utf-8-sig')
+                output = self.invoke(self.task, '--check-handoff')
+                self.assertIn('模板字段齐全', output)
+                self.assertEqual('复核归档' in output, state == '已结束')
+        self.assertEqual((other / 'README.md').read_bytes(), b'\xffprivate-marker')
+
+    def test_blank_unknown_or_conflicting_header_fields_need_manual_review(self):
+        for header in ('', '状态：第一轮已结束。', '当前状态：private-marker', '状态：已结束第一轮',
+                       '- 状态：进行中。\n- 当前状态：已结束。'):
+            with self.subTest(header=header):
+                self.entry.write_text(
+                    f'{header}\n- 负责人：  \n- 证据：private-marker\n  ## 历史\n'
+                    '- 当前状态：已结束。\n- 验收：历史记录\n- 工作树处置：保留\n', encoding='utf-8')
+                output = self.invoke(self.task, '--check-handoff')
+                self.assertIn('人工核对当前状态、负责人、验收、工作树处置', output)
+                self.assertNotIn('证据', output)
+                self.assertNotIn('归档', output)
+
+    def test_current_status_with_explanation_is_distinct_from_a_closed_phase(self):
+        for state in ('进行中，第一轮已结束。', '待验收（开发已结束）', '已结束，等待交接。'):
+            with self.subTest(state=state):
+                self.entry.write_text(f'- 当前状态：{state}\n', encoding='utf-8')
+                output = self.invoke(self.task, '--check-handoff')
+                self.assertIn('人工核对负责人、验收、证据、工作树处置', output)
+                self.assertEqual('复核归档' in output, state.startswith('已结束'))
+
+    def test_missing_local_material_is_advisory_and_never_created(self):
+        self.entry.unlink()
+        self.assertIn('缺少', self.invoke(self.task, '--check-handoff'))
+        self.assertFalse(self.entry.exists())
+        self.entry.parent.rmdir()
+        self.entry.parents[1].rmdir()
+        self.assertIn('本机任务资料不可用', self.invoke(self.task, '--check-handoff'))
+        self.assertFalse(self.entry.parents[1].exists())
+        self.invoke('../private-marker', '--check-handoff', expected=1)
+
+    def test_linked_task_and_unreadable_entry_fail_without_raw_diagnostics(self):
+        self.entry.write_bytes(b'\xffprivate-marker')
+        output = self.invoke(self.task, '--check-handoff', expected=1)
+        self.assertNotIn('UnicodeDecodeError', output)
+        self.assertNotIn('0xff', output)
+        self.entry.write_text('- 当前状态：已结束。\n', encoding='utf-8')
+        self.link_directory(self.entry.parents[1] / 'linked', self.entry.parent)
+        self.invoke('linked', '--check-handoff', expected=1)
+
+    def test_invalid_arguments_never_start_a_child(self):
+        marker = self.root / 'child-started'
+        command = ('--', sys.executable, '-c', f'from pathlib import Path; Path({str(marker)!r}).touch()')
+        for extra in (('--output', 'private-marker'), ('--',), command, ('private-marker',),
+                      ('--unknown', 'private-marker'), ('--check-handoff',)):
+            with self.subTest(extra=extra):
+                self.invoke(self.task, '--check-handoff', *extra, expected=2)
+                self.assertFalse(marker.exists())
+        self.invoke(self.task, expected=2)
+
+
+class RunTaskTests(TaskEntryTestCase):
+    def setUp(self):
+        super().setUp()
+        self.task_dir = self.root / 'work' / self.task
+        self.task_dir.mkdir(parents=True)
 
     def invoke(self, source, outputs=(), task=None):
         command = [sys.executable, str(self.script), task or self.task]
@@ -119,15 +215,7 @@ print('error-stream', file=__import__('sys').stderr)
         sentinel = outside / 'keep.txt'
         sentinel.write_text('keep', encoding='utf-8')
         link = self.task_dir / 'linked'
-        if os.name == 'nt':
-            process = subprocess.run(['cmd', '/d', '/c', 'mklink', '/J', str(link), str(outside)],
-                                     capture_output=True)
-            if process.returncode:
-                self.skipTest('Windows directory junction creation unavailable')
-            self.addCleanup(os.rmdir, link)
-        else:
-            link.symlink_to(outside, target_is_directory=True)
-            self.addCleanup(link.unlink)
+        self.link_directory(link, outside)
         process = self.invoke("from pathlib import Path; Path('child-started').touch()", ['linked/report.json'])
         self.assertNotEqual(process.returncode, 0)
         self.assertFalse((self.task_dir / 'child-started').exists())

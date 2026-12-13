@@ -61,7 +61,7 @@ class PlanningPolicyTests(unittest.TestCase):
     def test_technical_material_is_omitted_from_the_release_card(self):
         from control_everything.workspace.automation_human_decisions import waiting_card
 
-        history = [{'text': 'See C:\\private\\implementation.log'}]
+        history = [{'text': 'See C:/example/implementation.log'}]
         self.plan['request']['plan_clarifications'] = history
         self.review['request']['plan_clarifications'] = list(history)
         self.plan_result(shareable_summary='Read /tmp/logs/error.log')

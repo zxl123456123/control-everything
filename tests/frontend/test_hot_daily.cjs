@@ -4,7 +4,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {pathToFileURL} = require('node:url');
 const root = path.resolve(__dirname, '../..');
 const source = name => fs.readFileSync(path.join(root, 'web/workspace', name), 'utf8');
 
@@ -15,7 +14,7 @@ test('ranking has a direct update action that stays hidden in the fixed sample',
 });
 
 async function fixture(t) {
-  const {Window} = await import(pathToFileURL(path.join(root, 'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window} = await import('./node_modules/happy-dom/lib/index.js');
   const w = new Window({url:'http://localhost/hot', settings:{disableJavaScriptFileLoading:true, disableCSSFileLoading:true}});
   t.after(() => {w.dispatchEvent(new w.Event('pagehide')); w.happyDOM.abort(); w.close();});
   w.document.body.innerHTML = source('hot.html').split('<body>')[1].split('</body>')[0];

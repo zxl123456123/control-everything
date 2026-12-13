@@ -11,6 +11,52 @@ permissions:
   contents: read
 
 jobs:
+  frontend-tests:
+    name: frontend-tests
+    runs-on: windows-latest
+    concurrency:
+      group: ${{ github.workflow }}-frontend-${{ github.event_name }}-${{ github.ref }}
+      cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Prepare fixed compiler and frontend test dependencies
+        shell: pwsh
+        run: |
+          Get-ChildItem Env:NPM_CONFIG_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
+          Remove-Item -LiteralPath Env:NODE_OPTIONS, Env:NODE_PATH -ErrorAction SilentlyContinue
+          $tsPreparation = Join-Path (Get-Location) 'work/frontend-observation/npm-ci'
+          New-Item -ItemType Directory -Path $tsPreparation -Force | Out-Null
+          $env:NPM_CONFIG_CACHE = Join-Path $tsPreparation 'cache'
+          $env:NPM_CONFIG_USERCONFIG = Join-Path $tsPreparation 'user.npmrc'
+          $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $tsPreparation 'global.npmrc'
+          [System.IO.File]::WriteAllText($env:NPM_CONFIG_USERCONFIG, '')
+          [System.IO.File]::WriteAllText($env:NPM_CONFIG_GLOBALCONFIG, '')
+          node --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix tools/typescript --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --prefix tests/frontend --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+          exit $LASTEXITCODE
+      - name: Verify delivered observation JavaScript
+        run: node tools/scripts/build_observation.cjs check
+      - name: Typecheck news and verify delivered JavaScript
+        shell: pwsh
+        run: |
+          node tools/scripts/build_news.cjs typecheck
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node tools/scripts/build_news.cjs check
+          exit $LASTEXITCODE
+      - name: Run daily frontend tests
+        run: node tools/scripts/test_frontend.cjs daily
+
   windows-tests:
     name: windows-tests
     runs-on: windows-latest
@@ -29,33 +75,6 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
-      - name: Prepare fixed observation compiler
-        shell: pwsh
-        run: |
-          Get-ChildItem Env:NPM_CONFIG_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
-          Remove-Item -LiteralPath Env:NODE_OPTIONS, Env:NODE_PATH -ErrorAction SilentlyContinue
-          $tsPreparation = Join-Path (Get-Location) 'work/frontend-observation/npm-ci'
-          New-Item -ItemType Directory -Path $tsPreparation -Force | Out-Null
-          $env:NPM_CONFIG_CACHE = Join-Path $tsPreparation 'cache'
-          $env:NPM_CONFIG_USERCONFIG = Join-Path $tsPreparation 'user.npmrc'
-          $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $tsPreparation 'global.npmrc'
-          [System.IO.File]::WriteAllText($env:NPM_CONFIG_USERCONFIG, '')
-          [System.IO.File]::WriteAllText($env:NPM_CONFIG_GLOBALCONFIG, '')
-          node --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm --version
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          npm ci --prefix tools/typescript --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
-          exit $LASTEXITCODE
-      - name: Verify delivered observation JavaScript
-        run: node tools/scripts/build_observation.cjs check
-      - name: Typecheck news and verify delivered JavaScript
-        shell: pwsh
-        run: |
-          node tools/scripts/build_news.cjs typecheck
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          node tools/scripts/build_news.cjs check
-          exit $LASTEXITCODE
       - run: python -m pip install -r tools/packaging/requirements.txt
       - run: python -m pip install -e .
       - run: python -m pip check
@@ -103,7 +122,6 @@ jobs:
           $env:TMPDIR = $testTemp
           python -X utf8 -m unittest discover -s tests -v
           exit $LASTEXITCODE
-      - run: node --test tests/frontend/test_execution_ui.cjs tests/frontend/test_progress_ui.cjs tests/frontend/test_workspace_history_ui.cjs tests/frontend/test_observation_ui.cjs tests/frontend/test_task_center_ui.cjs tests/frontend/test_observation_build.cjs tests/frontend/test_news_ui.cjs tests/frontend/test_news_build.cjs tests/frontend/test_quota_ui.cjs
 
   architecture-boundaries:
     name: architecture-boundaries

@@ -450,8 +450,7 @@ test('local status publishes only a configured portal while keeping account and 
 });
 
 test('real account DOM keeps members private to admins and uses the full responsive theme cascade',async t=>{
-  const path=require('node:path');const {pathToFileURL}=require('node:url');
-  const {Window}=await import(pathToFileURL(path.resolve('web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window}=await import('./node_modules/happy-dom/lib/index.js');
   for(const theme of ['light','dark'])for(const width of [1280,390]){
   const w=new Window({url:'https://example.test/remote',settings:{disableJavaScriptFileLoading:true,disableCSSFileLoading:true}});
   w.happyDOM.setViewport({width,height:844});
@@ -674,8 +673,7 @@ test('creation secrets and late replies retire on identity, CSRF, role, visibili
 });
 
 test('the real creation form has accessible password controls and a valid browser username pattern',async t=>{
-  const path=require('node:path'),{pathToFileURL}=require('node:url');
-  const {Window}=await import(pathToFileURL(path.resolve('web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window}=await import('./node_modules/happy-dom/lib/index.js');
   for(const width of [390,1280]){
   const w=new Window({url:'https://example.test/remote'});w.happyDOM.setViewport({width,height:844});t.after(()=>{w.happyDOM.abort();w.close();});w.document.write('<main></main>');
   const style=w.document.createElement('style');style.textContent=fs.readFileSync('web/workspace/remote-account.css','utf8');w.document.head.append(style);

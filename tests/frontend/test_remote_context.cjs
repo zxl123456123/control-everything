@@ -91,8 +91,7 @@ test('a suspended tab detects a missed account notification before a delayed bod
 });
 
 test('inactive remote pages show one focused account link without navigating or discarding drafts',async()=>{
-  const {pathToFileURL}=require('node:url'),path=require('node:path');
-  const {Window}=await import(pathToFileURL(path.resolve('web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window}=await import('./node_modules/happy-dom/lib/index.js');
   for(const fallback of [false,true]) {
     const window=new Window({url:'https://workbench.example.test/studio'});
     try {

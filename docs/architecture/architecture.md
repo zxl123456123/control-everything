@@ -76,4 +76,6 @@ HTTP 层可以装配各功能包，功能包不能反向依赖 HTTP。会话观�
 
 兼容管理入口的项目发现、读取许可和加入工作台分别处理。Codex 沿用原许可字段；Claude Code/OpenCode 的许可与移出 ID 集合保存在 profile v4，v5 增加本机 Agent 注册身份与可选 project_ids 范围。已存项目默认保留，未保存的外部发现不自动进入导航。移出只写配置，不删除业务记录；首次加入只写管理库，合法悬空移出 ID 需要第二次配置请求重新加入。
 
-当前新管理库为 schema10，备份 manifest 随被备份库的版本生成；恢复接受版本1至10并保留原结构，旧库须显式迁移后再使用当前管理接口。`agent_runs/task_events` 保存外部执行器领取与审核证据，`task_briefs/task_dispatches` 保存说明及派发快照，`task_sessions` 保存外部会话元数据，`task_messages` 保存消息；`execution_runs/execution_events/execution_approvals` 保存执行、事件及工具审批。schema10 的 `task_native_runs/task_deliveries/task_native_message_delivery` 保存原生运行绑定、交付版本与输入回执；人工验收仍由 Python 在同一管理库事务内完成。连接未知不释放运行、重发消息或自动完成事项。
+本版源码的[管理库](../../src/control_everything/workspace/task_schema.py)新建为 schema 19。备份 manifest 版本随源库生成，恢复支持版本 1 至 19 并保留原结构。schema 1 至 18 需[显式离线迁移](../guides/usage.md#导入旧记录与恢复)后再使用本版管理接口。profile 配置独立兼容 v1 至 v5。标签 `v0.1.0a21` 的源码为 schema 18，安装版须按实际版本核对。
+
+`agent_runs/task_events` 保存外部执行器领取与审核证据，`task_briefs/task_dispatches` 保存说明及派发快照，`task_sessions` 保存外部会话元数据，`task_messages` 保存消息。`execution_runs/execution_events/execution_approvals` 保存执行、事件及工具审批。schema 10 新增的 `task_native_runs/task_deliveries/task_native_message_delivery` 保存原生运行绑定、交付版本与输入回执。schema 19 新增 `task_comparisons/task_candidates/task_candidate_feedback`，保存事项比较、候选及定向意见。人工验收仍由 Python 在同一管理库事务内完成。连接未知不释放运行、重发消息或自动完成事项。

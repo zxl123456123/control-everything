@@ -34,8 +34,8 @@ class CiChangesTests(unittest.TestCase):
         return subprocess.run(['git', *args], cwd=self.root, check=True, capture_output=True,
                               text=True, encoding='utf-8').stdout.strip()
 
-    def commit(self, name):
-        (self.root / name).write_text('synthetic fixture\n')
+    def commit(self, name, content='synthetic fixture\n'):
+        (self.root / name).write_text(content, encoding='utf-8')
         self.git('add', name)
         self.git('commit', '-qm', 'test: synthetic fixture')
         return self.git('rev-parse', 'HEAD')
@@ -133,15 +133,93 @@ class CiChangesTests(unittest.TestCase):
             self.assertEqual(CI.main(['--root', str(self.root)]), 1)
             checker.assert_not_called()
 
+    def test_event_and_range_errors_do_not_echo_input_or_exception_text(self):
+        event_path = self.root / 'event.json'
+        with patch.object(CI, 'scan_arguments', side_effect=ValueError(self.root.name)), \
+                patch.object(CI.CHECKS, 'main') as checker:
+            for event in (b'{}', b'\xff'):
+                event_path.write_bytes(event)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    self.assertEqual(CI.main(['--event-path', str(event_path)]), 1)
+                self.assertEqual(output.getvalue(), 'ci_changes_failed: invalid-event-or-range\n')
+            checker.assert_not_called()
+
+    def test_push_reports_only_safe_counts_and_propagates_check_results(self):
+        self.commit('base.txt')
+        event_path = self.root / 'event.json'
+        marker = self.root.name
+        for case, text, scanner_code, expected, counts in (
+            ('safe', 'safe', 0, 0, 'privacy_findings=0 gitleaks_findings=0 gitleaks=completed'),
+            ('hit', 'C:' + '/' + marker, 1, 1, 'privacy_findings=1 gitleaks_findings=1 gitleaks=completed'),
+            ('error', 'safe', 2, 1, 'privacy_findings=0 gitleaks_findings=0 gitleaks=failed'),
+        ):
+            with self.subTest(case=case):
+                name = marker + case + '.txt'
+                before = self.git('rev-parse', 'HEAD')
+                head = self.commit(name, text)
+                event_path.write_text(json.dumps({'before': before, 'after': head, 'message': marker}))
+                findings = [{'rule': marker, 'path': name, 'line': 1, 'commit': head}] if case == 'hit' else []
+                scan = {'version': CI.CHECKS.VERSION, 'exit_code': scanner_code, 'findings': findings}
+                output = io.StringIO()
+                with patch.object(CI.CHECKS, 'scan_gitleaks', return_value=scan), \
+                        contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+                    result = CI.main(['--root', str(self.root), '--event-path', str(event_path),
+                                      '--event-name', 'push', '--sha', head])
+                self.assertEqual(result, expected)
+                self.assertIn(counts, output.getvalue())
+                for private in (marker, head, before):
+                    self.assertNotIn(private, output.getvalue())
+
 
 class CiWorkflowTests(unittest.TestCase):
+    def job(self, workflow, name):
+        jobs = workflow.split('\njobs:\n', 1)[1]
+        matches = re.findall(rf'(?ms)^  {name}:\n(.*?)(?=^  [a-z][\w-]*:|\Z)', jobs)
+        self.assertEqual(len(matches), 1, f'expected one {name} job')
+        return matches[0]
+
+    def backend_script(self, workflow):
+        job = self.job(workflow, 'windows-tests')
+        steps = re.findall(r'(?ms)^      - name: Run backend tests\n(.*?)(?=^      - |\Z)', job)
+        self.assertEqual(len(steps), 1, 'expected one backend test step')
+        self.assertIn("        env:\n          PYTHONUTF8: '1'", steps[0])
+        runs = re.split(r'(?m)^        run: \|\n', steps[0])
+        self.assertEqual(len(runs), 2, 'expected one backend script')
+        lines = []
+        for line in runs[1].splitlines():
+            if line.strip() and not line.startswith(' ' * 10):
+                break
+            lines.append(line)
+        script = textwrap.dedent('\n'.join(lines)).rstrip()
+        self.assertTrue(script, 'expected a nonempty backend script')
+        return script
+
+    def test_backend_script_stops_at_job_step_and_field_boundaries(self):
+        workflow = """
+jobs:
+  windows-tests:
+    steps:
+      - name: Run backend tests
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          if ($true) {
+            Write-Output 'probe'
+          }
+
+          exit $LASTEXITCODE
+"""
+        next_job = "  next-job:\n    if: ${{ github.event_name == 'push' }}\n"
+        for suffix in ('', '      - run: next-step\n', '        timeout-minutes: 10\n'):
+            with self.subTest(suffix=suffix):
+                self.assertEqual(self.backend_script(workflow + suffix + next_job),
+                                 "if ($true) {\n  Write-Output 'probe'\n}\n\nexit $LASTEXITCODE")
+
     @unittest.skipUnless(os.name == 'nt', 'Windows backend environment contract')
     def test_backend_step_sets_child_utf8_and_canonical_temp_and_preserves_failure(self):
         workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
-        step = re.search(r'(?ms)^      - name: Run backend tests\n(.*?)(?=^      - |\Z)', workflow)
-        self.assertIsNotNone(step, 'backend tests need their own environment setup')
-        self.assertIn("        env:\n          PYTHONUTF8: '1'", step[1])
-        script = textwrap.dedent(step[1].split('        run: |\n', 1)[1])
+        script = self.backend_script(workflow)
         self.assertNotIn('GITHUB_ENV', script)
         self.assertNotIn('SetEnvironmentVariable', script)
         with tempfile.TemporaryDirectory(prefix='ci environment fixture ') as temporary:
@@ -201,19 +279,52 @@ class CiWorkflowTests(unittest.TestCase):
         self.assertIn('permissions:\n  contents: read', workflow)
         self.assertNotIn('pull_request_target:', workflow)
         self.assertNotRegex(workflow, r'(?m)^concurrency:')
-        for name in ('windows-tests', 'architecture-boundaries'):
-            block = re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  [a-z][\w-]*:|\Z)', workflow)[1]
-            self.assertIn('concurrency:', block)
-            self.assertIn('github.event_name', block)
-            self.assertIn('github.ref', block)
-            self.assertIn('cancel-in-progress:', block)
-        content = re.search(r'(?ms)^  new-content-checks:\n(.*?)(?=^  [a-z][\w-]*:|\Z)', workflow)[1]
+        for name in ('windows-tests', 'frontend-tests', 'architecture-boundaries'):
+            block = self.job(workflow, name)
+            group = name.split('-')[0]
+            self.assertIn('concurrency:\n      group: ${{ github.workflow }}-' + group +
+                          '-${{ github.event_name }}-${{ github.ref }}', block)
+            self.assertIn("cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}", block)
+        content = self.job(workflow, 'new-content-checks')
         self.assertNotIn('concurrency:', content)
         self.assertIn('tools/scripts/check_ci_changes.py', content)
         self.assertNotIn('HEAD^', content)
-        self.assertIn("if: github.event_name == 'workflow_dispatch'", workflow)
+        release = self.job(workflow, 'release-readiness')
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", release)
+        self.assertIn('tools/scripts/check_repository.py release', release)
+        for scan_job in (content, release):
+            self.assertNotIn('upload-artifact', scan_job)
+            self.assertNotIn('continue-on-error', scan_job)
+            self.assertTrue(scan_job.rstrip().endswith('exit $LASTEXITCODE'))
         for checkout in re.finditer(r'(?ms)^      - uses: actions/checkout@.*?(?=^      - |\Z)', workflow):
             self.assertIn('persist-credentials: false', checkout[0])
+
+    def test_frontend_job_runs_the_daily_suite_independently(self):
+        workflow = (ROOT / '.github/workflows/ci.yml').read_text(encoding='utf-8')
+        frontend = self.job(workflow, 'frontend-tests')
+        backend = self.job(workflow, 'windows-tests')
+        self.assertIn('runs-on: windows-latest', frontend)
+        self.assertNotRegex(frontend, r'(?m)^ +(?:- )?(?:needs|if|permissions|continue-on-error):')
+        self.assertNotIn('node --test', workflow)
+        self.assertNotIn('npm ci', backend)
+        self.assertNotIn('test_frontend.cjs', backend)
+        self.assertIn('fetch-depth: 0', backend)
+        for action in ('checkout', 'setup-node'):
+            reference = re.search(rf'actions/{action}@[a-f0-9]{{40}}\b', backend)[0]
+            self.assertIn(reference, frontend)
+        self.assertIn("node-version: '24'\n          package-manager-cache: false", frontend)
+        for variable in ('NPM_CONFIG_CACHE', 'NPM_CONFIG_USERCONFIG', 'NPM_CONFIG_GLOBALCONFIG'):
+            self.assertIn(f'$env:{variable} = Join-Path', frontend)
+        flags = '--include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/'
+        guard = '\n          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }\n          '
+        install = (f'npm ci --prefix tools/typescript {flags}' + guard +
+                   f'npm ci --prefix tests/frontend {flags}\n          exit $LASTEXITCODE')
+        observation = 'run: node tools/scripts/build_observation.cjs check\n'
+        news = ('node tools/scripts/build_news.cjs typecheck' + guard +
+                'node tools/scripts/build_news.cjs check\n          exit $LASTEXITCODE')
+        daily = 'run: node tools/scripts/test_frontend.cjs daily\n'
+        offsets = [frontend.index(command) for command in (install, observation, news, daily)]
+        self.assertEqual(offsets, sorted(offsets))
 
     @unittest.skipUnless(os.name == 'nt', 'Windows scanner setup contract')
     def test_scanner_installation_uses_repository_work_and_checks_archive_hash(self):

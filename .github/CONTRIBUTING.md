@@ -18,11 +18,11 @@
 
 1. **核对现场。** 读任务 README、实际实现与相关官方文档，运行 `git status --short --branch`，核对是否存在合并、变基、拣选状态；确认当前分支与上游差异。遇到他人改动先协调文件归属，需要隔离时从明确基线建立独立分支/worktree，不能靠还原制造干净工作树。
 2. **登记一个目标。** 在本机任务 README 写目标、验收、负责人、拟改文件、当前状态、阻塞与证据。重构与功能分开，旁支问题只记录；先确认文件归属再新增代码。
-3. **准备所需环境并实现。** 新检出按下文环境章节准备；已有环境核验版本后复用。后端、普通前端、内置工作台与 Rust 分别使用所属入口，不必每次小改动都重建整个 EXE。
+3. **准备所需环境并实现。** 新检出按[环境和验证](#环境和验证)准备，已有环境先核验归属与版本。普通页面按[前端日常检查](#前端日常检查)准备，工作台、分发和原生构建按需单独执行。
 4. **运行相称验证。** 按下表选测试，阅读完整输出和退出码。记录失败、警告、跳过与未验证项；改动后重跑受影响检查，不能引用上轮或子任务的成功代替本轮证据。
 5. **预览与验收。** 界面改动先进入 develop 并提供真实页面预览，使用隔离 profile、允许的测试目录和实际 API。项目主导者确认后才合入、推送 main；单测、静态 HTML 和编译成功都不能替代此确认。
 6. **提交与推送。** 检查最终 diff，只显式暂存本次文件，再读 staged diff 和 Git 操作状态。每轮一个 Conventional Commit，说明为什么改。推送前运行 `git log --oneline origin/main..HEAD` 并核对实际上游的完整待推送区间，确认所有提交都在授权范围内；不强推或改写历史。
-7. **交接或结项。** 任务 README 更新实际命令、退出码、提交、预览/产物位置和下一步，并写明工作树已关闭的实际结果，或保留原因与负责人。暂停与待验收留在 current；确认结束后按文件管理指南保留原文、hash 与路径映射再归档。需要交付新 EXE 时进入 Windows 构建流水线。
+7. **交接或结项。** 在任务 README 更新本轮命令、退出码、失败和未验证项、提交、预览与产物位置、下一步，记录工作树关闭结果或保留原因和负责人。可用 `& $py -X utf8 tools/scripts/run_task.py example-task --check-handoff` 提示[指定任务的交接缺项](../docs/guides/development-files.md#当前任务入口)，将 `example-task` 换成任务短名。暂停与待验收留在 current，确认结束后保留原文、hash 和路径映射再归档。
 
 ### 代码与说明的可读性
 
@@ -43,19 +43,19 @@
 | 改动范围 | 验证入口 |
 | --- | --- |
 | 仅文档 | 相对链接、命令与实际入口核对，`git diff --check`，归属检查 |
-| Python 业务 | `python -m unittest -v tests.backend.<相关模块>`；跨模块改动检查 Import Linter |
-| 普通 JS / CSS / 页面 | 相关 `tests/frontend/*.cjs`；交互变化补实际浏览器预览/验收 |
+| Python 业务 | `& $py -X utf8 -m unittest -v tests.backend.<相关模块>`，跨模块改动检查 Import Linter |
+| 普通 JS / CSS / 页面 | [前端日常检查](#前端日常检查)，交互变化补真实浏览器预览和验收 |
 | 观察 / 资讯 TypeScript | 下文对应 typecheck/build/check；源码变更提交生成 JS，检查现有交付物时先 check |
 | 内置项目工作台 | 来源清单、相关 engine 测试及 [构建合同](#内置项目工作台源码与构建)；集成行为用 [真实预览](#studio-与内置项目工作台开发预览) |
 | Rust 观察后台 | [固定工具链](#windows-原生观察开发)的 fmt、test、clippy、build；发包使用 release 产物 |
-| 安装器 / 分发 | Windows 指南中的构建合同、产品闭包与安装验收；源码测试不能替代新 EXE |
+| 安装器 / 分发 | [前端分发专项](#前端分发专项)及 Windows 指南中的构建、产品闭包与安装验收 |
 
-新增文件或改变模块依赖时，运行：
+新增文件或改变模块依赖时，先按[环境和验证](#环境和验证)设置工具路径，再检查文件归属和依赖方向。
 
 ```powershell
-python tools/scripts/check_architecture.py layout
+& $py tools/scripts/check_architecture.py layout
 if ($LASTEXITCODE -ne 0) { throw 'Layout check failed' }
-lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
+& $lint --config tools/architecture/importlinter.ini --no-cache --no-logo
 if ($LASTEXITCODE -ne 0) { throw 'Import contracts failed' }
 ```
 
@@ -73,9 +73,9 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 公开指南放 `docs/guides/`，架构与契约放 `docs/architecture/`，接入示例放 `docs/examples/`，`docs` 根只保留 [README.md 索引](../docs/README.md)；开发脚本放 `tools/scripts/`。活跃任务记录放 ignored `docs/current/<feature>/`，以 README.md 记录目标、验收、负责人、文件归属、状态、阻塞及证据链接；历史记录放 ignored `docs/archive/<feature>/`。日志、截图、隔离数据与构建产物放 ignored `work/<feature>/`，旧材料放 `work/archive/<feature>/`；`current`、`archive` 根只放任务目录，`work` 根另保留 README.md 索引。本机记录不提交，整理时保留原文、失败证据和旧路径到新位置的清单。下文命令均从仓库根目录执行。
 
-一次性脚本、临时 clone、缓存、构建输出、预览 profile 和需留证的 TEMP/TMP 必须在本检出 `work/<feature>/` 下，不能为了缩短路径在盘根创建 `ce-*` 副本，也不能改用户或系统临时目录。正式构建沿用已有 `work/ce-native`、`work/workbench-engine-build/<run>/`；普通自动清理的单测可使用系统 Temp。需要临时环境时只给该子进程传任务内的环境变量；用完清理可重建内容，报告与失败日志按任务留存。历史脚本的旧绝对路径保留为证据，恢复前须重新核对，不能直接重跑。`python tools/scripts/check_architecture.py layout` 同时检查本机文档和 work 根散件；显式 `--files` 只检查给定发布候选。
+一次性脚本、临时 clone、缓存、构建输出、预览 profile 和需留证的 TEMP/TMP 必须在本检出 `work/<feature>/` 下，不能为了缩短路径在盘根创建 `ce-*` 副本，也不能改用户或系统临时目录。正式构建沿用已有 `work/ce-native`、`work/workbench-engine-build/<run>/`；普通自动清理的单测可使用系统 Temp。需要临时环境时只给该子进程传任务内的环境变量；用完清理可重建内容，报告与失败日志按任务留存。历史脚本的旧绝对路径保留为证据，恢复前须重新核对，不能直接重跑。`& $py tools/scripts/check_architecture.py layout` 同时检查本机文档和 work 根散件；显式 `--files` 只检查给定发布候选。
 
-具体流程见[开发文件与产物管理](../docs/guides/development-files.md)。新一次性 driver 先登记 current 任务，再经 `python tools/scripts/run_task.py <feature> --output <产物> -- <命令>` 运行；实际写入从 `CE_TASK_WORK_DIR` 派生。入口检查声明路径、固定任务 cwd 和子进程临时目录，不能替代阅读 driver 的真实写入。结项保留最终验收、实际失败、映射清单及仍被引用的构建输入，再整理其他可重建材料；不按日期清空 archive。README 顶部明确当前状态，结束后归档；暂停和待验收保持 current。提交前额外核对原有合并/变基/拣选状态，独立任务不能消费别人的未完成合并。ignored 证据需要另行备份，不自行选择外部目录或上传。
+具体流程见[开发文件与产物管理](../docs/guides/development-files.md)。新一次性 driver 先登记 current 任务，再经 `& $py tools/scripts/run_task.py <feature> --output <产物> -- <命令>` 运行；实际写入从 `CE_TASK_WORK_DIR` 派生。入口检查声明路径、固定任务 cwd 和子进程临时目录，不能替代阅读 driver 的真实写入。结项保留最终验收、实际失败、映射清单及仍被引用的构建输入，再整理其他可重建材料；不按日期清空 archive。README 顶部明确当前状态，结束后归档；暂停和待验收保持 current。提交前额外核对原有合并/变基/拣选状态，独立任务不能消费别人的未完成合并。ignored 证据需要另行备份，不自行选择外部目录或上传。
 
 ### OpenClaw 飞书接入补丁
 
@@ -87,7 +87,7 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 正式组装入口 `tools/packaging/build_openclaw_feishu.py` 接受 `--source` 独占固定源码目录、`--node` 明确 Node 可执行文件、`--pnpm` 固定版本包的 `bin/pnpm.mjs`，以及仓库 `work/<feature>/` 下尚不存在的 `--output`。源码须已独立安装上述测试与构建的依赖；上游测试 SDK 的 worker 编译会引用其它插件入口与 UI 测试配置，稀疏检出须覆盖真实导入闭包。组装入口不安装依赖、不启动模型或部署。
 
-入口先核 HEAD、原文件完整 hash、patch/LICENSE hash、实际 Node/pnpm 版本，再在输出目录从原始字节正反应用 U0 patch 并严格核重建字节。应用使用 `git apply --unidiff-zero`，不忽略空白或尝试模糊匹配。原源码只允许未改动基线或精确匹配本 patch 的已应用状态；不覆盖其它工作。`--check` 仅作这些校验；完整运行再执行上述官方测试和局部 runtime 构建，产出 runtime 文件、逐文件 hash、命令日志与 receipt，失败也记录 receipt。子进程临时目录归该输出，不改系统 TEMP/TMP。构建器边界验证使用 `python -m unittest -v tests.backend.test_openclaw_feishu_build`。
+入口先核 HEAD、原文件完整 hash、patch/LICENSE hash、实际 Node/pnpm 版本，再在输出目录从原始字节正反应用 U0 patch 并严格核重建字节。应用使用 `git apply --unidiff-zero`，不忽略空白或尝试模糊匹配。原源码只允许未改动基线或精确匹配本 patch 的已应用状态；不覆盖其它工作。`--check` 仅作这些校验；完整运行再执行上述官方测试和局部 runtime 构建，产出 runtime 文件、逐文件 hash、命令日志与 receipt，失败也记录 receipt。子进程临时目录归该输出，不改系统 TEMP/TMP。构建器边界验证使用 `& $py -X utf8 -m unittest -v tests.backend.test_openclaw_feishu_build`。
 
 `--pack` 与 `--check` 互斥，在本轮测试与 runtime 构建之后调用固定上游 npm manifest overlay 和 `npm pack --json --ignore-scripts`，不执行发布脚本。需要所选 Node 工具链相邻的 npm CLI；依赖打包可能访问公共 npm registry，缓存、空 npm 配置和 HOME 均属于本次输出。检查通过后，构建收据写入 `packageBuilt` 和 tgz 的 SHA-256。测试与运行时构建的完整输出分别保存在 `command-1.log` 和 `command-2.log`。安装验收在隔离的固定版本宿主中单独进行，记录同一 tgz 的 SHA-256、实际加载入口和注册的飞书通道。许可或包检查失败保留失败收据。
 
@@ -120,6 +120,32 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 
 ## 环境和验证
 
+以下示例在 Windows 的专用 PowerShell 会话中从检出根目录逐条执行。按需准备对应工具，每条外部命令结束后立即核对 `$LASTEXITCODE` 和完整输出。失败时停下依赖它的步骤，记录失败并继续独立检查。
+
+**Python 和架构工具。** 新检出先确认 `python --version` 为 3.12，且没有 `.venv`，再运行 `python -m venv .venv`。已有环境核对归属后复用。安装命令仅在首次准备或更新依赖时执行。
+
+```powershell
+$py = (Resolve-Path .venv/Scripts/python.exe).Path
+& $py -c "import sys; print(sys.executable, sys.prefix, sys.version)"
+& $py -m pip install -e .
+& $py -m pip install -r tools/packaging/requirements.txt
+& $py -m pip --isolated install -r tools/architecture/requirements.txt
+& $py -m pip check
+$lint = (Resolve-Path .venv/Scripts/lint-imports.exe).Path
+& $lint --version
+```
+
+核对解释器和环境根指向本树 `.venv`，Import Linter 为 2.15。后端全套含 Windows 原生接口，按下文核对 Node 24 并准备[固定扫描器](#内容和秘密检查)后运行 `& $py -X utf8 -m unittest discover -s tests -v`。缺平台或材料导致的跳过单列。要复现 CI 的完整 Windows 作业，另按下文执行 Python 分发构建和[原生观察检查](#windows-原生观察开发)。本机固定 MCP 1.30.0，远端 reader 使用独立环境。
+
+**Node 24。** 将示例路径替换为已安装的 Node 24 和 npm CLI。可用 `Get-Command node -All` 查找。核对版本后复用这两个变量，避免用默认的 `npm.cmd` 切到另一版本的 Node。
+
+```powershell
+$node = 'C:/example/node24/node.exe'
+$npmCli = 'C:/example/npm/bin/npm-cli.js'
+& $node --version
+& $node $npmCli --version
+```
+
 ### 内置项目工作台源码与构建
 
 正式入口支持 `--check-only` 预检、`--store-dir` 下载缓存以及受校验的 `--reuse-build` 后段重新组装，具体限制见 [Windows 构建流水线](../docs/guides/windows.md#构建与技术预发布)。原始字节需要固定的文件由 `.gitattributes` 声明换行；来源清单和材料摘要必须与审核后的实际字节一致，不能靠切换全局 `core.autocrlf` 修复某个候选。
@@ -137,24 +163,24 @@ Import Linter 的固定依赖在 `tools/architecture/requirements.txt`。内容/
 构建使用显式 Node 24 和 pnpm 12.14.0 原生可执行文件；开发 Node 与随包运行时的 pin 分开核对。root/mobile/cloud 保持各自锁文件，依赖准备禁用未列出的安装脚本。入口不安装全局工具、不启动客户端、不运行个人 Agent：
 
 ```powershell
-python tools/packaging/workbench_engine.py check-source
-python tools/packaging/workbench_engine.py build --node C:/example/node24/node.exe --pnpm C:/example/pnpm/pnpm.exe --scratch-root C:/example/checkout/work/ce-native --run-dir C:/example/checkout/work/workbench-engine-build/local --materials C:/example/checkout/work/windows-release/inputs/engine-materials
-python tools/packaging/workbench_engine.py check-output --run-dir C:/example/checkout/work/workbench-engine-build/local
+& $py tools/packaging/workbench_engine.py check-source
+& $py tools/packaging/workbench_engine.py build --node $node --pnpm C:/example/pnpm/pnpm.exe --scratch-root C:/example/checkout/work/ce-native --run-dir C:/example/checkout/work/workbench-engine-build/local --materials C:/example/checkout/work/windows-release/inputs/engine-materials
+& $py tools/packaging/workbench_engine.py check-output --run-dir C:/example/checkout/work/workbench-engine-build/local
 ```
 
 替换为自己的绝对工具/检出路径。每次使用新的证据目录，Windows native scratch 路径应短；失败保留日志。构建固定执行 packages、移动资源生成、mobile web、原生依赖、Web和Windows运行时。来源SHA、宿主SHA和实际产物hash分别记录；`out/`、`.build/`、依赖缓存与证据不提交。`--materials` 提供审核后的源码/提供者和许可材料，由 `workbench_materials.py` 在本次产物生成后精确绑定，再由原 collector 核完整闭包；不再依赖编译后预期失败和手工改 hash。材料准备与完整桌面出包命令只维护在 [Windows 构建流水线](../docs/guides/windows.md#构建与技术预发布)。Android签名/推送身份与自建服务仍需分别验收，不能用本机编译成功替代。
 
-journal v4 身份变更的降级数据使用 `node tools/packaging/export_workbench_journal_v3.mjs <source-db> <new-output-directory>`（显式 Node 24 和本检出独立依赖）。它保留源数据库，通过 SQLite backup API 导出含 WAL 的一致副本，在副本内转换地址/回执后发布独立 v3 数据文件；目标目录必须全新，失败的 pending 文件保留，不覆盖已有产物。实际回退前停止应用和 Agent，再导出最后写入；该工具不安装旧版本、不替换运行中的 profile，也不处理配置/其他数据迁移，不能单凭导出成功宣称整个应用已回退。
+journal v4 身份变更的降级数据使用 `& $node tools/packaging/export_workbench_journal_v3.mjs <source-db> <new-output-directory>`（显式 Node 24 和本检出独立依赖）。它保留源数据库，通过 SQLite backup API 导出含 WAL 的一致副本，在副本内转换地址/回执后发布独立 v3 数据文件；目标目录必须全新，失败的 pending 文件保留，不覆盖已有产物。实际回退前停止应用和 Agent，再导出最后写入；该工具不安装旧版本、不替换运行中的 profile，也不处理配置/其他数据迁移，不能单凭导出成功宣称整个应用已回退。
 
 Windows 原生 Hook 使用 `web/workbench-engine/native/windows-agent-hook`，正式入口为 `web/workbench-engine/config/scripts/build-windows-agent-hook.mjs`，默认交付文件是该包下 `.build/zkyq-agent-hook.exe`。该包的 `target/` 与 `.build/` 为该入口精确声明的编译目录，不进入源码清单；打包只收集上述 EXE，其他目录仍按来源清单核验。改名验收核对实际 PE 属性、原执行权限和真实 EXE 的中性响应及本机事件上报。
 
-字体、供应商图标、完整界面静态导入资源及Windows launcher编译图标仅按清单精确字节和完整notice放行；未知媒体、上游执行规则、私人fixture和任意嵌套docs仍拒绝。文本仍经隐私与Gitleaks扫描，changes模式按被检查commit自己的清单核验。对应用来源/构建规则的修改运行：
+字体、供应商图标、完整界面静态导入资源及Windows launcher编译图标仅按清单精确字节和完整notice放行；未知媒体、上游执行规则、私人fixture和任意嵌套docs仍拒绝。文本仍经隐私与Gitleaks扫描，changes模式按被检查commit自己的清单核验。修改来源或构建规则时先运行 `check-source`，核对固定上游、文件集合、适配摘要、资源与许可路径。另按[前端日常检查](#前端日常检查)准备 `tests/frontend` 锁定的 yaml，再运行下列定向验证。来源检查不覆盖内容扫描、产品构建或安装验收。
 
 ```powershell
-python -m unittest -v tests.backend.test_workbench_engine_build tests.backend.test_architecture tests.backend.test_repository_checks tests.backend.test_packaging
-node --test tests/frontend/test_workbench_engine_provenance.cjs
-python tools/scripts/check_architecture.py layout
-lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
+& $py -X utf8 -m unittest -v tests.backend.test_workbench_engine_build tests.backend.test_architecture tests.backend.test_repository_checks tests.backend.test_packaging
+& $node --test tests/frontend/test_workbench_engine_provenance.cjs
+& $py tools/scripts/check_architecture.py layout
+& $lint --config tools/architecture/importlinter.ini --no-cache --no-logo
 ```
 
 ### Studio 与内置项目工作台开发预览
@@ -189,7 +215,7 @@ lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
 开发预览默认沿用启动进程的本机工具路径、用户目录、Git 与 Agent 配置，应用项目库和运行时状态仍写入显式指定的独立 profile；不复制账号凭据。可登记本机真实项目进行开发，也可使用合成 Git 项目复现问题。完成源码单元构建后，用开发入口启动。`--workspace-root` 只填写本次允许使用的项目目录，可重复传入；各路径必须使用本机实际绝对路径：
 
 ```powershell
-python tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/preview/profile --build-run C:/example/checkout/work/workbench-engine-build/local --git C:/example/git/git.exe --workspace-root C:/example/checkout/work/preview/repo --port 8769
+& $py tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/preview/profile --build-run C:/example/checkout/work/workbench-engine-build/local --git C:/example/git/git.exe --workspace-root C:/example/checkout/work/preview/repo --port 8769
 ```
 
 需要空白工具环境做隔离测试时，在命令末尾加 `--isolated-environment`；此时 PATH、HOME 和 Agent 配置目录改用预览专用值。通常的本机开发不加这个参数。继承环境只决定工具与配置从哪里读取，不代表 Agent 已登录、启动成功或完成模型调用；验收须分别记录。
@@ -206,13 +232,13 @@ python tools/scripts/preview_workbench.py --data-dir C:/example/checkout/work/pr
 
 `workspace/news_hot.py` 从窗口内的候选中筛选近期 AI 报道，按规范化的原文链接去重，以标题和摘要的 TF-IDF 查找可能相关的报道，再比较标题中的动作、数字与文字重合情况来归并事件。近 48 小时内每个独立原文域名取最新一次报道，按 24 小时半衰期加权求和，最多展示十个事件。网关把榜单和事件详情保存在当前 profile 的 `news-reader/hot-editions.sqlite3`。同主体、同命名产品及同版本的中英明确发布标题可归并，带额外用途文字的标题仍按原有规则判断。SQLite 短暂锁冲突时按同一窗口有界重试。当期窗口没有可用的来源记录时，页面可以继续显示已发布的一期和实际出榜日期。
 
-运行 `python tools/scripts/preview_studio.py --port 8786`，打开 `http://127.0.0.1:8786/hot` 可查看固定样本。此预览从 `web/workspace/hot-data.js`、`hot-story-data.json` 读取榜单与事件详情。验证每日更新请启动本地网关。
+运行 `& $py tools/scripts/preview_studio.py --port 8786`，打开 `http://127.0.0.1:8786/hot` 可查看固定样本。此预览从 `web/workspace/hot-data.js`、`hot-story-data.json` 读取榜单与事件详情。验证每日更新请启动本地网关。
 
 `preview_studio.py` 也可用于 Studio 静态资源检查。Studio 依赖业务 API 的部分会显示数据加载失败。定向验证：
 
 ```powershell
-node --test tests/frontend/test_orca_surface.cjs
-python -m unittest tests.backend.test_studio_preview_server -v
+& $node --test tests/frontend/test_orca_surface.cjs
+& $py -X utf8 -m unittest tests.backend.test_studio_preview_server -v
 ```
 
 ### 独立游戏创作预览
@@ -222,7 +248,7 @@ python -m unittest tests.backend.test_studio_preview_server -v
 此功能是源码检出预览。显式配置 Godot 引擎和已存在的本机项目库目录：
 
 ```powershell
-python -m control_everything.http.creator --engine <ENGINE_EXE> --library <LIBRARY_DIR> --port 8770
+& $py -m control_everything.http.creator --engine '<ENGINE_EXE>' --library '<LIBRARY_DIR>' --port 8770
 ```
 
 库位于仓库内时，只允许根 `work/` 下的独立目录；也可选仓库外目录，但不能包含本仓库、引擎或安装资源。项目库以 UUID 分隔各工程的 `project/` 源码、`project.json` 元数据、`brief.md` 创作说明与 `runs/` 运行记录。不要将这些实际数据提交到源码库。
@@ -240,8 +266,8 @@ Agent 源码接入由项目工作区持续建设。可选 `--agent-client-url <W
 页面只由独立 loopback 服务提供，与 Studio 共享样式，不修改生产网关或加入生产资源包。定向纯 Node 检查：
 
 ```powershell
-node --test tests/frontend/test_creator_ui.cjs tests/frontend/test_orca_surface.cjs
-node --check web/workspace/creator.js
+& $node --test tests/frontend/test_creator_ui.cjs tests/frontend/test_orca_surface.cjs
+& $node --check web/workspace/creator.js
 ```
 
 真实项目创建/重启、引擎窗口、好坏导入检查、页面宽窄屏/明暗/键盘及项目工作区返回由验收负责人另行运行并记录命令、退出码和失败；Node 合同不能代替这些证据。
@@ -270,30 +296,16 @@ node --check web/workspace/creator.js
 
 沙箱准备请求由 `http/sandbox_routes.py` 处理，权限原语归 `platform/windows_acl.py`，准备状态和恢复证据归 `execution/sandbox_preparations.py`。准备确认绑定目录 ID、对象身份、当前权限摘要和代次；执行、准备与恢复共用跨进程目录租约，目录租约先于配置状态锁。仅为项目根补充当前用户所缺的准备权限，不向子项传播用户授权；恢复仅在对象及当前权限与记录完全匹配时恢复该根 DACL，不撤销 DSH 后续持久沙箱标签。缓存和恢复证据留在本机 profile，不进入提交。
 
-开发环境先按下文安装 editable 包，再显式安装固定工具，从根执行：
+按[环境和验证](#环境和验证)准备本树的 editable 包与固定工具，执行[归属与依赖检查](#按改动选择验证)。要验证反向依赖能否被拒绝，另运行以下命令。
 
 ```powershell
-python -m pip --isolated install -r tools/architecture/requirements.txt
-python tools/scripts/check_architecture.py layout
-lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
-python tests/e2e/verify_architecture.py --output work/architecture-check-unique
+& $py tests/e2e/verify_architecture.py --linter $lint --output work/architecture-check-unique
 ```
 
-最后一个命令要求新的证据目录，只复制 Git 候选中的 Python 源码，分别证明合法依赖可用、顶层/函数内/子模块/间接反向依赖会被拒绝。它不修改源树，不访问个人数据。工具不会自动安装或回退全局版本；Import Linter 固定 2.15，仅用于开发。规则采用官方 [forbidden 合同](https://import-linter.readthedocs.io/en/stable/contract_types/forbidden/)的后代及间接依赖检查，不靠宽泛 ignore 放过旧耦合。
+该命令要求新的证据目录，只复制 Git 候选中的 Python 源码，分别证明合法依赖可用、顶层/函数内/子模块/间接反向依赖会被拒绝。它不修改源树，不访问个人数据。工具不会自动安装或回退全局版本；Import Linter 固定 2.15，仅用于开发。规则采用官方 [forbidden 合同](https://import-linter.readthedocs.io/en/stable/contract_types/forbidden/)的后代及间接依赖检查，不靠宽泛 ignore 放过旧耦合。
 
 文件归属检查只读候选路径；新增功能包、前端分组或构建单元须同时更新归属表与规则。秘密/媒体检查、业务测试和独立审查各有职责，不能用其中一项替代其余检查。
 
-使用 Windows、Python 3.12 和 Node.js 24。Python 全套测试包含 Windows 原生接口；观察类型/构建合同另需下节固定项目编译器，没有根目录 npm 包或运行时 Node 桥接。以下创建命令仅适用于没有 `.venv` 的新检出；已有环境先确认归属和版本，不覆盖他人的环境，必要时选择独立工作树。再从仓库根目录执行：
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e .
-.\.venv\Scripts\python.exe -m pip install -r tools/packaging/requirements.txt
-.\.venv\Scripts\python.exe -m pip check
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-基础测试使用合成配置、临时文件和 mock，不需要作者服务器或个人工具。首次完整测试涉及固定 Gitleaks 检查时，先按下文安装已核验工具；不能把缺工具跳过称为完整检查通过。本机 requirements 固定 MCP 1.30.0，远端新 reader 环境另用 tools/remote-reader/requirements.txt，不能把两套环境混为一次升级。
 
 ### Python 分发构建
 
@@ -318,11 +330,26 @@ Windows 构建同时生成运行 payload 和同级 `session-panel-<version>-sour
 
 观察输入仅 `web/workspace/observation.ts` 与 `observation.types.d.ts`，manifest固定唯一输出 `observation.js`。资讯另用 `news.ts/news.types.d.ts`、`tools/typescript/news.manifest.json`，固定唯一输出 `web/workspace/news.js`。两配置为 `tools/typescript/tsconfig.observation.json` 和 `tools/typescript/tsconfig.news.json`，其中路径相对配置所在目录解析。两入口在 `tools/scripts/frontend_compile.cjs` 复用同一小型编译流程，每个目标分别核完整输入/输出与窗口出口，不接任意路径或动态manifest参数。两配置开严格检查、禁止 map/inline源码及声明输出，保持普通 IIFE/Window API；不引入 React/Vite/模块加载器。任务中心等现有 JS 保留独立归属。
 
-固定官方 `typescript@5.9.3`，真实 package-lock.json 一起提交。已有正确项目工具不重复准备；缺失时 build/check 明确非零，不联网、不找全局 tsc。首次或干净复现的准备是单独显式动作，仅作用于自己检出的 `tools/typescript/node_modules`；`npm ci` 会清该工具包依赖目录，先确认归属。下面在专用 PowerShell 会话从仓库根执行，两个通用示例路径须替换为已安装的 Node24 和 npm CLI，不能让宿主 npm.cmd 偷换 Node：
+使用[环境和验证](#环境和验证)中的 Node 24 和[日常检查](#前端日常检查)的固定编译器。修改 TypeScript 后运行对应命令并提交生成的 JS。
 
 ```powershell
-$tsNode = 'C:/example/node24/node.exe'
-$tsNpmCli = 'C:/example/npm/bin/npm-cli.js'
+& $node tools/scripts/build_observation.cjs typecheck
+& $node tools/scripts/build_observation.cjs build
+& $node tools/scripts/build_news.cjs typecheck
+& $node tools/scripts/build_news.cjs build
+```
+
+验证已有交付物时直接做下方检查，避免先 build 覆盖手改痕迹。构建器使用 [TypeScript Compiler API](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API) 的完整诊断，`check` 只比对临时输出集合和字节。编译失败保留旧 JS，不自动安装或查找全局 tsc。源码、类型、配置、清单、包与锁、构建器及生成 JS 均须进入发布候选。
+
+资讯 Node 合同使用合成DOM/时钟/来源投影，不能替代真实worker/HTTP/Edge验收。验收负责人可对自己已运行的合成profile执行 `& $node tests/e2e/verify_daily_news.cjs --base-url http://127.0.0.1:14401 --owned-fixture --output <本次绝对ignored证据目录>`；可选 `--legacy-base-url` 指向另一个自有legacy实例，`--synthetic-news` 只替新闻路由，以受控时间验证分组/摘要/过期与草稿。harness不建服务、不修改真实数据库；默认真实HTTP读取与合成新闻模式分别记证据，不把后者当真实公共源可用。真实待办写后隔离、失败采集清理与宽窄屏截图仍由验收负责人分别留证。
+
+### 前端日常检查
+
+普通页面、模拟 DOM 和工作台来源测试只需本树两份开发依赖。`tools/typescript` 固定 TypeScript 5.9.3，`tests/frontend` 固定 happy-dom 20.14.5 和 yaml 2.9.1。两处各用自己的 `package.json` 和 `package-lock.json`，不需要安装工作台和移动端依赖。
+
+首次准备或按锁重装时，先核实两个 `node_modules` 都归本树且不是链接。[npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci) 会清空对应依赖目录。已有正确版本时跳过安装。沿用[已核验的工具路径](#环境和验证)，在专用会话中隔离 npm 配置。
+
+```powershell
 Get-ChildItem Env:NPM_CONFIG_* | ForEach-Object { Remove-Item -LiteralPath "Env:$($_.Name)" }
 Remove-Item -LiteralPath Env:NODE_OPTIONS, Env:NODE_PATH -ErrorAction SilentlyContinue
 $tsPreparation = Join-Path (Get-Location) 'work/frontend-observation/npm-ci'
@@ -332,32 +359,36 @@ $env:NPM_CONFIG_USERCONFIG = Join-Path $tsPreparation 'user.npmrc'
 $env:NPM_CONFIG_GLOBALCONFIG = Join-Path $tsPreparation 'global.npmrc'
 [System.IO.File]::WriteAllText($env:NPM_CONFIG_USERCONFIG, '')
 [System.IO.File]::WriteAllText($env:NPM_CONFIG_GLOBALCONFIG, '')
-& $tsNode --version
-& $tsNode $tsNpmCli --version
-# Confirm Node v24 before the explicit dependency preparation.
-& $tsNode $tsNpmCli ci --prefix tools/typescript --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+& $node $npmCli ci --prefix tools/typescript --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
 if ($LASTEXITCODE -ne 0) { throw 'Fixed TypeScript preparation failed' }
+& $node $npmCli ci --prefix tests/frontend --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/
+if ($LASTEXITCODE -ne 0) { throw 'Frontend test preparation failed' }
 ```
 
-日常复用已准备工具，从根目录执行；`node`须是上面核过的Node24（可用 `& $tsNode` 替换）：
+`list` 只核对 Git 已跟踪和未忽略的新文件，不用安装依赖。新增 `tests/frontend/test_*.cjs` 默认进 `daily`。专项、辅助文件或新目录要先在 `tools/scripts/test_frontend.cjs` 登记。重复、失效或无归属的分类会失败。其余四条与 CI 前端作业一致。
 
 ```powershell
-node tools/scripts/build_observation.cjs typecheck
-node tools/scripts/build_observation.cjs build
-node tools/scripts/build_observation.cjs check
-node tools/scripts/build_news.cjs typecheck
-node tools/scripts/build_news.cjs build
-node tools/scripts/build_news.cjs check
-node --test tests/frontend/test_execution_ui.cjs tests/frontend/test_progress_ui.cjs tests/frontend/test_workspace_history_ui.cjs tests/frontend/test_observation_ui.cjs tests/frontend/test_task_center_ui.cjs tests/frontend/test_observation_build.cjs tests/frontend/test_news_ui.cjs tests/frontend/test_news_build.cjs tests/frontend/test_quota_ui.cjs
+& $node tools/scripts/test_frontend.cjs list
+& $node tools/scripts/build_observation.cjs check
+& $node tools/scripts/build_news.cjs typecheck
+& $node tools/scripts/build_news.cjs check
+& $node tools/scripts/test_frontend.cjs daily
 ```
 
-修改 TS 后先 build 并提交生成 JS；验证已有交付物时直接 check，不能先 build 洗掉手改字节。编译/emit/校验失败不会覆盖旧 JS；旧 JS 存在也不代表编译成功。check用fresh临时输出比较完整集合/字节，不修产物。源码、类型、配置、package/lock、manifest、builder及生成JS都须进入显式发布候选；缓存、node_modules、日志留ignored work，不能以子集扫描称整包通过。
+日常组缺固定依赖、启动错误或用例失败均返回非零。记录实际文件、用例数、耗时和跳过原因。模拟 DOM 结果不替代浏览器验收、工作台 Vitest、分发专项或设备测试。
 
-仅维护者在新建工具包或经审版本更新时重新生成锁：沿用上述隔离配置，`Push-Location tools/typescript` 后执行 `& $tsNode $tsNpmCli install --package-lock-only --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/`，检查退出码并在 `finally` 中 `Pop-Location`，随后核 package/lock diff。实际 npm10.9.8 的首次 install --prefix 曾出现路径错误及 file: 自依赖；已验证成功的首次锁生成形式是该专属cwd、**不传prefix**。不要把首次install与消费已有锁的 `npm ci --prefix` 混为一条已验命令；CI保留后一条命令，远端运行仍须另留证。
+仅维护者在新建包或审核升级时，使用上述隔离配置，在对应包目录运行 `& $node $npmCli install --package-lock-only --include=dev --ignore-scripts --no-audit --no-fund --registry=https://registry.npmjs.org/`，再回仓库根核对包和锁的 diff、来源、完整性，确认没有本地自依赖。首次生成锁不传 `--prefix`，npm 10.9.8 曾生成 `file:` 自依赖。升级 happy-dom 或 yaml 时同时核对引擎根锁中的版本，重跑来源测试。
 
-采用[TypeScript Compiler API](https://github.com/microsoft/TypeScript/wiki/Using-the-Compiler-API)的完整Program诊断与受控emit，及[npm ci](https://docs.npmjs.com/cli/v10/commands/npm-ci)的锁一致性/不改锁语义；不使用仅转译、全局工具或隐式安装。CI只准备同一个工具包、先观察check及资讯typecheck/check、再运行上述全部Node合同，缺工具或字节漂移即失败，不先build洗脏输出；普通用户启动Python仍只读取已交付JS。已有固定工具不因新增资讯再安装，原锁和版本不变。
+### 前端分发专项
 
-资讯 Node 合同使用合成DOM/时钟/来源投影，不能替代真实worker/HTTP/Edge验收。验收负责人可对自己已运行的合成profile执行 `node tests/e2e/verify_daily_news.cjs --base-url http://127.0.0.1:14401 --owned-fixture --output <本次绝对ignored证据目录>`；可选 `--legacy-base-url` 指向另一个自有legacy实例，`--synthetic-news` 只替新闻路由，以受控时间验证分组/摘要/过期与草稿。harness不建服务、不修改真实数据库；默认真实HTTP读取与合成新闻模式分别记证据，不把后者当真实公共源可用。真实待办写后隔离、失败采集清理与宽窄屏截图仍由验收负责人分别留证。
+仅在需要检查分发记录时串行运行 `test_distribution_cross_tool.cjs` 和 `test_distribution_record.cjs`。在本检出的 `web/workbench-engine` 及其 `mobile` 目录分别用 pnpm 12.14.0 按各自锁执行 `pnpm install --frozen-lockfile --ignore-scripts --config.enableGlobalVirtualStore=false --virtual-store-dir=node_modules/.pnpm`。安装前核实依赖目录归属和链接，安装后确保工作台根目录的 `node_modules/.pnpm` 可枚举。专项实际调用 esbuild、Vite 和 Python，移动端打包需要足够内存与临时空间。准备后回到仓库根目录执行。
+
+```powershell
+$env:PYTHON = $py
+& $node tools/scripts/test_frontend.cjs distribution
+```
+
+若有经核验的正式许可输入，运行前将 `PACKAGING_NOTICE_INPUTS` 指向对应 JSON 文件。未提供时只跳过依赖该材料的完整移动端许可用例，须记录该缺口。缺少引擎或 mobile 依赖、内存耗尽均算失败。专项通过仍需另验安装与真机。
 
 ### Windows 原生观察开发
 
@@ -378,7 +409,7 @@ rustup toolchain install 1.97.1-x86_64-pc-windows-msvc --profile minimal --compo
 .\.venv\Scripts\python.exe -B -X utf8 tools/scripts/build_observer.py test
 .\.venv\Scripts\python.exe -B -X utf8 tools/scripts/build_observer.py clippy
 .\.venv\Scripts\python.exe -B -X utf8 tools/scripts/build_observer.py build
-node --test tests/frontend/test_observation_ui.cjs
+& $node --test tests/frontend/test_observation_ui.cjs
 ```
 
 应用 Cargo.lock 提交源码，EXE/PDB、安装 manifest、工具链和日志均不提交。产物固定在 `work/native-observer/install`；正在使用的后台应先通过其已核验 CLI 正常停止，再替换产物。HTTP 不搜索 PATH 中同名后台，不在请求中编译。`native/observer/protocol.json`记录跨语言字段与身份测试向量，`src/protocol.rs`为严格请求解析；修改协议必须同步 Python 消费与合同测试。消息协议为v2，profile身份哈希和管道命名空间仍为v1，避免同一profile并行两套采样者。升级须先用旧固定产物正常停止自有daemon再替换，身份/协议不匹配时明确失败。登记配置v3由Python唯一管理，原生只接收有界快照；原生schema变更由单一负责人维护后交Python消费。Rust 单元测试仅用纯输入和当前测试进程，不启动现场 Agent；真实管道/后台生命周期、可见窗口及浏览器验收另由验收负责人执行并留证。
@@ -399,12 +430,12 @@ $checkData = Join-Path (Get-Location) 'work/new-member-profile'
 浏览器 harness 另需已安装 Microsoft Edge，使用 Playwright Library。仅将 npm 依赖装入 ignored work/browser，根目录不增加 npm 构建层：
 
 ```powershell
-npm install --prefix work/browser playwright
+& $node $npmCli install --prefix work/browser playwright
 $env:NODE_PATH = (Resolve-Path work/browser/node_modules).Path
-node -e "console.log(require.resolve('playwright'))"
-node tests/e2e/verify_control_everything.cjs --fixture
-node tests/e2e/verify_execution.cjs --fixture
-node tests/e2e/verify_workspace.cjs --fixture
+& $node -e "console.log(require.resolve('playwright'))"
+& $node tests/e2e/verify_control_everything.cjs --fixture
+& $node tests/e2e/verify_execution.cjs --fixture
+& $node tests/e2e/verify_workspace.cjs --fixture
 ```
 
 三个脚本均使用普通 require('playwright') 和 Edge 的 msedge channel，合成模式不会访问私人会话或真实执行 API。verify_profile.cjs 的 protocol/http 两种模式另需独立合成数据与临时 loopback 服务，由验收负责人按其参数配置。上述测试和 CI 不证明私人环境可用；失败、警告、跳过和缺环境都应保留。
@@ -417,7 +448,7 @@ node tests/e2e/verify_workspace.cjs --fixture
 
 ### 管理库与离线迁移验证
 
-管理库、profile 配置和备份清单分别版本化。新库使用 schema 19，新增事项比较、候选及定向意见三张表。旧库先停止服务，再显式运行 `python -m control_everything.profile migrate-tasks --data-dir <绝对目录>` 备份并升级。恢复支持 schema 1 至 19 的备份，保留备份原结构；旧结构恢复后仍须显式迁移。版本与表集合见 `src/control_everything/workspace/task_schema.py`，备份合同见 `src/control_everything/profiles/profile_import.py`。
+本版源码新库使用 schema 19，新增事项比较、候选及定向意见三张表。标签 `v0.1.0a21` 的源码为 schema 18。profile 配置独立兼容 v1 至 v5。备份按源库版本生成，本版接受版本 1 至 19，恢复保留原结构。停用相关实例后，按[导入与恢复](../docs/guides/usage.md#导入旧记录与恢复)核对 `status` 或 `restore` 输出。结构 1 至 18 显示 `migration_required` 时，运行 `& $py -X utf8 -m control_everything.profile migrate-tasks --data-dir '<绝对目录>'` 备份并升级。版本依据见 [task_schema.py](../src/control_everything/workspace/task_schema.py)、[profile_import.py](../src/control_everything/profiles/profile_import.py) 和 [task_migration.py](../src/control_everything/profiles/task_migration.py)。
 
 任务事项本体写入task_items，tasks/todos仅为保留原ID的只读视图；运行、派发、交付与审核分别保存到所属账本。所有管理连接严格核schema后注册无副作用writer版本函数，固定DML guards拒旧连接误写；这是版本兼容机制，不是对恶意DB编辑的安全认证。项目写入及事项写入要在同一事务失效列表revision，不能只修改项目归档状态而接受旧分页。
 
@@ -438,12 +469,12 @@ node tests/e2e/verify_workspace.cjs --fixture
 
 ```powershell
 pwsh -File tools/scripts/install_gitleaks.ps1 -Destination work/tools/gitleaks-8.30.1
-python tools/scripts/check_repository.py changes --base <base-commit> --head <head-commit> --report work/checks/changes.json
+& $py tools/scripts/check_repository.py changes --base '<base-commit>' --head '<head-commit>' --report work/checks/changes.json
 ```
 
 安装命令只运行一次，安装器拒绝覆盖已有目录。后续复用已校验工具；若选其他 ignored 工具目录，检查命令加 `--gitleaks <该目录/gitleaks.exe>`。升级须重新核实官方版本和资产校验值。
 
-`changes` 检查 base..head 全部新增提交中逐提交新增行，个人路径或秘密先加入再删除也会阻断。普通提交对比父树；合并提交检查相对各父均新增的隐私命中，避免把同步 base 已有值当作新引入，侧支新值仍由其引入提交检查。Gitleaks 扫描同一完整区间，并显式使用 `--diff-merges=first-parent`，覆盖仅在合并解决冲突时加入的秘密。报告记录 base、head、merge_base 及每项隐私命中的 commit，兼容 PR 分支创建后 main 又前进的情况。未修改的旧个人值不阻断普通 PR；改名保持的旧内容不算新增。base/head 必须是真实提交；首次导入的全零 before、缺失 ref、无共同历史或空提交区间会失败，维护者须明确首次导入范围并运行完整候选检查，不能静默跳过。
+`changes` 检查 base..head 全部新增提交中逐提交新增行，个人路径或秘密先加入再删除也会阻断。普通提交对比父树；合并提交检查相对各父均新增的隐私命中，避免把同步 base 已有值当作新引入，侧支新值仍由其引入提交检查。Gitleaks 扫描同一完整区间，并显式使用 `--diff-merges=first-parent`，覆盖仅在合并解决冲突时加入的秘密。报告记录 base、head、merge_base 及每项隐私命中的 commit，兼容 PR 分支创建后 main 又前进的情况。未修改的旧个人值不阻断普通 PR；改名保持的旧内容不算新增。将占位值换成真实提交。首次推送的全零 before 不能用作 base，应以 `--from-root --head '<head-commit>'` 检查全部可达历史。缺失 ref、无共同历史或空区间会失败。
 
 `docs/` 只发布经过核对的架构、使用和开发文档及通用示例。新增公开文档时，同步更新 `.gitignore` 的放行清单、`check_architecture.py` 的归属清单及 `check_repository.py` 的 `PUBLIC_DOCS`；公开文档仍须执行隐私与密钥扫描。`docs/current/`、其他未放行文档和 `videos/` 制作资料只留本地，不能以项目文档名义提交开发过程记录。.gitignore 不会自动取消旧文件跟踪，发布负责人须核对最终跟踪清单且保留本机原件。`videos/` 下已有 `.md`、`.json`、`.mjs` 文本仅在 `changes` 模式的原路径修改中进入完整扫描，仍受嵌套目录、私人文件、二进制和隐私/秘密检查约束，新增、改名或复制到该目录的内容及媒体仍禁入。
 
@@ -454,24 +485,26 @@ python tools/scripts/check_repository.py changes --base <base-commit> --head <he
 ```
 
 ```powershell
-python tools/scripts/check_repository.py release --manifest work/checks/candidates.json --report work/checks/release.json
+& $py tools/scripts/check_repository.py release --manifest work/checks/candidates.json --report work/checks/release.json
 ```
 
-该例只是两文件候选，不是完整产品。全树候选可由 `git ls-files -z` 的路径清单生成，再明确加入待发布的未跟踪文件；先筛选禁入路径，绝不宽扫 ignored 目录。报告须列出 included/excluded/blocked；有 excluded 时结果只能说明子集。发布前必须确认模块、资源和文档闭包完整并单独检查历史边界。
+示例只检查两个文件。完整候选从 `git ls-files -z` 开始，核对 `git status`，去掉已确认删除的文件并逐项加入本次新增文件，不扫描 ignored 目录。核对 `included/excluded/blocked`，排除文件或只列变更时只能报告子集结果。发布前另核历史区间及模块、资源和文档闭包。
 
-检查器拒绝禁入文件、媒体、二进制、空候选、越界或链接路径；Windows 路径组件尾点/空格会被拒绝，规范长路径还会再次检查禁入规则，8.3 短名不能绕过。它不会读取禁入文件内容，仅对候选复制出的文本运行 Gitleaks，不扫描工作区私人数据。隐私规则覆盖绝对 Windows 用户/工程路径、Unix 个人 home 和普通/转义外部 IPv4，允许 loopback、文档保留地址和明确占位。该有限检查加 Gitleaks 不能证明不存在所有敏感信息。报告仅含规则、相对位置和哈希，写入 ignored `work/`；不要将原始扫描日志或报告作为公开 artifact。工具缺失、版本不匹配、读取错误或扫描失败都使检查失败。
+检查器拒绝禁入文件、媒体、二进制、空候选、越界或链接路径；Windows 路径组件尾点/空格会被拒绝，规范长路径还会再次检查禁入规则，8.3 短名不能绕过。它不会读取禁入文件内容，仅对候选复制出的文本运行 Gitleaks，不扫描工作区私人数据。隐私规则覆盖绝对 Windows 用户/工程路径、Unix 个人 home 和普通/转义外部 IPv4，允许 loopback、文档保留地址和明确占位。该有限检查加 Gitleaks 不能证明不存在所有敏感信息。报告仅含规则、相对位置和哈希，写入 ignored `work/`；不要将原始扫描日志或报告作为公开 artifact。
+
+按退出码和总状态判断结果。摘要分列禁入候选、隐私命中、未解决的 Gitleaks 命中、扫描器状态与范围或工具错误。`gitleaks=completed` 只表示扫描器完成。事件或范围无效、报告写入失败、工具缺失和扫描异常均返回非零。复核明细时在本机按同一范围重跑，公开记录只保留类别与必要的相对位置。
 
 发现真实秘密先由持有人撤销或轮换，公开记录只留类别和位置。当前树清理、当前候选、待推送提交及既有历史是四种范围；改当前文件不等于清理历史。历史改写、强推和删除分支仍须明确授权。
 
 ## 自动源码检查与发布
 
-`repository-checks` 对 main/develop 的推送及目标为这两个分支的 PR 自动运行 `windows-tests`、`architecture-boundaries` 和 `new-content-checks`。后端测试步骤按 [Python UTF-8 模式](https://docs.python.org/3.12/library/os.html#python-utf-8-mode)设置 `PYTHONUTF8=1` 并使用 `-X utf8`；先创建并解析本检出的 `work/ci-tests/tmp`，仅在该步骤给测试进程及子进程设置 `TEMP`、`TMP`、`TMPDIR`，避免 runner 的区域编码和 8.3 短路径影响测试，不修改用户或系统环境。手动 `workflow_dispatch` 额外运行 `release-readiness`，检查当前完整跟踪树。自动触发不等于已配置合并必需检查；本地或远端未执行的检查不能记为通过。
+`repository-checks` 对 main/develop 的推送及目标为这两个分支的 PR 自动运行 `frontend-tests`、`windows-tests`、`architecture-boundaries` 和 `new-content-checks`。[前端日常检查](#前端日常检查)与后端分作两个独立作业，后端失败不会阻止前端运行。前端自身准备或编译检查失败时，须注明日常组未执行。后端测试步骤按 [Python UTF-8 模式](https://docs.python.org/3.12/library/os.html#python-utf-8-mode)设置 `PYTHONUTF8=1` 并使用 `-X utf8`；先创建并解析本检出的 `work/ci-tests/tmp`，仅在该步骤给测试进程及子进程设置 `TEMP`、`TMP`、`TMPDIR`，避免 runner 的区域编码和 8.3 短路径影响测试，不修改用户或系统环境。手动 `workflow_dispatch` 额外运行 `release-readiness`，以 `release` 模式检查该提交完整跟踪树的内容，不包含分发专项、安装、真机或发布验收。自动触发不等于已配置合并必需检查；本地或远端未执行的检查不能记为通过。
 
 `check_ci_changes.py` 从事件文件取得检查范围：push 扫描推送前后之间的全部提交；新分支首次 push 用明确的 `--from-root` 扫描全部可达历史；PR 从事件记录的基分支 SHA 检查到本次检出的合并提交，要求合并恰有两个父提交、第二父提交等于事件 head，且事件 base 是第一父提交或其祖先，基分支前进后仍保留原扫描起点；手动运行检查所选提交与其第一父提交，根提交同样显式扫描。范围缺失、SHA 不合法或 checkout 不匹配时失败，不缩小成最近一个提交。区间内曾加入又删除的内容仍受检查，完整候选检查不能替代历史检查。
 
 权限为 `contents: read`，checkout 不保存凭据，PR 使用普通 `pull_request`；不上传包含扫描明细的报告。只有源码测试和架构检查取消同一事件/分支的旧运行，内容检查保留每次推送的完整区间。该安排采用 [GitHub 的事件与合并提交语义](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)，不使用可向外部分支暴露写权限的 `pull_request_target` 执行待审代码。
 
-main 的远端规则仅保留防强推与防删分支，不要求 PR 或必需 CI。调整远端规则后必须读取实际生效结果；以后恢复多人协作门槛须由项目主导者另行决定，不能从旧说明自动重建。
+main 的防强推、防删分支和必需检查以实际生效的远端规则为准。调整后重新读取核对，变更多人协作门槛须由项目主导者另行决定。
 
 安装器发布仍是单独的手动操作，实际产品构建与验收要求见[Windows 安装与维护](../docs/guides/windows.md)。日常快速提交不代表已发布安装器，也不替代发布验收。
 
@@ -479,9 +512,9 @@ main 的远端规则仅保留防强推与防删分支，不要求 PR 或必需 C
 
 后端生产源码在 `src/control_everything`，业务按 `http`、`sessions`、`workspace`、`execution`、`profiles`、`integrations` 组织，安装维护归 `installation`，Win32 适配归 `platform`。普通管理页面使用 HTML/CSS 和脚本，资源源码放在 `web/sessions`、`web/progress`、`web/workspace`、`web/product`，构建 wheel 时按 HTTP 白名单收进包内；Python 管理服务直接消费已交付 JS，无需 Node、npm 或现场编译。内置 React/TypeScript 工作台唯一源码在 `web/workbench-engine`，单独构建并随完整 Windows 产品装配，不纳入普通 wheel。原有页面和资源 URL 保持不变，例如 `/workspace.js` 对应物理文件 `web/workspace/workspace.js`；独立产品介绍页 `/product` 对应 `web/product/index.html`。
 
-本机观察与每日资讯分别以 `web/workspace/observation.ts`、`news.ts` 和邻近类型声明为手写源码，两个 JS 为同一固定 TypeScript 5.9.3 的生成物；其他模块继续手写 JS。修改对应 TS 后运行 `node tools/scripts/build_observation.cjs build` 或 `node tools/scripts/build_news.cjs build`，连同生成 JS 提交，再用对应 `check` 比较完整字节；不要手改生成物。Node24/项目内固定工具的显式准备、缺工具失败与全部验证命令见[观察前端 TypeScript 开发](CONTRIBUTING.md#观察前端-typescript-开发)。原 URL 和普通脚本相对顺序保留，新 `/news.js` 在页面主脚本前加载，不增加常驻 Node 服务。
+本机观察与每日资讯分别以 `web/workspace/observation.ts`、`news.ts` 和邻近类型声明为手写源码，两个 JS 为同一固定 TypeScript 5.9.3 的生成物；其他模块继续手写 JS。修改对应 TS 后运行 `& $node tools/scripts/build_observation.cjs build` 或 `& $node tools/scripts/build_news.cjs build`，连同生成 JS 提交，再用对应 `check` 比较完整字节；不要手改生成物。工具准备与验证见[前端日常检查](#前端日常检查)。原 URL 和普通脚本相对顺序保留，新 `/news.js` 在页面主脚本前加载，不增加常驻 Node 服务。
 
-测试按 `tests/backend`（Python）、`tests/frontend`（纯 Node 合同）、`tests/e2e`（浏览器/协议 harness）和 `tests/fixtures`（合成替身）归类。新增功能放入所属功能目录，测试按类型放置；详细职责与验证命令见 [参与开发](CONTRIBUTING.md)。源码 CLI 统一为 `python -m control_everything.gateway` 等新包名命令，内部代码直接导入功能包实现。
+测试按 `tests/backend`（Python）、`tests/frontend`（纯 Node 合同）、`tests/e2e`（浏览器/协议 harness）和 `tests/fixtures`（合成替身）归类。新增功能放入所属功能目录，测试按类型放置；详细职责与验证命令见 [参与开发](CONTRIBUTING.md)。源码 CLI 统一为 `& $py -m control_everything.gateway` 等新包名命令，内部代码直接导入功能包实现。
 
 公开接入样例放在 `docs/examples/integrations`，旧格式导入样例放在 `docs/examples/legacy`；TypeScript、架构检查和远端 reader 的开发配置分别放在 `tools` 的对应目录。根目录保留项目入口说明、共同依赖及工具自动发现需要的配置；`src/control_everything` 是后端 Python 包名，功能继续按所属子包开发，产品显示名称不改变导入和 CLI 合同。实际 profile、数据库和日志不属于源码树，不随目录整理搬迁。
 
@@ -503,17 +536,7 @@ main 的远端规则仅保留防强推与防删分支，不要求 PR 或必需 C
 
 ## 验证与撤销
 
-基础开发验证使用 Windows、Python 3.12、Node.js 24；无需作者资源。先按[参与开发](CONTRIBUTING.md#观察前端-typescript-开发)准备共享固定编译器，再运行两模块 check 和全部 Node 合同。浏览器 harness 的 Playwright/Edge 安装与 fixture 执行见 [参与开发](CONTRIBUTING.md)。以下浏览器命令由验收负责人执行，结果与单元测试分别记录：
-
-```powershell
-& '.venv/Scripts/python.exe' -m unittest discover -s tests -v
-node tools/scripts/build_observation.cjs check
-node tools/scripts/build_news.cjs typecheck
-node tools/scripts/build_news.cjs check
-node --test tests/frontend/test_execution_ui.cjs tests/frontend/test_progress_ui.cjs tests/frontend/test_workspace_history_ui.cjs tests/frontend/test_observation_ui.cjs tests/frontend/test_task_center_ui.cjs tests/frontend/test_observation_build.cjs tests/frontend/test_news_ui.cjs tests/frontend/test_news_build.cjs tests/frontend/test_quota_ui.cjs
-node tests/e2e/verify_workspace.cjs --fixture
-node tests/e2e/verify_control_everything.cjs --fixture
-```
+按[环境和验证](#环境和验证)执行 Python 测试，按[前端日常检查](#前端日常检查)核对交付物与日常组。分发专项单列。验收负责人另按上文 Playwright 与 Edge 的环境要求执行浏览器 fixture，结果与单元测试分别记录。
 
 真实 SSH 补绑、独立 SDK 合成链/空结果对照、选中真实 UUID 分页、Edge 桌面/360px、真实 focus 和 Codex 加载由协调者分别承接。fixture 自证不代表这些已验收；详细状态与所有失败保留在本地开发记录及 ignored `work/`，不提交仓库。
 
@@ -521,12 +544,12 @@ Ctrl+C 停网关即可停本批查询，原 Claude/SSH/Zellij 对话继续运行
 
 项目工作空间由 `web/workspace/project-space.js` 负责项目导航、全部事项、待处理和会话展示，任务编辑与分页继续复用 `task-center.js` 的同一份事项。`attention` 查询范围在数据库分页前筛选人工状态为阻塞或待验收的事项；进程运行和普通待办不属于该范围。`workspace.js` 负责装配。
 
-项目“协作监控”由 `workspace/monitor.py` 提供同库只读、项目过滤后的分页快照；`web/workspace/project-monitor.js` 管理页面与请求生命周期，`monitor-model.js` 区分业务事项、最新认领、受控执行记录和外部会话元数据，`monitor-scene.js` 绘制，`monitor-art.js` 保留上游字符艺术及完整许可。最近活动窗口不承诺无损事件续传，执行结束不代表人工验收，外部会话活动未知；内部运行时未接通时明确显示，不另开 SDK 会话或读取私人日志。切页和后台停止绘制及轮询。合成合同运行 `python -m unittest tests.backend.test_project_monitor tests.backend.test_packaging`、`node --test tests/frontend/test_project_monitor.cjs tests/frontend/test_monitor_scene.cjs tests/frontend/test_project_space_ui.cjs`；真实页面和未来内部运行时来源分别验收，不用合成预览代替实际接通。
+项目“协作监控”由 `workspace/monitor.py` 提供同库只读、项目过滤后的分页快照；`web/workspace/project-monitor.js` 管理页面与请求生命周期，`monitor-model.js` 区分业务事项、最新认领、受控执行记录和外部会话元数据，`monitor-scene.js` 绘制，`monitor-art.js` 保留上游字符艺术及完整许可。最近活动窗口不承诺无损事件续传，执行结束不代表人工验收，外部会话活动未知；内部运行时未接通时明确显示，不另开 SDK 会话或读取私人日志。切页和后台停止绘制及轮询。合成合同运行 `& $py -X utf8 -m unittest tests.backend.test_project_monitor tests.backend.test_packaging`、`& $node --test tests/frontend/test_project_monitor.cjs tests/frontend/test_monitor_scene.cjs tests/frontend/test_project_space_ui.cjs`；真实页面和未来内部运行时来源分别验收，不用合成预览代替实际接通。
 
 本机 Codex 项目适配器为 `sessions/codex_desktop.py`：只读显式来源及相邻桌面配置，先合并归属再分页，不按目录合并项目。旧 `codex_index.py` 与六字段、12 条接口保持兼容。内部完整快照不直接返回工作台首页；会话页通过 `/api/workspace/codex/sessions` 分页获取。外部项目使用来源实例与项目 ID 的稳定身份，只读刷新不写管理库；用户显式加入时先在同一事务内保存项目、目录及规范 `codex` 来源标记，后续事项仍在同库事务内校验保存。标记复用已有管理表与备份闭包，schema 和 manifest 版本保持；手工项目保存拒绝该来源，已有外部项目也不得通过伪造来源覆盖。来源陈旧、读取不完整或归属冲突不得授权新关联，原事项状态编辑须保留。
 
 
-项目接入由 `sessions/project_sources.py` 提供固定三来源只读元数据，`workspace/project_selection.py` 负责显式加入和移出，`profiles/workbench_settings.py` 保存许可与移出意图，`http/onboarding_routes.py` 只装配请求。`/workspace-admin` 的高级来源及历史项目接入流程位于 `web/workspace/onboarding.js`，由对应管理页协调刷新，不接管内置工作台的原生 AddRepoDialog；资源必须同时纳入 HTTP、MANIFEST 和 build_assets 白名单。合成合同：`python -m unittest -v tests.backend.test_project_sources tests.backend.test_workbench_selection tests.backend.test_onboarding_routes` 与 `node --test tests/frontend/test_onboarding_ui.cjs`。真实产品启动和浏览器验收另由验收负责人留证。
+项目接入由 `sessions/project_sources.py` 提供固定三来源只读元数据，`workspace/project_selection.py` 负责显式加入和移出，`profiles/workbench_settings.py` 保存许可与移出意图，`http/onboarding_routes.py` 只装配请求。`/workspace-admin` 的高级来源及历史项目接入流程位于 `web/workspace/onboarding.js`，由对应管理页协调刷新，不接管内置工作台的原生 AddRepoDialog；资源必须同时纳入 HTTP、MANIFEST 和 build_assets 白名单。合成合同：`& $py -X utf8 -m unittest -v tests.backend.test_project_sources tests.backend.test_workbench_selection tests.backend.test_onboarding_routes` 与 `& $node --test tests/frontend/test_onboarding_ui.cjs`。真实产品启动和浏览器验收另由验收负责人留证。
 
 
 ### 新闻阅读器
@@ -545,18 +568,18 @@ Studio 首页和手机菜单通过 `#news` 进入 AI 热点榜，由 `news-surfa
 
 后端 `workspace/news_reader.py` 管理所选 profile 的 `news-reader/` 数据，`news_research.py` 管理单槽、有截止时间的独占浏览进程，`news_article.py` 提取固定来源正文。HTTP 装配在 `http/news_reader.py`，沿用 Host、Origin、client header 和 CSRF 校验。截图经带权限头的 fetch 转为 Blob 显示。研究数据、模型、截图和个人工具路径不提交。
 
-普通安装包含固定版本的正文提取器；本地翻译额外依赖通过 `python -m pip install -e ".[news]"` 安装。RSS/Atom 内联内容按纯文本保留，原文受阻时回退到订阅源内容并说明是否截断；HN 只对服务端已收录的链接提取正文，仍校验公共 DNS、HTTPS 和同域跳转。页面显示具体失败原因，手动重新读取可绕过失败冷却，不丢失已有成功缓存。完整 Windows 产品的浏览采集复用包内固定 Node 与引擎锁定的 `playwright-core` 1.64.0，后者由 `config/scripts/orcad-playwright-core-package.mjs` 精确导出并纳入原分发所属与许可核验；HTTP 装配仅从已验证产品清单注入路径，不回退系统 Node 或全局 `NODE_PATH`。Windows 使用本机 Edge 的临时隔离 context。源码开发模式仍可通过 `CONTROL_EVERYTHING_NEWS_NODE` 指定 Node，并按标准 Node 模块解析加载开发 Playwright；其他平台的浏览器依赖按官方说明准备。依赖缺失时保留已有新闻并返回明确不可用状态。
+普通安装包含固定版本的正文提取器；本地翻译额外依赖通过 `& $py -m pip install -e ".[news]"` 安装。RSS/Atom 内联内容按纯文本保留，原文受阻时回退到订阅源内容并说明是否截断；HN 只对服务端已收录的链接提取正文，仍校验公共 DNS、HTTPS 和同域跳转。页面显示具体失败原因，手动重新读取可绕过失败冷却，不丢失已有成功缓存。完整 Windows 产品的浏览采集复用包内固定 Node 与引擎锁定的 `playwright-core` 1.64.0，后者由 `config/scripts/orcad-playwright-core-package.mjs` 精确导出并纳入原分发所属与许可核验；HTTP 装配仅从已验证产品清单注入路径，不回退系统 Node 或全局 `NODE_PATH`。Windows 使用本机 Edge 的临时隔离 context。源码开发模式仍可通过 `CONTROL_EVERYTHING_NEWS_NODE` 指定 Node，并按标准 Node 模块解析加载开发 Playwright；其他平台的浏览器依赖按官方说明准备。依赖缺失时保留已有新闻并返回明确不可用状态。
 
-`python tools/scripts/prepare_news_translation.py --data-dir <PROFILE_DIR>` 下载校验后的公开英译中模型；默认模型目录为默认 profile 的 `news-reader/translation-model/translate-en_zh-1_9`，使用其他 profile 时通过 `CONTROL_EVERYTHING_NEWS_MODEL` 指定已准备的模型目录。模型只在用户切换中文时载入，不自动下载或调用云翻译。
+`& $py tools/scripts/prepare_news_translation.py --data-dir <PROFILE_DIR>` 下载校验后的公开英译中模型；默认模型目录为默认 profile 的 `news-reader/translation-model/translate-en_zh-1_9`，使用其他 profile 时通过 `CONTROL_EVERYTHING_NEWS_MODEL` 指定已准备的模型目录。模型只在用户切换中文时载入，不自动下载或调用云翻译。
 
 定向验证：
 
 ```powershell
-python -m unittest -v tests.backend.test_news_reader tests.backend.test_news_article tests.backend.test_daily_news_http tests.backend.test_packaging
-node tests/e2e/verify_news_reader.cjs
-node tests/e2e/verify_news_sources.cjs
-python tools/scripts/check_architecture.py layout
-lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
+& $py -X utf8 -m unittest -v tests.backend.test_news_reader tests.backend.test_news_article tests.backend.test_daily_news_http tests.backend.test_packaging
+& $node tests/e2e/verify_news_reader.cjs
+& $node tests/e2e/verify_news_sources.cjs
+& $py tools/scripts/check_architecture.py layout
+& $lint --config tools/architecture/importlinter.ini --no-cache --no-logo
 ```
 
 E2E 使用明确标记的合成页面，截图保存在 ignored `work/news-reader-tests/`；真实 RSS、X 官方嵌入和本地翻译另行记录实际结果。公开嵌入的节选和媒体失败不代表完整线程或稳定全量抓取。
@@ -578,10 +601,10 @@ E2E 使用明确标记的合成页面，截图保存在 ignored `work/news-reade
 从源码检出目录运行（使用显式 Python/Node 24）：
 
 ```powershell
-python tools/packaging/build_ui_font.py build
-python tools/packaging/build_ui_font.py check
-python -m unittest -v tests.backend.test_ui_font_assets tests.backend.test_identity_theme tests.backend.test_packaging tests.backend.test_creator_http tests.backend.test_architecture
-node --test tests/frontend/test_ui_theme.cjs tests/frontend/test_ui_dialog.cjs
+& $py tools/packaging/build_ui_font.py build
+& $py tools/packaging/build_ui_font.py check
+& $py -X utf8 -m unittest -v tests.backend.test_ui_font_assets tests.backend.test_identity_theme tests.backend.test_packaging tests.backend.test_creator_http tests.backend.test_architecture
+& $node --test tests/frontend/test_ui_theme.cjs tests/frontend/test_ui_dialog.cjs
 ```
 
 `build` 后连同两资产的生成块检查 diff；`check` 不写文件并核完整原字节与 OFL。登录固定三资产、中央固定五文件、实际字体加载、两 Shadow 焦点和权限写入分别验收；纯单元不证明真实部署。`tests/e2e/verify_workbench_interactions.cjs` 属于隔离产品预览验收，新闻 harness `tests/e2e/verify_news_reader.cjs` 使用全部路由截获的合成数据及原新闻 CSP；两者由验收负责人运行并保留浏览器报告。

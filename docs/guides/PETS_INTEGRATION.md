@@ -86,16 +86,16 @@ Studio 首次互动提示另用 `news-reader-pet-hint` 记录是否展示，不�
 
 ## 验证入口
 
-从仓库根目录使用贡献指南规定的 Node、Python 和已准备的依赖：
+从仓库根目录按[环境和验证](../../.github/CONTRIBUTING.md#环境和验证)设置工具路径，再按[前端日常检查](../../.github/CONTRIBUTING.md#前端日常检查)准备依赖。阅读器排期测试使用 `tests/frontend` 锁定的 happy-dom。以下为定向检查，最后三项另需浏览器环境。
 
 ```powershell
-node --test tests/frontend/test_news_naidragon.cjs tests/frontend/test_news_tabbycat.cjs tests/frontend/test_news_pet_prefs.cjs tests/frontend/test_news_pet_dial.cjs tests/frontend/test_news_pet_director.cjs tests/frontend/test_news_pet_wheel.cjs tests/frontend/test_studio_mascot.cjs tests/frontend/test_studio_pet_settings.cjs tests/frontend/test_studio_navigation.cjs tests/frontend/test_news_reader_scheduling.cjs
-python -m unittest -v tests.backend.test_packaging tests.backend.test_studio_preview_server
-python tools/scripts/check_architecture.py layout
-lint-imports --config tools/architecture/importlinter.ini --no-cache --no-logo
-node tests/e2e/verify_pet_singleton.cjs
-node tests/e2e/verify_pet_wheel.cjs
-node tests/e2e/verify_ui_polish.cjs
+& $node --test tests/frontend/test_news_naidragon.cjs tests/frontend/test_news_tabbycat.cjs tests/frontend/test_news_pet_prefs.cjs tests/frontend/test_news_pet_dial.cjs tests/frontend/test_news_pet_director.cjs tests/frontend/test_news_pet_wheel.cjs tests/frontend/test_studio_mascot.cjs tests/frontend/test_studio_pet_settings.cjs tests/frontend/test_studio_navigation.cjs tests/frontend/test_news_reader_scheduling.cjs
+& $py -X utf8 -m unittest -v tests.backend.test_packaging tests.backend.test_studio_preview_server
+& $py tools/scripts/check_architecture.py layout
+& $lint --config tools/architecture/importlinter.ini --no-cache --no-logo
+& $node tests/e2e/verify_pet_singleton.cjs
+& $node tests/e2e/verify_pet_wheel.cjs
+& $node tests/e2e/verify_ui_polish.cjs
 ```
 
 内置工作台还应执行 `platform-studio-surface.test.tsx` 的 Vitest，检查脚本装配。E2E 需要 Playwright 与可用浏览器；`PET_BASE` 可指向本次自有网关，额外检查真实 Studio 导航。使用隔离 profile，分别检查浅深色、窄屏、开关及连续切换、固定转盘、键盘焦点和后台暂停。合成测试不代表 WebView2、DPI、多显示器或安装包现场通过。

@@ -294,8 +294,7 @@ test('a cover from the article endpoint keeps a source summary readable without 
 });
 
 test('full news cascade gives list cards intrinsic rows without changing the compact reader directory',async()=>{
-  const {pathToFileURL}=require('node:url');
-  const {Window}=await import(pathToFileURL(path.join(root,'web/workbench-engine/node_modules/happy-dom/lib/index.js')).href);
+  const {Window}=await import('./node_modules/happy-dom/lib/index.js');
   function resolved(view){
     const w=new Window();
     try {
