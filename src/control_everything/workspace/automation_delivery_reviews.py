@@ -12,6 +12,13 @@ from control_everything.workspace.native_progress import body_fields, check_vers
 from control_everything.workspace.store import now_utc
 
 
+def require_legacy_owner(db, flow):
+    from control_everything.workspace.automation_decision_grants import _local, forbidden
+    if (not _local(db, flow) or db.execute('SELECT 1 FROM automation_task_acceptors WHERE task_id=?',
+                                         (flow['task_id'],)).fetchone()):
+        forbidden()
+
+
 def _current(connection, task_id, body, *, allow_recorded=False):
     item = task_access(connection, task_id, writable=True)
     check_versions(item, body)
@@ -139,7 +146,7 @@ def prepare_acceptance_offer(service, flow):
         return None
 
 
-def prepare_integration_card(service, task_id, body):
+def prepare_integration_card(service, task_id, body, *, bridge=None):
     from control_everything.workspace.automation_human_decisions import acceptance_card
 
     body_fields(body, ('delivery_id', 'expected_revision', 'progress_revision', 'confirmed'))
@@ -155,10 +162,41 @@ def prepare_integration_card(service, task_id, body):
     offer = prepare_offer(service, configured, flow, verify)
     if not offer:
         fail('integration_offer_changed')
+    if bridge is not None:
+        device = bridge.refresh()
     with service.store.connection() as connection:
+        connection.execute('BEGIN IMMEDIATE')
         current = _current(connection, task_id, body, allow_recorded=True)
         if current != (item, delivery, flow, verify) or project_target(connection, flow, verify) != configured:
             fail('integration_offer_changed')
+        if bridge is not None:
+            from control_everything.workspace import automation_decision_grants as grants
+            from control_everything.workspace.automation_decision_channel import workflow_card
+            latest = connection.execute("""SELECT id FROM automation_flows WHERE task_id=?
+               ORDER BY created_at DESC,rowid DESC LIMIT 1""", (task_id,)).fetchone()
+            if (latest['id'] != flow['id'] or connection.execute("""SELECT 1 FROM automation_events
+                    WHERE task_id=? AND flow_id IS NULL AND consumed_at IS NULL""", (task_id,)).fetchone()):
+                fail('delivery_changed')
+            a = flow['attention']
+            grant = a.get('_grant')
+            if not grant or grant['ref'].get('offer_id') != offer['decision_id']:
+                a['_close_cards'] = grants.close_cards(a)
+                grants.initialize(connection, flow, AutomationQueue._view(connection, flow['id'])['step'],
+                                  offer_id=offer['decision_id'])
+                grant = a['_grant']
+                a['_offer'] = offer
+            recorded = row_view(connection.execute('SELECT * FROM task_reviews WHERE id=?',
+                                (a['accepted_review_id'],)).fetchone())
+            approved = recorded['evidence'].get('_decision')
+            if (not approved or approved['action'] != 'record' or grant['mode'] != 'named'
+                    or approved['grant']['assigned'] != grant['assigned']
+                    or approved['grant'].get('binding_id') != grant.get('binding_id') or device != bridge.snapshot()
+                    or not grants.live_authority(connection, grant, device)):
+                grants.forbidden()
+            connection.execute('UPDATE automation_flows SET attention_json=? WHERE id=?', (packed(a),flow['id']))
+            version = connection.execute("""SELECT COUNT(*) FROM task_deliveries
+               WHERE task_id=? AND source='automation_verify'""", (task_id,)).fetchone()[0]
+            return item['project_id'], workflow_card(flow, offer, version)
     return item['project_id'], acceptance_card(flow, approval=offer, task_title=item['title'])
 
 
@@ -184,7 +222,7 @@ def integration_snapshot(target, verify, delivery_id, review_id, client_token, r
             'accepted_progress_revision': progress_revision, 'accepted_flow_revision': flow_revision}
 
 
-def register_target(service, task_id, body):
+def register_target(service, task_id, body, *, local_request=False):
     body_fields(body,('flow_id','expected_flow_revision','expected_revision','progress_revision','delivery_id','review_id','client_token','confirmed','target'))
     if body['confirmed'] is not True or any(type(body[k]) is not int or body[k] < 0 for k in ('expected_flow_revision','expected_revision','progress_revision')):
         raise ProfileError('invalid_integration_target')
@@ -198,6 +236,8 @@ def register_target(service, task_id, body):
         flow = view['flow']
         if not flow or flow['task_id'] != task_id or flow['project_id'] != item['project_id']:
             fail('automation_step_changed')
+        if local_request:
+            require_legacy_owner(connection, flow)
         previous = flow['attention'].get('integration_target')
         if previous:
             if previous['client_token'] != body['client_token'] or previous['request_hash'] != request_hash:
@@ -229,7 +269,8 @@ def register_target(service, task_id, body):
         return {'flow':AutomationQueue._view(connection,flow['id'])['flow'],'integration_target':snapshot,'recorded':True,'replayed':False}
 
 
-def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=None, acceptance_card=None):
+def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=None, acceptance_card=None,
+                    decision=None, local_request=False):
     body_fields(body, ('expected_revision','progress_revision','delivery_id','verdict','reason','confirmed','client_token'))
     if (body['confirmed'] is not True or body['verdict'] not in ('approved','changes_requested','rejected')
             or not isinstance(reviewer, str) or not reviewer or len(reviewer) > 256):
@@ -239,12 +280,19 @@ def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=
     task_messages._text(body['reason'],'reason',10000,required=body['verdict'] != 'approved')
     if approval == 'record' and (body['verdict'] != 'approved' or body['client_token'] != 'record-' + body['delivery_id']):
         fail('delivery_changed')
-    allow_recorded = approval == 'integrate' and reviewer != 'local_owner'
+    allow_recorded = (approval == 'integrate' and reviewer != 'local_owner'
+                      and (decision is None or decision.ref['kind'] == 'integration'))
     request_hash = digest(body)
     def replay(connection):
         task_access(connection,task_id,writable=True)
         row = connection.execute('SELECT * FROM task_reviews WHERE task_id=? AND client_token=?',
                                  (task_id,body['client_token'])).fetchone()
+        if row and decision:
+            previous = decision.lookup(connection)
+            if previous and previous['disposition'] == 'replayed':
+                decision.result = previous
+                return row_view(row)
+            fail('decision_changed')
         if row and row['request_hash'] != request_hash:
             fail('item_changed')
         return row_view(row)
@@ -253,6 +301,8 @@ def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=
         if previous:
             return {**service.native_progress.get(task_id),'review':previous,'replayed':True}
         item,delivery,flow,verify = _current(connection,task_id,body,allow_recorded=allow_recorded)
+        if local_request:
+            require_legacy_owner(connection, flow)
         configured = project_target(connection, flow, verify) if approval == 'integrate' else None
     checked = _check_verification(service, delivery, flow, verify)
     offer = None
@@ -260,6 +310,8 @@ def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=
         offer = prepare_offer(service, configured, flow, verify)
         if body['verdict'] != 'approved' or not offer or offer['decision_id'] != body['client_token']:
             fail('integration_offer_changed')
+    if decision:
+        decision.principal.refresh()
     with service.store.connection() as connection:
         connection.execute('BEGIN IMMEDIATE')
         previous = replay(connection)
@@ -274,6 +326,14 @@ def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=
         identity = str(uuid4())
         evidence = {'flow_id':flow['id'],'verify_step_id':verify['id'],'receipt_sha256':digest(checked['receipt']),
                     'output_dir':checked['output_dir'],'identity_scope':'declared_inputs'}
+        if decision is not None:
+            evidence['_decision'] = decision.receipt(connection, identity)
+            if offer:
+                evidence['_decision']['target_config'] = digest(offer['config'])
+        elif current_flow['attention'].get('_grant', {}).get('mode') == 'named':
+            raise ProfileError('decision_forbidden', status=403)
+        elif local_request:
+            require_legacy_owner(connection, current_flow)
         if acceptance_card is not None:
             evidence['acceptance_card'] = acceptance_card
         connection.execute('INSERT INTO task_reviews(id,task_id,verdict,reason,evidence_json,reviewer,created_at,'
@@ -308,7 +368,7 @@ def review_delivery(service, task_id, body, *, reviewer='local_owner', approval=
     return {**service.native_progress.get(task_id),'review':saved,'replayed':False}
 
 
-def resume_capability(service, task_id, body):
+def resume_capability(service, task_id, body, *, local_request=False):
     body_fields(body, ('flow_id','expected_flow_revision','expected_revision','progress_revision','confirmed'))
     if (body['confirmed'] is not True or not isinstance(body['flow_id'], str)
             or any(type(body[key]) is not int or body[key] < 0 for key in
@@ -319,6 +379,8 @@ def resume_capability(service, task_id, body):
         item = task_access(connection, task_id, writable=True)
         view = AutomationQueue._view(connection, body['flow_id'])
         flow, verify = view['flow'], view['step']
+        if local_request and flow:
+            require_legacy_owner(connection, flow)
         if (not flow or flow['task_id'] != task_id or flow['project_id'] != item['project_id']
                 or not verify or verify['kind'] != 'verify' or verify['status'] != 'completed'):
             fail('automation_step_changed')

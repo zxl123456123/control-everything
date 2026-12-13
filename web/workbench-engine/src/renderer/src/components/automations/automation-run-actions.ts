@@ -2,10 +2,10 @@ import { toast } from 'sonner'
 import type { AutomationRun } from '../../../../shared/automations-types'
 import { translate } from '@/i18n/i18n'
 import { useAppStore } from '@/store'
-import { getAutomationTargetAvailability } from './automation-target-availability'
+import { automationScheduleHostReady, getAutomationTargetAvailability } from './automation-target-availability'
 import { runAutomationNowForTarget } from './automation-host-client'
 import { dispatchAutomationRunNow } from './automation-row-action-dispatch'
-import { waitForAutomationRerunPendingVisibility } from './automation-run-view-state'
+import { canRerunAutomationRun, waitForAutomationRerunPendingVisibility } from './automation-run-view-state'
 import type { AutomationListRow } from './automation-list-row-identity'
 import type { AutomationsPageActionContext } from './automations-page-action-context'
 
@@ -33,7 +33,7 @@ export function createAutomationRunActions({
   } = destination
   const { automationSourceHostAvailabilityByRowKey } = sourceAvailability
 
-  const runNow = async (row: AutomationListRow): Promise<void> => {
+  function availableTarget(row: AutomationListRow) {
     const repo = repoForRow(row) ?? null
     const workspace = row.automation.workspaceId
       ? (worktreeForRow(row, repo ?? undefined) ?? null)
@@ -51,12 +51,18 @@ export function createAutomationRunActions({
     })
     if (!availability.canRunNow) {
       toast.error(availability.message)
-      return
+      return null
     }
+    return { rowHostTarget }
+  }
+
+  const runNow = async (row: AutomationListRow): Promise<void> => {
+    const checked = availableTarget(row)
+    if (!checked) return
     const result = await dispatchAutomationRunNow(
       automationDispatchContext,
       { rowKey: row.key, automationId: row.automation.id },
-      () => runAutomationNowForTarget(row.automation, rowHostTarget)
+      () => runAutomationNowForTarget(row.automation, checked.rowHostTarget)
     )
     reportOwnerAction(row.key, result.ok ? null : result.notice)
     if (!result.ok) {
@@ -73,9 +79,12 @@ export function createAutomationRunActions({
 
   const rerunAutomationRun = async (row: AutomationListRow, run: AutomationRun): Promise<void> => {
     const runId = run.id
-    if (rerunRunIdsInFlightRef.current.has(runId)) {
-      return
-    }
+    if (rerunRunIdsInFlightRef.current.has(runId) ||
+        !canRerunAutomationRun({ automation: row.automation, run }) ||
+        !destination.isAutomationRowActionEnabled(row, 'run') ||
+        !automationScheduleHostReady(row, destination.rowRecoveryHost(row.key))) return
+    const checked = availableTarget(row)
+    if (!checked) return
     const pendingStartedAt = Date.now()
     rerunRunIdsInFlightRef.current.add(runId)
     setRerunRunIdsInFlight(new Set(rerunRunIdsInFlightRef.current))
@@ -83,7 +92,7 @@ export function createAutomationRunActions({
       const result = await dispatchAutomationRunNow(
         automationDispatchContext,
         { rowKey: row.key, automationId: row.automation.id },
-        () => runAutomationNowForTarget(row.automation, automationHostTargetFor(row))
+        () => runAutomationNowForTarget(row.automation, checked.rowHostTarget)
       )
       reportOwnerAction(row.key, result.ok ? null : result.notice)
       if (!result.ok) {

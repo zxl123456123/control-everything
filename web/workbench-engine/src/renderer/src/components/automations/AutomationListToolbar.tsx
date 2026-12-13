@@ -1,6 +1,8 @@
 import React from 'react'
 import { History, Plus, RefreshCw } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { AutomationTemplateEmptyState } from './AutomationTemplateEmptyState'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { translate } from '@/i18n/i18n'
 import { cn } from '@/lib/utils'
@@ -46,9 +48,10 @@ export function AutomationListToolbar({
   openCreateDialog,
   canCreateAutomation
 }: AutomationListToolbarProps): React.JSX.Element {
+  const [choosing, setChoosing] = React.useState(false)
   return (
-    <div className="flex shrink-0 items-end justify-between gap-3 pb-4">
-      <div ref={toolbarRef} className="flex min-w-0 flex-1 items-end gap-2">
+    <div className="flex shrink-0 flex-wrap items-end justify-between gap-3 pb-4">
+      <div ref={toolbarRef} className="flex min-w-0 flex-1 basis-56 items-end gap-2">
         <AutomationListSearchField
           className="w-full max-w-xs"
           query={listSearchQuery}
@@ -101,17 +104,21 @@ export function AutomationListToolbar({
           <History className="size-4" />
           {translate('auto.components.automations.AutomationListToolbar.runs', 'Runs')}
         </Button>
-        <Button
-          type="button"
-          size="sm"
-          className="shrink-0"
-          onClick={() => openCreateDialog()}
-          disabled={!canCreateAutomation}
-          data-contextual-tour-target="automations-create"
-        >
-          <Plus className="size-4" />
-          {translate('auto.components.automations.AutomationsPage.newAutomation', 'New Automation')}
-        </Button>
+        <Popover open={choosing && canCreateAutomation} onOpenChange={setChoosing}>
+          <PopoverTrigger asChild>
+            <Button type="button" size="sm" className="shrink-0" disabled={!canCreateAutomation}
+              data-contextual-tour-target="automations-create">
+              <Plus className="size-4" />
+              {translate('auto.components.automations.AutomationsPage.newAutomation', 'New Automation')}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className="max-h-[min(75dvh,var(--radix-popover-content-available-height))] w-[min(28rem,92vw)] overflow-y-auto p-0">
+            <AutomationTemplateEmptyState onOpenCreate={(template) => {
+              setChoosing(false)
+              if (canCreateAutomation) openCreateDialog(template)
+            }} />
+          </PopoverContent>
+        </Popover>
       </div>
     </div>
   )

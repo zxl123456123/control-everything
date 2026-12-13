@@ -1,10 +1,12 @@
-import { Check, ChevronDown, Circle, Clock3, GitPullRequest, LoaderCircle, OctagonAlert, Pause, Plus, X } from 'lucide-react'
+import { Check, ChevronDown, Circle, Clock3, GitPullRequest, LoaderCircle, Maximize2, Minimize2, OctagonAlert, Pause, Plus, X } from 'lucide-react'
 import { Dialog } from 'radix-ui'
-import { Suspense, useEffect, useId, useRef, useState } from 'react'
+import { Suspense, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { z } from 'zod'
 import { lazyWithRetry as lazy } from '@/lib/lazy-with-retry'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet'
 import { contextFetch, onContextInactive, remoteContext } from './remote-context'
+import { FeedbackDrafts } from './CandidateFeedback'
+import { WorkflowDecision, matchesProgress, readDecision, type DecisionRequests, type DecisionResult } from './WorkflowDecision'
 import { DeliveryEvidence } from './DeliveryEvidence'
 import type { PlatformProjectBootstrap } from './platform-project-bootstrap'
 import type { PendingAutomation } from './ProjectAutomationControls'
@@ -13,7 +15,7 @@ const CreateWorkflowTask = lazy(() => import('./ProjectAutomationControls').then
 const RunAutomation = lazy(() => import('./ProjectAutomationControls').then((module) => ({ default: module.RunAutomation })))
 const TaskCandidateComparison = lazy(() => import('./TaskCandidateComparison'))
 
-const taskSchema = z.object({ id: z.string(), project_id: z.string().nullable(), title: z.string() })
+const taskSchema = z.object({ id: z.string(), project_id: z.string().nullable(), title: z.string(), state: z.string().optional() })
 const taskPage = z.object({ items: z.array(taskSchema), total: z.number(), list_revision: z.number() })
 const stepSchema = z.object({
   kind: z.string(), status: z.string(), attempt: z.number(), updated_at: z.string(),
@@ -29,11 +31,12 @@ const automationSchema = z.object({
   pending_since: z.string().nullable(),
   flows: z.array(z.object({
     id: z.string(), status: z.string(), phase: z.string(), reason: z.string().nullable(),
-    integration_approved: z.number().optional(),
+    integration_approved: z.number().optional(), flow_revision: z.number().int().optional(), step_id: z.string().nullish(),
     requirement_revision: z.number().nullable(), steps: z.array(stepSchema), reviews: z.array(reviewSchema)
   }))
 })
-const taskDetail = z.object({ item: taskSchema.extend({ current_delivery_id: z.string().nullish() }), automation: automationSchema })
+const taskDetail = z.object({ item: taskSchema.extend({ current_delivery_id: z.string().nullish(),
+  revision: z.number().int().optional(), progress_revision: z.number().int().optional() }), automation: automationSchema })
 type Task = z.infer<typeof taskSchema>
 type Automation = z.infer<typeof automationSchema>
 type Flow = Automation['flows'][number]
@@ -54,6 +57,10 @@ const statuses: Record<string, string> = {
   approved: '通过', changes_requested: '要求修改', rejected: '未通过'
 }
 const reasons: Record<string, string> = {
+  decision_authority_changed: '原授权已变更。请先核对已有改动，确认指定人后再从飞书重新交办。',
+  decision_dispatch_unconfirmed: '原操作是否已执行还未核实。请先检查原会话，暂勿重复交办。',
+  superseded_by_requirement: '已被新要求取代',
+  verification_evidence_invalid: '交付证据已变化，等待重新核实',
   acceptance_changes_requested: '指定验收人已提出修改意见',
   acceptance_rejected: '指定验收人未通过本次交付',
   integration_not_connected: '等待登记 develop 集成目标',
@@ -178,7 +185,7 @@ async function get(path: string, signal: AbortSignal): Promise<unknown> {
     credentials: 'same-origin', headers: { 'X-Session-Client': 'panel' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(15000)])
   })
-  if (!response.ok) throw new Error('读取任务流水线失败')
+  if (!response.ok) throw new Error([401, 403].includes(response.status) ? 'session_expired' : '读取任务流水线失败')
   return response.json()
 }
 
@@ -200,42 +207,120 @@ async function readTasks(projectId: string, signal: AbortSignal): Promise<Task[]
   return []
 }
 
-function WorkflowProgress({ projectId, task, execution, pending }: {
+type WorkflowContext = {
+  pending: Map<string, PendingAutomation>
+  drafts: FeedbackDrafts
+  requests: DecisionRequests
+  onUnauthorized: () => void
+}
+
+function WorkflowProgress({ projectId, task, execution, context }: {
   projectId: string
   task: Task
   execution?: PlatformProjectBootstrap
-  pending: Map<string, PendingAutomation>
+  context: WorkflowContext
 }): React.JSX.Element {
+  const { drafts, pending, requests, onUnauthorized } = context
   const taskId = task.id
   const [detail, setDetail] = useState<z.infer<typeof taskDetail>>()
+  const [answer, setAnswer] = useState<Awaited<ReturnType<typeof readDecision>>>()
+  const [previous, setPrevious] = useState<DecisionResult & { nextWait?: string; publicResult?: string }>()
+  const visibleQuestion = useRef<Awaited<ReturnType<typeof readDecision>>>(undefined)
+  const resolving = useRef(false)
+  const currentRead = useRef<AbortController | null>(null)
+  const [ticket, setTicket] = useState<string>()
+  const [generation, setGeneration] = useState(0)
   const [unavailable, setUnavailable] = useState(false)
-  const [choice, setChoice] = useState<{ scope: string; id: string }>()
+  const [mismatch, setMismatch] = useState(false)
+  const [choice, setChoice] = useState<string>()
+  const [hasComparison, setHasComparison] = useState(false)
+  const onComparison = useCallback(() => setHasComparison(true), [])
+  const refresh = useCallback((result?: DecisionResult) => {
+    currentRead.current?.abort()
+    visibleQuestion.current = undefined
+    setTicket(undefined)
+    setPrevious(result)
+    setAnswer(undefined)
+    setGeneration((value) => value + 1)
+  }, [])
   const evidenceHeading = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     const controller = new AbortController()
+    currentRead.current = controller
     let timer: ReturnType<typeof setTimeout> | undefined
     const stop = () => { controller.abort(); clearTimeout(timer) }
     const unsubscribe = onContextInactive(() => { stop(); setDetail(undefined); setUnavailable(true) })
     const poll = async (): Promise<void> => {
       try {
-        const result = taskDetail.parse(await get(`/api/workspace/agent-tasks/${encodeURIComponent(taskId)}`, controller.signal))
-        if (controller.signal.aborted) return
+        // A new question may reject the old ticket before the original POST
+        // returns its authorized receipt. Finish that request before refreshing.
+        if (resolving.current || controller.signal.aborted) return
+        const [raw, question] = await Promise.all([
+          get('/api/workspace/agent-tasks/' + encodeURIComponent(taskId), controller.signal),
+          execution ? readDecision(taskId, controller.signal, ticket).catch((error) => {
+            if (error.message === 'session_expired' && !controller.signal.aborted && !resolving.current) onUnauthorized()
+            return undefined
+          }) : undefined
+        ])
+        if (controller.signal.aborted || resolving.current) return
+        const result = taskDetail.parse(raw)
         if (result.item.id !== taskId || result.item.project_id !== projectId) {
+          setAnswer(undefined)
           setDetail(undefined)
           setUnavailable(true)
           return
         }
+        // A verified window can receive its old question's answer in place of
+        // the next question. Read the next one without carrying that ticket.
+        const prior = question?.prior_ref
+        if (prior) {
+          const original = visibleQuestion.current
+          if (!ticket || !original?.ref || prior.task_id !== taskId ||
+              original.ref.wait_ref !== prior.wait_ref || original.ref.grant_ref !== prior.grant_ref ||
+              question.ref || question.kind !== 'none' || question.actions.length || !question.latest_result?.trim()) {
+            onUnauthorized()
+            return
+          }
+          refresh({ waitRef: prior.wait_ref, text: question.latest_result.trim(),
+            question: original.kind === 'plan_choice' || original.kind === 'implement_choice' ? original.question : '' })
+          return
+        }
+        const stale = Boolean(question?.ref && !matchesProgress(question, result))
+        if (ticket && (question?.actions.includes('identify') || stale)) {
+          onUnauthorized()
+          return
+        }
+        if (question && !stale) {
+          const wait = question.ref?.wait_ref
+          const currentResult = question.latest_result
+          setPrevious((receipt) => {
+            if (!receipt || wait === receipt.waitRef) return receipt
+            // Bind the receipt to the first public state after releasing the
+            // old ticket. A later wait or result must speak for itself.
+            if (!currentResult || (wait && !question.actions.length)) return undefined
+            if (receipt.publicResult) return receipt.nextWait === wait && receipt.publicResult === currentResult
+              ? receipt : undefined
+            return { ...receipt, nextWait: wait, publicResult: currentResult }
+          })
+        }
+        setMismatch(stale)
         setDetail(result)
+        visibleQuestion.current = stale ? undefined : question
+        setAnswer(stale ? undefined : question)
         setUnavailable(false)
-      } catch {
-        if (!controller.signal.aborted) setUnavailable(true)
+      } catch (error) {
+        if (!controller.signal.aborted && !resolving.current) {
+          if (error instanceof Error && error.message === 'session_expired') onUnauthorized()
+          setUnavailable(true)
+          setAnswer(undefined)
+        }
       } finally {
         if (!controller.signal.aborted) timer = setTimeout(() => void poll(), 5000)
       }
     }
     if (!controller.signal.aborted) void poll()
     return () => { unsubscribe(); stop() }
-  }, [projectId, taskId])
+  }, [projectId, taskId, execution, generation, ticket, onUnauthorized, refresh])
   if (!detail) return <p role="status" className="text-muted-foreground">{unavailable ? '暂时无法读取流水线，正在重试。' : '正在读取流水线…'}</p>
   const workflow = detail.automation
   const [current, ...history] = workflow.flows
@@ -248,66 +333,91 @@ function WorkflowProgress({ projectId, task, execution, pending }: {
   const latest = current?.steps.filter((step) => ['implement', 'verify'].includes(step.kind)).at(-1)
   const currentId = !workflow.pending_since && latest?.delivery_id === detail.item.current_delivery_id
     ? latest?.delivery_id : null
-  const scope = [current?.id, currentId, workflow.pending_since].join(':')
-  const selectedId = choice?.scope === scope && versions.has(choice.id) ? choice.id : currentId
+  const selectedId = choice && versions.has(choice) ? choice : currentId
+  const historical = Boolean(selectedId && selectedId !== currentId)
   const version = selectedId ? `${selectedId === currentId ? '本次交付' : '历史交付'} · 第 ${versions.get(selectedId)} 版` : '本次交付'
   const openVersion = (id: string): void => {
-    setChoice({ scope, id })
+    setChoice(id)
     evidenceHeading.current?.focus()
   }
   const activeFlow = Boolean(current && !terminal.has(current.status))
   const inProgress = Boolean(workflow.pending_since || activeFlow)
   const integration = current?.steps.filter((step) => step.kind === 'integrate').at(-1)
   const integrationState = current && integrationStatus(current, integration)
+  const latestDecision = answer?.ref && answer.ref.wait_ref !== previous?.waitRef && !historical && !unavailable
+  const latestResult = previous && !answer?.latest_result?.startsWith(previous.text) ? previous.text : answer?.latest_result
+  const priority = Boolean(latestDecision || inProgress || current?.status === 'failed' || historical)
+  const runningStage = current && stages.find(([id]) => id === current.phase)?.[1]
   return (
-    <div className="grid gap-4">
+    <div className="workflow-content">
+      {unavailable && <p role="status" className="workflow-muted">刷新失败，显示上次读取的进度。</p>}
+      {mismatch && <p role="status">问题已变化，正在核对当前版本。</p>}
+      {workflow.pending_since && <p role="status">已收到新交办，等待调度。</p>}
+      {!historical && !workflow.pending_since && current && !latestDecision &&
+        <p role="status" className="platform-workflow-current break-words font-medium">
+          {integrationState ? label(integrationState) : (current.reason && reasons[current.reason]) ||
+            (current.status === 'running' && runningStage ? '正在' + runningStage : label(current.status))}
+          {integrationState === 'integrated' && <> · 提交 <code className="break-all">{integration?.target_sha}</code></>}
+        </p>}
+      {!historical && !answer?.ref && answer?.reason && <p className="workflow-muted">{answer.reason}</p>}
+      {!historical && latestResult && <section role="status" aria-label="上次决定" className="workflow-quote">
+        <strong>{previous?.question ? '上一题 · ' + previous.question : '上次决定'}</strong>
+        <p>{latestResult}</p>
+      </section>}
       {!unavailable && (versions.size > 0 || latest?.status === 'failed') && <section className="grid min-w-0 gap-2" aria-label="交付证据">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 ref={evidenceHeading} tabIndex={-1} className="text-lg font-semibold">{version}</h3>
           {(versions.size > 1 || !currentId) && <select aria-label="交付版本" className="platform-evidence-version"
-            value={selectedId ?? ''} onChange={(event) => setChoice({ scope, id: event.target.value })}>
+            value={selectedId ?? ''} onChange={(event) => setChoice(event.target.value)}>
             {!currentId && <option value="">本轮验收</option>}
             {[...versions].reverse().map(([id, number]) => <option key={id} value={id}>
               {id === currentId ? '当前' : '历史'} · 第 {number} 版
             </option>)}
           </select>}
         </div>
-        {selectedId ? <DeliveryEvidence key={selectedId} taskId={taskId} deliveryId={selectedId} version={version} />
+        {historical && <div className="workflow-row">
+          <span>{currentId ? '已有新版，正在查看历史交付。' : '正在查看历史版本，仅供查阅。'}</span>
+          <button type="button" className="workflow-link" onClick={() => setChoice(undefined)}>
+            {currentId ? '查看当前版' : '返回本轮'}
+          </button>
+        </div>}
+        {selectedId ? <DeliveryEvidence key={selectedId} taskId={taskId} deliveryId={selectedId} version={version} onViewing={setChoice} />
           : <p className="text-sm text-muted-foreground">{latest?.status === 'failed'
             ? '本轮验证失败，未生成本次交付证据。' : '本轮尚无已发布的交付证据，验收要求待验证。'}</p>}
       </section>}
-      {execution && <Suspense fallback={null}>
-        <RunAutomation execution={execution} task={task} pending={pending} available={!inProgress && !unavailable}
-          pendingDispatch={Boolean(workflow.pending_since)}
-          flowId={current?.id} activeFlow={activeFlow} />
+      {latestDecision && answer?.ref &&
+        <WorkflowDecision key={[answer.ref.wait_ref, answer.ref.grant_ref].join(':')} value={answer}
+          requests={requests} onRefresh={refresh} onTicket={setTicket} onUnauthorized={onUnauthorized}
+          onResolving={(active) => { resolving.current = active }} />}
+      {execution && !historical && <Suspense fallback={null}>
+        <TaskCandidateComparison taskId={task.id} projectId={projectId} onComparison={onComparison}
+          feedbackDrafts={drafts} secondary={priority} onUnauthorized={onUnauthorized} />
       </Suspense>}
-      {unavailable && <p role="status" className="text-muted-foreground">刷新失败，显示上次读取的进度。</p>}
-      {workflow.pending_since && <p role="status" className="text-muted-foreground">已收到新交办，等待调度。</p>}
-      {current ? (
-        <div key={current.id} className="grid gap-2">
-          <p role="status" className="platform-workflow-current break-words font-medium">
-            {integrationState ? label(integrationState) : (current.reason && reasons[current.reason]) || label(current.status)}
-            {integrationState === 'integrated' && <> · 提交 <code className="break-all">{integration?.target_sha}</code></>}
-          </p>
-          <StageList flow={current} current versions={versions} onDelivery={openVersion} />
-        </div>
-      ) : !workflow.pending_since && !execution && <p className="text-muted-foreground">本事项暂无自动推进记录。</p>}
-      {history.map((flow) => <details key={flow.id} className="border-t border-border/60">
-        <summary className="cursor-pointer rounded py-3 focus-visible:outline-2 focus-visible:outline-primary">历史流程 · 需求版本 {flow.requirement_revision ?? '未知'} · {label(flow.status)}</summary>
+      {(current || execution || history.length > 0) && <details className="workflow-history" open={!hasComparison && !priority && !current}>
+        <summary>{current || inProgress ? '流程记录' : '自动推进'}</summary>
+        {execution && !historical && <Suspense fallback={null}>
+          <RunAutomation execution={execution} task={task} pending={pending} available={!inProgress && !unavailable}
+            pendingDispatch={Boolean(workflow.pending_since)}
+            flowId={current?.id} activeFlow={activeFlow} />
+        </Suspense>}
+        {current && <StageList key={current.id} flow={current} current versions={versions} onDelivery={openVersion} />}
+        {history.map((flow) => <details key={flow.id} className="border-t border-border/60">
+        <summary className="cursor-pointer rounded py-3 focus-visible:outline-2 focus-visible:outline-primary">历史流程 · 需求版本 {flow.requirement_revision ?? '未知'} · {(flow.reason && reasons[flow.reason]) || label(flow.status)}</summary>
         <div className="pt-2"><StageList flow={flow} current={false} versions={versions} onDelivery={openVersion} /></div>
-      </details>)}
+        </details>)}
+      </details>}
+      {!current && !workflow.pending_since && !execution && <p className="workflow-muted">本事项暂无自动推进记录。</p>}
     </div>
   )
 }
 
-function ProjectWorkflowTasks({ projectId, execution, pending }: {
+function ProjectWorkflowTasks({ projectId, execution, context }: {
   projectId: string
   execution?: PlatformProjectBootstrap
-  pending: Map<string, PendingAutomation>
+  context: WorkflowContext
 }): React.JSX.Element {
   const [tasks, setTasks] = useState<Task[]>()
   const [taskId, setTaskId] = useState('')
-  const [comparisonTask, setComparisonTask] = useState('')
   const [unavailable, setUnavailable] = useState(false)
   const [retry, setRetry] = useState(0)
   const [creating, setCreating] = useState(false)
@@ -331,6 +441,12 @@ function ProjectWorkflowTasks({ projectId, execution, pending }: {
   </p>
   if (!tasks) return <p role="status" className="text-muted-foreground">正在读取项目事项…</p>
   const task = tasks.find((row) => row.id === taskId)
+  const duplicate = new Set<string>()
+  const names = new Set<string>()
+  for (const entry of tasks) {
+    if (names.has(entry.title)) duplicate.add(entry.title)
+    names.add(entry.title)
+  }
   const canWrite = execution?.project.id === projectId && !remoteContext()
   return (
     <div className="grid min-w-0 gap-5">
@@ -346,7 +462,9 @@ function ProjectWorkflowTasks({ projectId, execution, pending }: {
         <select id={chooserId} ref={chooser} className="platform-workflow-field"
           value={taskId} onChange={(event) => { setSaved(false); setTaskId(event.target.value) }}>
           <option value="">{tasks.length ? '请选择事项' : '此项目还没有事项'}</option>
-          {tasks.map((task) => <option key={task.id} value={task.id}>{task.title}</option>)}
+          {tasks.map((task) => <option key={task.id} value={task.id}>
+            {task.title}{duplicate.has(task.title) && ' · ' + task.id.slice(0, 8)}
+          </option>)}
         </select>
       </div>
       {canWrite && <div id={formId} hidden={!creating}>
@@ -361,13 +479,8 @@ function ProjectWorkflowTasks({ projectId, execution, pending }: {
         </Suspense>
       </div>}
       {saved && <p role="status" className="sr-only">事项与需求已保存。</p>}
-      {task && canWrite && <Suspense fallback={null}>
-        <TaskCandidateComparison key={task.id} taskId={task.id} projectId={projectId} onComparison={setComparisonTask} />
-      </Suspense>}
-      {task && (canWrite && comparisonTask === task.id
-        ? <details className="border-t border-border/60 pt-3"><summary className="cursor-pointer text-sm text-muted-foreground">自动推进</summary>
-            <WorkflowProgress key={task.id} projectId={projectId} task={task} pending={pending} execution={execution} /></details>
-        : <WorkflowProgress key={task.id} projectId={projectId} task={task} pending={pending} execution={canWrite ? execution : undefined} />)}
+      {task && <WorkflowProgress key={task.id} projectId={projectId} task={task} context={context}
+        execution={canWrite ? execution : undefined} />}
     </div>
   )
 }
@@ -377,22 +490,62 @@ export function PlatformTaskWorkflow({ projectId, execution }: {
   execution?: PlatformProjectBootstrap
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
-  const pending = useRef(new Map<string, PendingAutomation>())
+  const [expanded, setExpanded] = useState(false)
+  const expandButton = useRef<HTMLButtonElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  const [drafts] = useState(() => new FeedbackDrafts())
+  const [requests] = useState<DecisionRequests>(() => new Map())
+  const [pending] = useState<Map<string, PendingAutomation>>(() => new Map())
+  const [expired, setExpired] = useState(false)
+  const clear = useCallback(() => {
+    drafts.clear()
+    requests.clear()
+    pending.clear()
+    setExpired(true)
+    setOpen(false)
+  }, [drafts, requests, pending])
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => { if (event.key === 'ce.remote.session-change') clear() }
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('ce-account-changed', clear)
+    window.addEventListener('pagehide', clear)
+    return () => {
+      window.removeEventListener('storage', onStorage)
+      window.removeEventListener('ce-account-changed', clear)
+      window.removeEventListener('pagehide', clear)
+      drafts.clear()
+      requests.clear()
+      pending.clear()
+    }
+  }, [clear, drafts, pending, requests, execution?.runtime.environmentId])
+  const context = { drafts, requests, pending, onUnauthorized: clear }
+  const resize = () => {
+    setExpanded(!expanded)
+    requestAnimationFrame(() => (expanded ? expandButton.current : heading.current)?.focus({ preventScroll: true }))
+  }
   return (
-    <Sheet open={open} onOpenChange={setOpen}>
+    <Sheet open={open} onOpenChange={(next) => { setOpen(next); if (!next) setExpanded(false) }}>
       <Dialog.Trigger asChild>
         <button type="button" className="flex shrink-0 items-center gap-1.5 rounded-md border border-border/70 px-2.5 py-1.5 text-sm hover:bg-accent focus-visible:outline-2 focus-visible:outline-primary">
           <GitPullRequest size={15} aria-hidden="true" />任务流水线
         </button>
       </Dialog.Trigger>
-      <SheetContent className="platform-task-workflow" overlayClassName="platform-task-workflow-overlay" showCloseButton={false}>
-        <SheetHeader className="flex-row items-center justify-between gap-4 border-b border-border/60 px-5 py-3 sm:px-6">
-          <div><SheetTitle className="text-[22px]">任务流水线</SheetTitle><SheetDescription className="sr-only">{execution && !remoteContext()
+      <SheetContent className="platform-task-workflow" data-expanded={expanded} overlayClassName="platform-task-workflow-overlay" showCloseButton={false}>
+        <SheetHeader className="flex-row items-center justify-between gap-1 border-b border-border/60 px-5 py-3 sm:px-6">
+          <div><SheetTitle ref={heading} tabIndex={-1} className="text-[22px]">任务流水线</SheetTitle><SheetDescription className="sr-only">{execution && !remoteContext()
             ? '选择项目事项和本机工作树，手动发起自动推进。' : '选择项目事项，查看自动推进阶段与证据。'}</SheetDescription></div>
+          <button type="button" ref={expandButton} className="platform-workflow-quiet-button ml-auto"
+            aria-label={expanded ? '返回精简视图' : '展开大视图'} aria-pressed={expanded} onClick={resize}>
+            {expanded ? <Minimize2 size={18} /> : <Maximize2 size={18} />}
+          </button>
           <SheetClose type="button" className="platform-workflow-quiet-button w-11 justify-center" aria-label="关闭任务流水线"><X size={19} aria-hidden="true" /></SheetClose>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 sm:px-6">
-          {open && <ProjectWorkflowTasks projectId={projectId} execution={execution} pending={pending.current} />}
+          {expired && <p role="alert" className="workflow-row">操作身份已变化，请重新核对。
+            <button type="button" className="workflow-link" onClick={() => setExpired(false)}>知道了</button>
+          </p>}
+          {open && !expired && <ProjectWorkflowTasks key={execution?.runtime.environmentId ?? 'readonly'}
+            projectId={projectId} execution={execution} context={context} />}
         </div>
       </SheetContent>
     </Sheet>

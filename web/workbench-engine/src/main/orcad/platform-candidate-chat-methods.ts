@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { agentJournalSubmissionKey } from '../../shared/agent-session-journal-item-key'
 import type { z } from 'zod'
 import type { AgentJournalSubmission } from '../../shared/agent-session-journal-types'
 import { agentSessionRefusalOperationState } from '../../shared/agent-session-refusal-retry'
@@ -162,9 +163,19 @@ export const PLATFORM_CANDIDATE_CHAT_METHODS = [
     params: candidateChatMethods['platform.candidateChat.receipt'],
     handler: async (params, context) => {
       const host = await hostFor(context, params)
+      const before = recordFor(host, params).lease.runtimeFence
       const submitted = await host.journalSubmission(params.sessionId, params.operationId)
-      recordFor(host, params)
-      return receipt(params.sessionId, params.operationId, submitted)
+      const result = receipt(params.sessionId, params.operationId, submitted)
+      const turn = result.state === 'accepted' && result.providerItemId && submitted?.fence === before
+        ? await host.journalTurnForSubmission(params.sessionId, params.operationId, result.providerItemId)
+        : null
+      await checkedWorkspace(context, params)
+      if (recordFor(host, params).lease.runtimeFence !== before) throw new Error('candidate_binding_changed')
+      if (turn?.turnId && turn.state !== 'unverifiable' && Number.isFinite(turn.startedAt) &&
+          turn.userItemId === agentJournalSubmissionKey(params.operationId)) {
+        return { ...result, turnStarted: true }
+      }
+      return result
     }
   })
 ]

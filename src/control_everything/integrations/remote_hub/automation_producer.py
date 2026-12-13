@@ -6,6 +6,7 @@ import re
 from types import MappingProxyType
 
 from .identity import HubError
+from .decision_cards import receive_decision
 
 
 def _text(value):
@@ -105,7 +106,7 @@ class AutomationProducers:
 
     def receive(self, mailbox, token, body):
         fields = {'producer_id', 'event_id', 'chat_id', 'message_id', 'actor_open_id'}
-        actions = ('decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice',
+        actions = ('decision_v2', 'reply_v2', 'decision', 'binding', 'plan_release', 'assignment', 'new_task', 'plan_choice',
                    'plan_clarification', 'stage_action')
         if (type(body) is not dict or not any(set(body) == fields | {action} for action in actions)
                 or not _text(body['producer_id'])):
@@ -119,6 +120,10 @@ class AutomationProducers:
             raise HubError('invalid_request_fields', 400)
         if body['chat_id'] != config['chat_id']:
             raise HubError('producer_chat_forbidden', 403)
+        namespace = json.dumps([config['channel_account_id'], config['app_id']], ensure_ascii=True, separators=(',', ':'))
+        source = 'feishu:' + hashlib.sha256(namespace.encode('utf-8')).hexdigest()
+        if 'decision_v2' in body or 'reply_v2' in body:
+            return receive_decision(mailbox, config, source, body)
         if 'new_task' in body:
             assignment = body['new_task']
             if (type(assignment) is not dict or set(assignment) != {'namespace', 'text'}
@@ -173,8 +178,6 @@ class AutomationProducers:
                     or decision['namespace'] != 'control-everything.automation.v1'
                     or decision['verdict'] not in ('approved', 'changes_requested', 'rejected')):
                 raise HubError('invalid_producer_decision', 400)
-        namespace = json.dumps([config['channel_account_id'], config['app_id']], ensure_ascii=True, separators=(',', ':'))
-        source = 'feishu:' + hashlib.sha256(namespace.encode('utf-8')).hexdigest()
         payload = {k: config[k] for k in ('project_id', 'channel_account_id', 'app_id', 'chat_id')}
         payload.update(message_id=body['message_id'], actor_open_id=body['actor_open_id'])
         if 'binding' in body:

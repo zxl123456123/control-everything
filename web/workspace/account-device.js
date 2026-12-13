@@ -144,6 +144,10 @@
       if (dialog.open) dialog.close();
     }
     function notify() { try { scope.localStorage.setItem('ce.remote.session-change', Date.now() + ':' + Math.random()); } catch { /* Server enforcement remains authoritative. */ } }
+    function notifyLocalChange() {
+      scope.dispatchEvent?.(new scope.Event('ce-account-changed'));
+      notify();
+    }
     function retire() { ++generation; controller.abort(); controller = new AbortController(); clearAccount(); }
     function endSession(destination) {
       retire(); notify(); context?.invalidate();
@@ -180,6 +184,7 @@
       }
       if (!remote && path.startsWith('/api/desktop/account/') && response.status === 401) {
         adminViewEpoch++; clearMembers(); clearInvitation(); admin = false; account = null;
+        if (localIdentity) notifyLocalChange();
         $('invitations').hidden = true; localIdentity = '';
       }
       let value;
@@ -365,6 +370,7 @@
     function renderLocalAccount(value, readMembers) {
       const identity = JSON.stringify([value.account?.sub, value.admin, value.membership]);
       const changed = identity !== localIdentity;
+      if (changed && localIdentity) notifyLocalChange();
       if (changed) { adminViewEpoch++; clearMembers(); clearInvitation(); }
       localIdentity = identity; localAccountConfigured = value.configured === true;
       localMayConfigure = !remote && (!localAccountConfigured || (value.service_configurable === true && value.state === 'signed_out' && device?.state === 'unbound'));
@@ -441,7 +447,7 @@
         const value = await request(path, body);
         if (!value || disposed || mine !== generation || requestCsrf !== csrf || kind === 'invitation' && (!admin || scope.document.hidden || requestView !== adminViewEpoch)) return;
         if (kind === 'logout') {
-          if (!remote) { adminViewEpoch++; clearMembers(); clearInvitation(); localIdentity = ''; admin = false; busy = false; await refresh(); return true; }
+          if (!remote) { adminViewEpoch++; clearMembers(); clearInvitation(); localIdentity = ''; admin = false; notifyLocalChange(); busy = false; await refresh(); return true; }
           if (value.logout_url !== '/oauth2/sign_out') throw new Error('退出地址无效，请刷新后重试。');
           endSession(value.logout_url); return;
         }

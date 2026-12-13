@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from control_everything.input_validation import ProfileError
 from control_everything.workspace import dispatch, task_messages, task_sessions
+from control_everything.workspace.automation_boundaries import automation_control_state, public_delivery
 from control_everything.workspace.store import now_utc
 from control_everything.workspace.task_schema import bump_list_revision, MAX_REVISION
 
@@ -46,6 +47,14 @@ def row_view(row):
 
 def active_run(connection, task_id):
     return connection.execute('SELECT * FROM task_native_runs WHERE task_id=? AND active_slot=1', (task_id,)).fetchone()
+
+
+def _require_native_owner(connection, task_id, *, starting=False):
+    control = automation_control_state(connection, task_id)
+    if control['managed']:
+        fail('automation_managed_item')
+    if starting and control['occupied']:
+        fail('session_conflict')
 
 
 def latest_run(connection, task_id):
@@ -180,6 +189,8 @@ class NativeProgress:
             if old:
                 if old['request_hash'] != request_hash:
                     fail('item_changed')
+                if old['launch_state'] != 'created':
+                    _require_native_owner(c, task_id)
                 return dict(old)
             check_versions(item, body)
             if item['state'] in ('review', 'done'):
@@ -193,11 +204,7 @@ class NativeProgress:
                 brief = {**brief, 'request_text': item['title']}
             if not brief['request_text'].strip():
                 fail('brief_required')
-            if (active_run(c, task_id) or c.execute("SELECT 1 FROM agent_runs WHERE task_id=? AND "
-                    "status IN ('claimed','running','waiting_review')", (task_id,)).fetchone()
-                    or c.execute("SELECT 1 FROM task_dispatches WHERE task_id=? AND delivery_mode='auto' AND "
-                                 "delivery_state IN ('previewed','sent','delivered')", (task_id,)).fetchone()):
-                fail('session_conflict')
+            _require_native_owner(c, task_id, starting=True)
             directory = dispatch._directory(c, item['project_id'], brief['execution_directory_id'])
             identity, stamp = str(uuid4()), now_utc()
             operation = f'{int(time.time() * 1000)}-{uuid4().hex}'
@@ -289,6 +296,7 @@ class NativeProgress:
         with self.store.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             task_access(c, task_id, writable=True)
+            _require_native_owner(c, task_id)
             run = self._run(c, task_id, body['native_run_id'])
             snapshot = json.loads(run['brief_snapshot_json'])
             attempts = snapshot.setdefault('resume_attempts', {})
@@ -333,6 +341,7 @@ class NativeProgress:
         request_hash = digest(body)
         with self.store.connection() as c:
             item = task_access(c, task_id, writable=True)
+            _require_native_owner(c, task_id)
             old = c.execute('SELECT request_hash FROM task_native_runs WHERE task_id=? AND client_token=?', (task_id, body['client_token'])).fetchone()
             if old:
                 if old['request_hash'] != request_hash:
@@ -379,9 +388,7 @@ class NativeProgress:
                     or current_session['source_instance'] != session['source_instance'] or current_session['external_id'] != session['external_id']
                     or dispatch._directory(c, item['project_id'], brief['execution_directory_id']) != directory):
                 fail('binding_changed')
-            if (active_run(c, task_id) or c.execute("SELECT 1 FROM agent_runs WHERE task_id=? AND status IN ('claimed','running','waiting_review')", (task_id,)).fetchone()
-                    or c.execute("SELECT 1 FROM task_dispatches WHERE task_id=? AND delivery_mode='auto' AND delivery_state IN ('previewed','sent','delivered')", (task_id,)).fetchone()):
-                fail('session_conflict')
+            _require_native_owner(c, task_id, starting=True)
             identity, stamp = str(uuid4()), now_utc()
             snapshot = {'request': body, 'brief': brief, 'title': item['title'], 'directory': directory, 'scope': scope, 'adopted': True}
             c.execute('INSERT INTO task_native_runs(id,task_id,project_id,directory_id,worktree_id,environment_id,runtime_id,agent,'
@@ -401,6 +408,8 @@ class NativeProgress:
             if raw is None:
                 return
             run = dict(raw)
+            if automation_control_state(c, run['task_id'])['managed']:
+                return
             item = task_access(c, run['task_id'])
             previous = json.loads(run['observation_json'])
             if not trusted_snapshot(run, facts):
@@ -475,7 +484,8 @@ class NativeProgress:
             c.execute('BEGIN')
             item = task_access(c, task_id)
             run = row_view(latest_run(c, task_id))
-            delivery = row_view(c.execute('SELECT * FROM task_deliveries WHERE id=?', (item['current_delivery_id'],)).fetchone())
+            delivery = public_delivery(c.execute('SELECT * FROM task_deliveries WHERE id=? AND task_id=?',
+                                                 (item['current_delivery_id'], task_id)).fetchone())
             messages = []
             for row in c.execute('SELECT * FROM task_messages WHERE task_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100', (task_id,)):
                 value = dict(row)
@@ -486,9 +496,10 @@ class NativeProgress:
             project = c.execute('SELECT archived FROM projects WHERE id=?', (item['project_id'],)).fetchone()
             writable = execution_allowed and project is not None and not project['archived']
             tracked = bool(run and run['active_slot'])
-            legacy_busy = c.execute("SELECT 1 FROM agent_runs WHERE task_id=? AND status IN ('claimed','running','waiting_review')", (task_id,)).fetchone()
-            legacy_busy = legacy_busy or c.execute("SELECT 1 FROM task_dispatches WHERE task_id=? AND delivery_mode='auto' AND delivery_state IN ('previewed','sent','delivered')", (task_id,)).fetchone()
-            can_start = bool(available and writable and not tracked and not legacy_busy and item['state'] not in ('review', 'done'))
+            ownership = automation_control_state(c, task_id)
+            can_release = tracked and writable
+            writable = writable and not ownership['managed']
+            can_start = bool(available and writable and not ownership['occupied'] and item['state'] not in ('review', 'done'))
             can_adopt = can_start and bool(c.execute("SELECT 1 FROM task_sessions WHERE task_id=? AND source IN ('codex','claude') AND source_instance!=''", (task_id,)).fetchone())
             unresolved = bool(run and has_unresolved_delivery(c, run['id'], item['current_delivery_id']))
             return {'item': item, 'brief': dispatch._brief(c, task_id), 'native_run': run,
@@ -499,7 +510,7 @@ class NativeProgress:
                                 'terminal_binding': run['terminal_binding']} if run else None),
                     'capabilities': {'execution_available': available, 'can_start': can_start, 'can_adopt': can_adopt,
                                      'can_feedback': tracked and writable,
-                                     'can_release': tracked and writable,
+                                     'can_release': can_release,
                                      'can_reconcile_start': bool(available and writable and tracked and run['launch_state'] in ('reserved', 'unknown')),
                                      'can_resume': bool(available and writable and tracked and resume_provider(run)
                                                         and run['observation'].get('can_resume', run['agent'] in ('codex', 'claude'))
@@ -548,8 +559,10 @@ class NativeProgress:
             snapshot['release_request'] = {'client_token': body['client_token'], 'request_hash': digest(body)}
             c.execute('UPDATE task_native_runs SET active_slot=0,brief_snapshot_json=?,updated_at=? WHERE id=?',
                       (packed(snapshot), now_utc(), run['id']))
-            c.execute('UPDATE task_items SET revision=revision+1,progress_revision=progress_revision+1,updated_at=? WHERE id=?', (now_utc(), task_id))
-            bump_list_revision(c)
+            # Retiring a conflicting old native slot must not invalidate a current decision.
+            if not automation_control_state(c, task_id)['managed']:
+                c.execute('UPDATE task_items SET revision=revision+1,progress_revision=progress_revision+1,updated_at=? WHERE id=?', (now_utc(), task_id))
+                bump_list_revision(c)
         return self.get(task_id)
 
     def save_feedback(self, task_id, body):
@@ -569,13 +582,19 @@ class NativeProgress:
                 message_id, fresh = old['id'], False
             else:
                 check_versions(item, body)
+                _require_native_owner(c, task_id)
                 if c.execute('SELECT 1 FROM task_messages WHERE task_id=? AND client_token=?', (task_id, body['client_token'])).fetchone():
                     fail('item_changed')
                 run = self._run(c, task_id)
                 source = body.get('source_delivery_id')
-                if source is not None and source != item['current_delivery_id']:
-                    fail('delivery_changed')
-                if source:
+                if source is not None:
+                    if not isinstance(source, str) or source != item['current_delivery_id']:
+                        fail('delivery_changed')
+                    delivery = c.execute("SELECT summary FROM task_deliveries WHERE id=? AND task_id=? "
+                                         "AND native_run_id=? AND source='native_turn'",
+                                         (source, task_id, run['id'])).fetchone()
+                    if not delivery:
+                        fail('delivery_changed')
                     c.execute('INSERT INTO task_reviews(id,task_id,verdict,reason,created_at,delivery_id,native_run_id) '
                               "VALUES(?,?,'changes_requested',?,?,?,?)", (str(uuid4()), task_id, text, now_utc(), source, run['id']))
                 msg = task_messages.create_message_in_connection(c, task_id, {'kind': 'return', 'body_text': text,
@@ -585,7 +604,6 @@ class NativeProgress:
                 binding = json.loads(run['terminal_binding_json'])
                 payload = f"Goal: {item['title']}\n\n{json.loads(run['brief_snapshot_json'])['brief']['request_text']}\n"
                 if source:
-                    delivery = c.execute('SELECT summary FROM task_deliveries WHERE id=?', (source,)).fetchone()
                     payload += f"\nResult under review:\n{delivery['summary']}\n"
                 payload += f'\nRequested changes:\n{text}'
                 params = {'contractVersion': 1, 'terminal': binding.get('terminalHandle'), 'text': payload,
@@ -605,6 +623,7 @@ class NativeProgress:
         with self.store.connection() as c:
             c.execute('BEGIN IMMEDIATE')
             task_access(c, task_id, writable=True)
+            _require_native_owner(c, task_id)
             row = c.execute('SELECT d.* FROM task_native_message_delivery d JOIN task_messages m ON m.id=d.message_id '
                             'WHERE m.task_id=? AND d.message_id=?', (task_id, message_id)).fetchone()
             if row is None:
@@ -695,6 +714,7 @@ class NativeProgress:
         request_hash = digest(body)
         def replay(c):
             task_access(c, task_id, writable=True)
+            _require_native_owner(c, task_id)
             row = c.execute('SELECT * FROM task_reviews WHERE task_id=? AND client_token=?', (task_id, body['client_token'])).fetchone()
             if row and row['request_hash'] != request_hash:
                 fail('item_changed')

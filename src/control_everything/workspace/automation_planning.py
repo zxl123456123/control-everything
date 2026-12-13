@@ -158,8 +158,9 @@ def planning_outcome(plan_step, review_step):
         fail('invalid_planning_result')
     questions = list(dict.fromkeys(plan['questions'] + review['questions']))
     clarified = bool(request.get('plan_clarifications'))
+    replan = context.get('requires_explicit_release') is True
     result = {'action': 'wait_for_user', 'questions': questions,
-              'requires_code_review': clarified or plan['kind'] != 'small' or review['kind'] != 'small'}
+              'requires_code_review': replan or clarified or plan['kind'] != 'small' or review['kind'] != 'small'}
     if review['verdict'] == 'revise' and ('decision' in plan or not (plan['needs_human'] or questions)):
         if attempt < 2:
             result.update(action='revise_plan', next_attempt=attempt + 1)
@@ -177,11 +178,14 @@ def planning_outcome(plan_step, review_step):
         result['action'] = 'implement'
     else:
         result['release_ready'] = True
-        if clarified:
+        if replan or clarified:
             result['release_decision_id'] = review_step['id']
-            clarifications = request['plan_clarifications']
+            clarifications = request.get('plan_clarifications', [])
             result['clarification_count'] = len(clarifications)
-            result['last_answer_excerpt'] = group_excerpt(clarifications[-1]['text'], 100)
-            if review.get('shareable_summary_checked') is True:
-                result['reviewed_summary'] = group_excerpt(plan.get('shareable_summary'), 200)
+            if clarifications:
+                result['last_answer_excerpt'] = group_excerpt(clarifications[-1]['text'], 100)
+        if review.get('shareable_summary_checked') is True:
+            summary = plan.get('shareable_summary')
+            result['reviewed_summary'] = (group_excerpt(summary, 200)
+                                          if isinstance(summary, str) and len(summary) <= 200 else None)
     return result

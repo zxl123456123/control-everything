@@ -26,7 +26,9 @@ def task_workflow(connection, task_id):
     ).fetchone()
     flows = []
     for row in connection.execute(
-        """SELECT id,status,phase,created_at,updated_at,
+        """SELECT id,status,phase,created_at,updated_at,revision AS flow_revision,
+                  (SELECT s.id FROM automation_steps s WHERE s.flow_id=automation_flows.id
+                    ORDER BY s.ordinal DESC LIMIT 1) AS step_id,
                   json_extract(attention_json,'$.reason') AS reason,
                   CASE WHEN json_type(attention_json,'$.integration_target')='object' THEN 1 ELSE 0 END AS integration_approved,
                   json_extract(context_json,'$.requirement_revision') AS requirement_revision

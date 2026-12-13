@@ -15,6 +15,7 @@ from .identity import HubError, Identity, public_key_fingerprint
 from .automation_mailbox import AutomationMailbox
 from .automation_producer import AutomationProducers, clarification_marker, clarification_route, valid_plan_choice
 from .automation_identity_send import AutomationIdentitySend
+from . import decision_cards
 from .provisioning import validate_new_account
 from .sessions import BrowserSessions
 from .store import ONLINE_WINDOW, RECOVERABLE, public_device
@@ -476,10 +477,14 @@ class RemoteHubService:
         return self.automation_producers.receive(self.automation_mailbox, token, body)
 
     def enqueue_waiting_card(self, token, card):
+        if type(card) is dict and {'purpose', 'decision_update', 'decision_status'} & card.keys():
+            return decision_cards.enqueue(self.automation_mailbox, self.automation_producers, token, card)
         device = self.store.authenticate_control(token)
         if type(card) is dict and set(card) == {'acceptance_update'}:
             return self._enqueue_acceptance_update(device, card['acceptance_update'])
         flow_id, revision = _card_identity(card)
+        if flow_id.startswith(decision_cards.PREFIX):
+            raise HubError('invalid_waiting_card', 400)
         matches = self.automation_producers.for_device(device['device_id'], device['generation'])
         if flow_id.startswith(('plan-choice:', 'clarify:', 'plan-release:')) or 'project_id' in card:
             project_id = card.get('project_id')
@@ -572,6 +577,11 @@ class RemoteHubService:
             return {'id': identity, 'duplicate': False, 'state': 'pending'}
 
     def lookup_outbound_card(self, token, body):
+        if type(body) is dict and 'protocol' in body:
+            result = decision_cards.lookup(self.automation_mailbox, self.automation_producers, token, body)
+            if result is not None:
+                return result
+            body = {'producer_id': body['producer_id'], 'message_id': body['message_id']}
         if (type(body) is not dict or set(body) != {'producer_id', 'message_id'}
                 or any(not isinstance(body.get(key), str) or not body[key] or len(body[key]) > 256
                        for key in ('producer_id', 'message_id'))):
@@ -579,7 +589,7 @@ class RemoteHubService:
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
             row = db.execute("SELECT card_json FROM automation_outbound_cards WHERE producer_id=? AND device_id=? "
-                             "AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%' "
+                             "AND message_id=? AND flow_id NOT LIKE 'acceptance-edit:%' AND flow_id NOT GLOB 'ce2:*' "
                              "AND (flow_id NOT GLOB 'clarify:*' OR flow_id GLOB ?)",
                              (config['producer_id'], config['device_id'], body['message_id'],
                               clarification_route(config) + '*')).fetchone()
@@ -588,6 +598,11 @@ class RemoteHubService:
             return {'card': json.loads(row['card_json'])}
 
     def claim_outbound_card(self, token, body):
+        if type(body) is dict and 'protocol' in body:
+            claim = decision_cards.claim(self.automation_mailbox, self.automation_producers, token, body)
+            if claim is not None:
+                return claim
+            body = {'producer_id': body['producer_id']}
         if type(body) is not dict or set(body) != {'producer_id'} or not isinstance(body.get('producer_id'), str):
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
@@ -596,6 +611,7 @@ class RemoteHubService:
             while True:
                 row = db.execute('''SELECT q.id,q.flow_id,q.card_json,q.send_attempts,q.first_attempt_at FROM automation_outbound_cards AS q
                     WHERE q.producer_id=? AND q.message_id IS NULL AND q.abandoned_at IS NULL
+                    AND q.flow_id NOT GLOB 'ce2:*'
                     AND (q.flow_id NOT GLOB 'clarify:*' OR q.flow_id GLOB ?)
                     AND (q.lease_id IS NULL OR (q.flow_id LIKE 'acceptance-edit:%' AND q.leased_at<=?)
                          OR (q.flow_id NOT LIKE 'acceptance-edit:%' AND q.leased_at<=?))
@@ -647,10 +663,12 @@ class RemoteHubService:
             raise HubError('invalid_request_fields', 400)
         config = self.automation_producers.authenticate(body['producer_id'], token)
         with self.store.transaction() as db:
-            row = db.execute('SELECT message_id,lease_id,flow_id,card_json FROM automation_outbound_cards WHERE id=? AND producer_id=?',
+            row = db.execute('SELECT * FROM automation_outbound_cards WHERE id=? AND producer_id=?',
                              (body['id'], config['producer_id'])).fetchone()
             if row is None or row['lease_id'] != body['lease_id']:
                 raise HubError('outbound_card_changed', 409)
+            if row['flow_id'].startswith(decision_cards.PREFIX):
+                return decision_cards.mark(db, self.store, config, row, body['message_id'])
             if row['flow_id'].startswith('clarify:') and not row['flow_id'].startswith(clarification_route(config)):
                 raise HubError('outbound_card_changed', 409)
             if row['flow_id'].startswith(_ACCEPTANCE_EDIT):

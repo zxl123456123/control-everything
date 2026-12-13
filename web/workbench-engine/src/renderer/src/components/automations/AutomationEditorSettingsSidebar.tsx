@@ -82,7 +82,6 @@ export function AutomationEditorSettingsSidebar({
               allowNarrowTrigger
             />
           </Field>
-          <AutomationExtraAgentArgsField draft={draft} onDraftChange={onDraftChange} />
         </div>
         {destination ? (
           <div className="mb-4">
@@ -124,14 +123,6 @@ export function AutomationEditorSettingsSidebar({
             onDraftChange={onDraftChange}
           />
         </div>
-        <div className="mb-4">
-          <AutomationSessionField
-            draft={draft}
-            toggleGroupClassName={segmentedGroupClassName}
-            toggleItemClassName={segmentedItemClassName}
-            onDraftChange={onDraftChange}
-          />
-        </div>
         <Field
           className="mb-4"
           labelClassName={AUTOMATION_EDITOR_SECTION_LABEL_CLASS}
@@ -146,16 +137,20 @@ export function AutomationEditorSettingsSidebar({
             onDraftChange={onDraftChange}
           />
         </Field>
-        <div className="mb-4">
-          <AutomationMissedRunGraceField
-            disabled={false}
-            draft={draft}
-            pickerTriggerClassName={pickerTriggerClassName}
-            onDraftChange={onDraftChange}
-          />
-        </div>
-        <div className="mb-4">
-          <div className="flex flex-col gap-5">
+        <details className="mb-4 border-t border-border/60 pt-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            {translate('auto.components.automations.scheduleUX.advanced', 'Advanced settings')}
+          </summary>
+          <div className="mt-4 grid gap-4">
+            <AutomationExtraAgentArgsField draft={draft} onDraftChange={onDraftChange} />
+            <AutomationSessionField draft={draft} toggleGroupClassName={segmentedGroupClassName}
+              toggleItemClassName={segmentedItemClassName} onDraftChange={onDraftChange} />
+            <AutomationMissedRunGraceField
+              disabled={false}
+              draft={draft}
+              pickerTriggerClassName={pickerTriggerClassName}
+              onDraftChange={onDraftChange}
+            />
             <AutomationPrecheckFields
               disabled={false}
               draft={draft}
@@ -163,7 +158,7 @@ export function AutomationEditorSettingsSidebar({
               onDraftChange={onDraftChange}
             />
           </div>
-        </div>
+        </details>
         <AutomationSetupDecisionField
           draft={draft}
           repos={repos}

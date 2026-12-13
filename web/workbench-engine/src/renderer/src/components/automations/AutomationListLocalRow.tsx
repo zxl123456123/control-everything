@@ -34,13 +34,14 @@ import type { RuntimeEnvironmentStatus } from '../../../../shared/runtime-host-s
 import type { TaskSourceHostAvailability } from '../task-source-context-summary'
 import type { AutomationRowAction } from './automation-captured-owner'
 import type { AutomationHostTarget } from './automation-host-client'
+import type { AutomationHostCatalogEntry } from './automation-host-catalog-types'
 import {
   getAutomationRowLastRunSnapshot,
   getLocalAutomationLastRunSnapshot
 } from './automation-list-last-run'
 import { AutomationListLastRunCell } from './AutomationListLastRunCell'
-import { formatAutomationDateTimeWithRelative } from './automation-page-parts'
-import { getAutomationTargetAvailability } from './automation-target-availability'
+import { formatAutomationDateTime } from './automation-page-parts'
+import { automationScheduleHostReady, getAutomationTargetAvailability } from './automation-target-availability'
 import { getAgentLabel } from './automation-draft-model'
 import type { AutomationListRow } from './automation-list-row-identity'
 import {
@@ -60,6 +61,7 @@ import { translate } from '@/i18n/i18n'
 
 export type AutomationListLocalRowProps = {
   row: AutomationListRow
+  host?: AutomationHostCatalogEntry
   selectedRowKey: string | null | undefined
   isSelectedLocal: boolean
   lastRunByAutomationId: ReadonlyMap<string, AutomationRun>
@@ -113,6 +115,7 @@ export function AutomationListLocalRow({
   row,
   selectedRowKey,
   isSelectedLocal,
+  host,
   lastRunByAutomationId,
   relativeNow,
   repoMap,
@@ -153,9 +156,21 @@ export function AutomationListLocalRow({
     automationRepo?.displayName ??
     translate('auto.components.automations.AutomationsPage.13118faadf', 'Unknown project')
   const scheduleLabel = formatUiAutomationSchedule(automation.rrule)
-  const nextRunLabel = automation.enabled
-    ? formatAutomationDateTimeWithRelative(automation.nextRunAt, relativeNow)
-    : translate('auto.components.automations.enablement.paused', 'Paused')
+  const permitted = allows(row, 'run')
+  const needsLogin = ['ssh-auth-needed', 'source-auth-needed'].includes(automationRunAvailability.reason)
+  const disconnected = ['runtime-unavailable', 'ssh-unavailable'].includes(automationRunAvailability.reason) ||
+    host?.authorityHealth === 'unavailable' || host?.executionHealth === 'disconnected'
+  const scheduleAvailable = automationRunAvailability.canRunNow && permitted && automationScheduleHostReady(row, host)
+  function nextRun(): string {
+    if (!automation.enabled) return '—'
+    if (needsLogin) return translate('auto.components.automations.scheduleUX.needsAuth', 'Sign-in required')
+    if (disconnected) return translate('auto.components.automations.scheduleUX.disconnected', 'Host disconnected')
+    if (!permitted) return translate('auto.components.automations.scheduleUX.readOnly', 'Read only')
+    return scheduleAvailable && Number.isFinite(automation.nextRunAt) && automation.nextRunAt > 0
+      ? formatAutomationDateTime(automation.nextRunAt)
+      : translate('auto.components.automations.scheduleUX.pendingTime', 'Unconfirmed')
+  }
+  const nextRunLabel = nextRun()
   const isSelected = isSelectedLocal && selectedRowKey === row.key
   const agentLabel = getAgentLabel(automation.agentId)
   const hostId =
@@ -167,7 +182,7 @@ export function AutomationListLocalRow({
       ? (hostLabelById.get(hostId) ?? getExecutionHostLabel(hostId))
       : getLocalExecutionHostLabel())
   const agentTooltipLabel = `${agentLabel} · ${hostLabel} · ${automationUsageText(row.usageSummary ?? undefined)}`
-  const canRunNow = automationRunAvailability.canRunNow && allows(row, 'run')
+  const canRunNow = automationRunAvailability.canRunNow && permitted
   const lastRun = lastRunByAutomationId.get(automation.id)
   // Without a fetched run, the row's projected summary carries the newest
   // retained run's status — the list never downloads run history for this.
@@ -238,6 +253,7 @@ export function AutomationListLocalRow({
           }}
           className={cn(
             AUTOMATIONS_TABLE_GRID_CLASS,
+            'automation-list-schedule-row',
             LIST_TABLE_ROW_CLASS,
             isSelected && LIST_TABLE_ROW_SELECTED_CLASS
           )}
@@ -255,6 +271,8 @@ export function AutomationListLocalRow({
             {hostLabel}
           </span>
           <span className="min-w-0 truncate text-muted-foreground" title={nextRunLabel}>
+            {automation.enabled && <span className="automation-next-caption">
+              {translate('auto.components.automations.AutomationDetail.578ff46987', 'Next run')} · </span>}
             {nextRunLabel}
           </span>
           <AutomationListLastRunCell snapshot={lastRunSnapshot} now={relativeNow} />

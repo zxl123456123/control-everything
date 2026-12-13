@@ -57,6 +57,188 @@ async function openTasks(): Promise<HTMLSelectElement> {
   return screen.getByRole<HTMLSelectElement>('combobox', { name: '项目事项' })
 }
 
+it('keeps one task while expanding and drops actions for stale questions or account changes', async () => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  let latest = 'one'
+  const task = { ...row('one'), revision: 7, progress_revision: 1 }
+  const detail = () => ({
+    item: task, automation: { pending_since: null, flows: [{
+      ...flow('plan_review', 'waiting_user'), flow_revision: 5, step_id: latest, steps: [step('plan_review', 'completed')]
+    }] }
+  })
+  fetch.mockImplementation(async input => {
+    const url = String(input)
+    if (url.startsWith('/api/workspace/items?')) return Response.json({
+      items: [{ ...task, state: 'todo' }], list_revision: 1, total: 1
+    })
+    if (url.endsWith('/candidates')) return Response.json({ task_id: task.id, comparison: null })
+    if (url.endsWith('/automation-decision')) return Response.json({
+      ref: { task_id: task.id, project_id: project, flow_id: 'flow-one', step_id: 'one', delivery_id: null,
+        grant_ref: 'grant', wait_ref: 'wait', kind: 'release', flow_revision: 5, brief_revision: 3,
+        requirement_revision: 7, expected_revision: 7, progress_revision: 1, plan_hash: 'first-plan' },
+      kind: 'release', question: '确认方案', options: [], actions: ['release']
+    })
+    return Response.json(detail())
+  })
+  render(<PlatformWorkspaceHeader projectId={project} execution={execution} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: task.id } }))
+  expect(screen.getByRole('button', { name: '按这版开始实施' })).toBeTruthy()
+  expect(chooser.selectedOptions[0].textContent).not.toContain('待办')
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '展开大视图' })))
+  expect(chooser.value).toBe(task.id)
+  expect(fetch.mock.calls.filter(([url]) => String(url).endsWith('/automation-decision'))).toHaveLength(1)
+  latest = 'second'
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(screen.queryByRole('button', { name: '按这版开始实施' })).toBeNull()
+  await act(async () => window.dispatchEvent(new Event('ce-account-changed')))
+  expect(screen.queryByRole('combobox', { name: '项目事项' })).toBeNull()
+  expect(fetch.mock.calls.every(([, init]) => !init?.method)).toBe(true)
+})
+
+it.each(['desktop', 'feishu', 'status', 'poll', 'denied', 'mismatch', 'finished', 'changed'])('keeps only the authorized answer after %s', async (mode) => {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  const first = {
+    task_id: 'one', project_id: project, flow_id: 'flow-one', step_id: 'step-one', delivery_id: null,
+    grant_ref: 'grant-one', wait_ref: 'wait-one', kind: 'plan_choice', flow_revision: 5, brief_revision: 3,
+    requirement_revision: 7, expected_revision: 7, progress_revision: 1
+  }
+  const next = { ...first, step_id: 'step-two', grant_ref: 'grant-two', wait_ref: 'wait-two', flow_revision: 6 }
+  const winner = mode === 'desktop' ? '桌面已选择「先做晚刊」' : '飞书已选择「先做晨报」'
+  const writes: Record<string, unknown>[] = []
+  const finished = mode === 'finished' || mode === 'changed'
+  const passive = finished || ['poll', 'denied', 'mismatch'].includes(mode)
+  let publicResult = '已选择方案'
+  const reads: (string | null)[] = []
+  let sent = false
+  let staleRead: ((response: Response) => void) | undefined
+  let startDelayedPoll = false
+  fetch.mockImplementation(async (input, init) => {
+    const url = String(input)
+    if (url.startsWith('/api/workspace/items?')) return page()
+    if (url.endsWith('/candidates')) return Response.json({ task_id: 'one', comparison: null })
+    if (url === '/api/bootstrap') return Response.json({ csrf_token: 'fixture' })
+    if (url.endsWith('/identity')) {
+      const { action } = JSON.parse(String(init?.body))
+      if (action === 'begin') return Response.json({ challenge_id: 'proof', code: '987654', expires_at: '2099-01-01T00:00:00Z' })
+      return Response.json(action === 'redeem' ? { ticket: 'ticket-one' } : { closed: true })
+    }
+    if (url.endsWith('/status')) return Response.json({ ref: first, disposition: 'handled', latest_result: winner })
+    if (url.endsWith('/automation-decision') && init?.method === 'POST') {
+      writes.push(JSON.parse(String(init.body)))
+      sent = true
+      if (mode === 'status') throw new Error('lost reply')
+      return Response.json({ ref: first, disposition: mode === 'desktop' ? 'applied' : 'handled', latest_result: winner },
+        { status: mode === 'desktop' ? 200 : 409 })
+    }
+    const ref = sent ? next : first
+    if (url.endsWith('/automation-decision')) {
+      const oldTicket = new Headers(init?.headers).get('X-CE-Decision-Session')
+      reads.push(oldTicket)
+      if (passive && sent && oldTicket) {
+        if (mode === 'denied') return new Response(null, { status: 403 })
+        return Response.json({ ref: null, kind: 'none', question: '', options: [], actions: [], latest_result: winner,
+          prior_ref: { task_id: first.task_id, wait_ref: first.wait_ref,
+            grant_ref: mode === 'mismatch' ? 'other-grant' : first.grant_ref } })
+      }
+      if (finished && sent) return Response.json({
+        ref: null, kind: 'none', question: '', options: [], actions: [], latest_result: publicResult
+      })
+      if (passive && !oldTicket) return Response.json({
+        ref, kind: ref.kind, question: '', options: [], actions: ['identify'], latest_result: sent ? '已选择方案' : null
+      })
+      if (oldTicket && startDelayedPoll) {
+        if (sent) return new Response(null, { status: 403 })
+        return new Promise((resolve) => { staleRead = resolve })
+      }
+      return Response.json({
+        ref, kind: ref.kind, question: sent ? '下一步在哪里展示？' : '先做哪一版？',
+        options: sent ? [{ id: 'a', label: '标题', impact: '直接显示' }, { id: 'b', label: '详情', impact: '按需查看' }]
+          : [{ id: 'a', label: '先做晨报', impact: '早间' }, { id: 'b', label: '先做晚刊', impact: '晚间' }],
+        actions: !sent && mode === 'feishu' && !oldTicket ? ['identify'] : ['choose'],
+        latest_result: sent ? (mode === 'desktop' ? winner : '已选择方案') : null
+      })
+    }
+    return Response.json({ item: { ...row('one'), revision: 7, progress_revision: 1 },
+      automation: { pending_since: null, flows: [{
+        ...flow('plan_review', 'waiting_user'), flow_revision: ref.flow_revision, step_id: ref.step_id,
+        steps: [step('plan_review', 'completed')]
+      }] } })
+  })
+  render(<PlatformWorkspaceHeader projectId={project} execution={execution} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: 'one' } }))
+  const click = (name: string) => act(async () => fireEvent.click(screen.getByRole('button', { name })))
+  if (passive) {
+    await click('在这台电脑确认身份')
+    await click('已在飞书确认，核对身份')
+    expect(screen.getByText('先做晚刊')).toBeTruthy()
+    sent = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(writes).toHaveLength(0)
+    expect(screen.queryByText('先做晚刊')).toBeNull()
+    expect(screen.queryByText('下一步在哪里展示？')).toBeNull()
+    if (finished) {
+      expect(screen.getAllByText(winner)).toHaveLength(1)
+      publicResult = mode === 'changed' ? '桌面已确认按此版实施' : ''
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(screen.queryByText(winner)).toBeNull()
+      if (publicResult) expect(screen.getByText(publicResult)).toBeTruthy()
+      else expect(screen.queryByRole('status', { name: '上次决定' })).toBeNull()
+    } else if (mode === 'poll') {
+      expect(reads).toEqual([null, 'ticket-one', 'ticket-one', null])
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+      expect(screen.getAllByText(winner)).toHaveLength(1)
+      expect(screen.getByText('上一题 · 先做哪一版？')).toBeTruthy()
+      expect(screen.getByRole('button', { name: '在这台电脑确认身份' })).toBeTruthy()
+      expect(chooser.value).toBe('one')
+    } else {
+      expect(screen.queryByText(winner)).toBeNull()
+      expect(screen.queryByRole('combobox', { name: '项目事项' })).toBeNull()
+    }
+    return
+  }
+  if (mode === 'feishu') {
+    await click('在这台电脑确认身份')
+    await click('已在飞书确认，核对身份')
+    startDelayedPoll = true
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+    expect(staleRead).toBeDefined()
+  }
+  fireEvent.click(screen.getByText('先做晚刊'))
+  await click('确认并重新规划')
+  if (staleRead) await act(async () => staleRead!(new Response(null, { status: 403 })))
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ ref: first, option_id: 'b' })
+  expect(screen.getByRole('status', { name: '上次决定' }).textContent).toContain('上一题 · 先做哪一版？')
+  expect(screen.getAllByText(winner)).toHaveLength(1)
+  expect(screen.getByRole('heading', { name: '下一步在哪里展示？' })).toBeTruthy()
+  expect(screen.getByLabelText('当前决定').textContent).not.toContain(winner)
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认并重新规划' }).disabled).toBe(true)
+  await act(async () => fireEvent.change(chooser, { target: { value: '' } }))
+  expect(screen.queryByText(winner)).toBeNull()
+})
+
+it('reads a permitted result from a normal poll and removes it when accounts change', async () => {
+  const summary = '桌面已选择「先做晨报」'
+  fetch.mockImplementation(async input => {
+    const url = String(input)
+    if (url.startsWith('/api/workspace/items?')) return page()
+    if (url.endsWith('/candidates')) return Response.json({ task_id: 'one', comparison: null })
+    if (url.endsWith('/automation-decision')) return Response.json({
+      ref: null, kind: 'none', question: '', options: [], actions: [], latest_result: summary
+    })
+    return result('one', flow('plan'))
+  })
+  render(<PlatformWorkspaceHeader projectId={project} execution={execution} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: 'one' } }))
+  expect(screen.getAllByText(summary)).toHaveLength(1)
+  await act(async () => window.dispatchEvent(new Event('ce-account-changed')))
+  expect(screen.queryByText(summary)).toBeNull()
+})
+
 it('opens evidence for its delivery and keeps the old record out of a missing or failed verification', async () => {
   vi.useFakeTimers()
   const first = 'delivery-one'
@@ -103,6 +285,31 @@ it('opens evidence for its delivery and keeps the old record out of a missing or
   await act(async () => fireEvent.change(screen.getByRole('combobox', { name: '交付版本' }), { target: { value: first } }))
   expect(screen.getByRole('heading', { name: '历史交付 · 第 1 版' })).toBeTruthy()
   expect(screen.getByText('运行在 B 项目目录')).toBeTruthy()
+})
+
+it('keeps a record already being read open as history when a newer delivery arrives', async () => {
+  vi.useFakeTimers()
+  const ids = ['first']
+  fetch.mockImplementation(async (input) => {
+    const url = String(input)
+    if (url.startsWith('/api/workspace/items?')) return page()
+    if (url.endsWith('/evidence/0')) return new Response('已显示的记录', { headers: { 'Content-Type': 'text/plain' } })
+    if (url.endsWith('/evidence')) return Response.json({ delivery_id: 'first', checks: [
+      { requirement: '核对目录', actual: '已核对', status: 'passed', kind: 'record' }
+    ] })
+    const steps = ids.map((delivery_id) => ({ ...step('verify', 'completed', 0), delivery_id }))
+    return Response.json({ item: { ...row('one'), current_delivery_id: ids.at(-1) },
+      automation: { pending_since: null, flows: [{ ...flow('acceptance'), steps }] } })
+  })
+  render(<PlatformWorkspaceHeader projectId={project} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: 'one' } }))
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: '查看记录 · 核对目录' })))
+  expect(screen.getByText('已显示的记录')).toBeTruthy()
+  ids.push('second')
+  await act(async () => { await vi.advanceTimersByTimeAsync(5000) })
+  expect(screen.getByText('已显示的记录')).toBeTruthy()
+  expect(screen.getByText('已有新版，正在查看历史交付。')).toBeTruthy()
 })
 
 it('queues the selected local task and worktree only after an explicit click and retries the same request', async () => {
@@ -257,6 +464,21 @@ it('discards superseded responses and aborts reads when the project changes', as
   view.rerender(<PlatformWorkspaceHeader projectId="another" />)
   expect(nextSignal?.aborted).toBe(true)
   expect(screen.queryByRole('combobox')).toBeNull()
+})
+
+it.each([
+  ['decision_authority_changed', '原授权已变更。请先核对已有改动，确认指定人后再从飞书重新交办。'],
+  ['decision_dispatch_unconfirmed', '原操作是否已执行还未核实。请先检查原会话，暂勿重复交办。']
+])('shows recovery guidance for %s before opening the workflow history', async (reason, message) => {
+  fetch.mockResolvedValueOnce(page())
+    .mockResolvedValueOnce(result('one', flow('implementation', 'waiting_external', reason)))
+  render(<PlatformWorkspaceHeader projectId={project} />)
+  const chooser = await openTasks()
+  await act(async () => fireEvent.change(chooser, { target: { value: 'one' } }))
+  const status = screen.getByRole('status')
+  expect(status.textContent).toBe(message)
+  expect(status.closest('details')).toBeNull()
+  expect(screen.getByText('流程记录').closest('details')?.open).toBe(false)
 })
 
 it('shows configuration waits, review verdicts, and only confirmed develop retests', async () => {

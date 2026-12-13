@@ -24,7 +24,9 @@ async function readEvidence(path: string, signal: AbortSignal): Promise<Response
   return response
 }
 
-function CheckRow({ check, path, version }: { check: Check; path: string; version: string }): React.JSX.Element {
+function CheckRow({ check, path, version, onAvailability }: {
+  check: Check; path: string; version: string; onAvailability: (available: boolean) => void
+}): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [content, setContent] = useState<string>()
   const [unavailable, setUnavailable] = useState(false)
@@ -48,8 +50,9 @@ function CheckRow({ check, path, version }: { check: Check; path: string; versio
           setContent(objectUrl)
         }
         setUnavailable(false)
+        onAvailability(true)
       } catch {
-        if (!controller.signal.aborted) setUnavailable(true)
+        if (!controller.signal.aborted) { setUnavailable(true); onAvailability(false) }
       }
     }
     void load()
@@ -79,7 +82,7 @@ function CheckRow({ check, path, version }: { check: Check; path: string; versio
           </header>
           {unavailable && content === undefined ? <p role="status">无法打开本版材料，请关闭后重试。</p>
             : content === undefined ? <p role="status">正在读取证据…</p>
-            : isImage ? <img src={content} alt={check.requirement} className="mx-auto max-h-[72dvh] max-w-full object-contain" onError={() => { setUnavailable(true); setContent(undefined) }} />
+            : isImage ? <img src={content} alt={check.requirement} className="mx-auto max-h-[72dvh] max-w-full object-contain" onError={() => { setUnavailable(true); setContent(undefined); onAvailability(false) }} />
             : <pre className="min-h-16 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted p-4 text-sm">{content}</pre>}
         </Dialog.Content>
       </Dialog.Portal>
@@ -87,12 +90,13 @@ function CheckRow({ check, path, version }: { check: Check; path: string; versio
   </li>
 }
 
-export function DeliveryEvidence({ taskId, deliveryId, version }: {
-  taskId: string; deliveryId: string; version: string
+export function DeliveryEvidence({ taskId, deliveryId, version, onViewing }: {
+  taskId: string; deliveryId: string; version: string; onViewing: (id: string) => void
 }): React.JSX.Element {
   const [checks, setChecks] = useState<Check[]>()
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
+  const [missing, setMissing] = useState<Set<number>>(() => new Set())
   const path = `/api/workspace/agent-tasks/${encodeURIComponent(taskId)}/deliveries/${encodeURIComponent(deliveryId)}/evidence`
   useEffect(() => {
     const controller = new AbortController()
@@ -113,6 +117,31 @@ export function DeliveryEvidence({ taskId, deliveryId, version }: {
     <button type="button" className="platform-evidence-link" onClick={() => { setFailed(false); setAttempt(attempt + 1) }}>重试</button></p>
   if (!checks) return <p role="status">正在读取本版验收要求…</p>
   if (!checks.length) return <p className="text-sm text-muted-foreground">本版未记录验收要求或实测证据。</p>
-  return <ul className="list-none p-0" aria-label="验收要求与实测结果">{checks.map((check, index) =>
-    <CheckRow key={index} check={check} path={path + '/' + index} version={version} />)}</ul>
+  const results = checks.map((check, index) => missing.has(index) && check.status === 'passed' ? 'unverified' : check.status)
+  const rows = checks.map((check, index) => <CheckRow key={index} check={check} path={path + '/' + index}
+    version={version} onAvailability={(available) => {
+      if (available) onViewing(deliveryId)
+      setMissing((prior) => {
+        const next = new Set(prior)
+        if (available) next.delete(index)
+        else next.add(index)
+        return next
+      })
+    }} />)
+  // Keep a row mounted when its attachment fails, including its dialog and retry control.
+  const gaps = rows.filter((_, index) => checks[index].status !== 'passed')
+  const passed = rows.filter((_, index) => checks[index].status === 'passed')
+  return <>
+    <div className="workflow-evidence-counts" aria-label="本版核验结果">
+      {(['passed', 'failed', 'unverified'] as const).map((state) =>
+        <span key={state} className="platform-evidence-status" data-result={state}>
+          {results.filter((result) => result === state).length} 项{labels[state]}
+        </span>)}
+    </div>
+    {gaps.length > 0 && <ul className="list-none p-0" aria-label="需核对的要求">{gaps}</ul>}
+    {passed.length > 0 && <details className="workflow-history" open={checks.length === 1 || missing.size > 0}>
+      <summary>{missing.size ? '检查记录 · 部分材料需核实' : '已通过的检查'}</summary>
+      <ul className="list-none p-0" aria-label="验收要求与实测结果">{passed}</ul>
+    </details>}
+  </>
 }

@@ -7,6 +7,8 @@ from uuid import uuid4
 
 from control_everything.input_validation import ProfileError
 from control_everything.workspace import dispatch
+from control_everything.workspace import automation_decision_grants as grants
+from control_everything.workspace.automation_boundaries import automation_control_state
 from control_everything.workspace.automation_identities import decision_authorized
 from control_everything.workspace.native_progress import check_versions, digest, fail, packed, row_view, task_access, touch
 from control_everything.workspace.store import now_utc
@@ -139,6 +141,56 @@ class AutomationQueue:
         self.store = store
         self.owner_id = owner_id or str(uuid4())
         self.clock = clock
+        self.decisions = None
+
+    def _bind_wait(self, db, flow_id):
+        view = self._view(db, flow_id)
+        if self.decisions is not None:
+            flow = view['flow']
+            grants.initialize(db, flow, view['step'])
+            db.execute('UPDATE automation_flows SET attention_json=? WHERE id=?',
+                       (packed(flow['attention']), flow_id))
+        return view
+
+    def _check_source(self, db, flow):
+        if self.decisions is None:
+            return
+        if flow['attention'].get('_source_revoked'):
+            return 'decision_authority_changed'
+        if flow['attention'].get('review_id'):
+            review = db.execute("""SELECT json_extract(evidence_json,'$._decision.grant') FROM task_reviews
+              WHERE id=? AND task_id=?""", (flow['attention']['review_id'], flow['task_id'])).fetchone()
+            if review and review[0]:
+                return grants.authority_problem(db, json.loads(review[0]), self.decisions.snapshot())
+        # A previously granted write cannot inherit the next assignee's permissions.
+        row = db.execute("""SELECT json_extract(request_json,'$._decision.grant') FROM automation_steps
+            WHERE flow_id=? AND json_type(request_json,'$._decision.grant')='object'
+            ORDER BY ordinal DESC LIMIT 1""", (flow['id'],)).fetchone()
+        if not row:
+            row = db.execute("""SELECT json_extract(payload_json,'$._decision.grant')
+                FROM automation_events WHERE id=?""", (flow['origin_event_id'],)).fetchone()
+        if row and row[0]:
+            return grants.authority_problem(db, json.loads(row[0]), self.decisions.snapshot())
+
+    def stop_revoked(self, lease, step):
+        """Release an undispatched writer only. Uncertain external effects still own their slot."""
+        with self.store.connection() as db:
+            db.execute('BEGIN IMMEDIATE')
+            self._guard(db, lease)
+            view = self._view(db, step['flow_id'])
+            flow = view['flow']
+            if view['step'] != step or flow['status'] not in ('running', 'waiting_external'):
+                fail('automation_step_changed')
+            stamp = now_utc()
+            if step['status'] == 'reserved':
+                db.execute("UPDATE automation_steps SET status='cancelled',updated_at=? WHERE id=? AND status='reserved'",
+                           (stamp, step['id']))
+            settled = step['status'] in ('reserved', 'completed', 'failed')
+            attention = dict(flow['attention'], step_id=step['id'],
+                             reason='decision_authority_changed' if settled else 'decision_dispatch_unconfirmed')
+            db.execute("""UPDATE automation_flows SET status=?,attention_json=?,revision=revision+1,updated_at=?
+                          WHERE id=?""", ('cancelled' if settled else 'waiting_external', packed(attention), stamp, flow['id']))
+            return self._view(db, flow['id'])
 
     def acquire(self):
         with self.store.connection() as connection:
@@ -206,7 +258,10 @@ class AutomationQueue:
             if connection.execute("SELECT 1 FROM automation_flows WHERE task_id=? "
                     "AND status NOT IN ('completed','failed','cancelled')", (event['task_id'],)).fetchone():
                 return None
+            if automation_control_state(connection, event['task_id'])['occupied']:
+                return None
             payload = json.loads(event['payload_json'])
+            payload.pop('_decision', None)
             item = task_access(connection, event['task_id'], writable=True)
             check_versions(item, {'expected_revision': event['requirement_revision']})
             if item['state'] in ('review', 'done'):
@@ -260,7 +315,7 @@ class AutomationQueue:
                 if current['kind'] == 'integrate':
                     self._accepted(connection, row_view(flow), row_view(current))
                 else:
-                    problem = self._flow_input_problem(connection, row_view(flow))
+                    problem = self._flow_input_problem(connection, row_view(flow)) or self._check_source(connection, row_view(flow))
                 if problem:
                     fail('automation_requirement_changed' if problem == 'requirement_changed' else problem)
             stamp = now_utc()
@@ -285,7 +340,7 @@ class AutomationQueue:
                     choices.setdefault(choice['decision_id'], choice)
         return list(choices.values())
 
-    def reserve_next(self, lease, previous, kind, request, *, writes_project=True, choice_authority=None):
+    def reserve_next(self, lease, previous, kind, request, *, writes_project=True, choice_authority=None, submission=None):
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
             self._guard(connection, lease)
@@ -296,6 +351,8 @@ class AutomationQueue:
             if choice_authority is not None:
                 trusted, device = choice_authority
                 attention = json.loads(flow['attention_json'])
+                if '_grant' in attention and submission is None:
+                    fail('decision_changed')
                 continuation = kind == 'implement' and writes_project and previous['kind'] == 'implement'
                 replan = kind == 'plan' and not writes_project and previous['kind'] == 'plan_review'
                 if 'plan_choice' in request:
@@ -316,7 +373,7 @@ class AutomationQueue:
                         or flow['task_id'] != choice['task_id']
                         or previous['id'] != choice['decision_id']
                         or attention.get('versions', {}).get('requirement_revision') != choice['requirement_revision']
-                        or not decision_authorized(self.store, choice['actor_id'], task_id=flow['task_id'],
+                        or submission is None and not decision_authorized(self.store, choice['actor_id'], task_id=flow['task_id'],
                                                    trusted=trusted, device=device)):
                     fail('automation_step_changed')
                 expected_status = 'waiting_user'
@@ -339,6 +396,15 @@ class AutomationQueue:
                     "AND s.status IN ('reserved','dispatching','running','unknown','cancelling')", (flow['project_id'],)).fetchone():
                 return None
             identity, stamp = str(uuid4()), now_utc()
+            if submission:
+                for value in [request.get('plan_choice'), *request.get('plan_clarifications', [])]:
+                    if value:
+                        for key in ('actor_id', 'message_id', 'parent_message_id'):
+                            value.pop(key, None)
+                frozen = packed({'context': json.loads(flow['context_json']), **request,
+                                 '_decision': submission.receipt(connection, identity)})
+            elif problem := self._check_source(connection, row_view(flow)):
+                fail(problem)
             operation = f'{int(self.clock() * 1000)}-{uuid4().hex}'
             connection.execute('INSERT INTO automation_steps(id,flow_id,ordinal,kind,attempt,owner_generation,'
                 'writes_project,status,operation_id,request_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -373,12 +439,14 @@ class AutomationQueue:
                 if existing['kind'] != 'implement' or source_id != current['id']:
                     fail('automation_step_conflict')
                 return row_view(self._step(connection, existing['id']))
-            used = sum(1 for row in connection.execute(
+            used = json.loads(flow['context_json']).get('repairs_used', 0) + sum(1 for row in connection.execute(
                 "SELECT request_json FROM automation_steps WHERE flow_id=? AND kind='implement'", (flow['id'],))
                        if json.loads(row['request_json']).get('repair_of'))
             if used >= 2:
                 fail('repair_budget_exhausted')
             context = json.loads(flow['context_json'])
+            if problem := self._check_source(connection, row_view(flow)):
+                fail(problem)
             problem = self._flow_input_problem(connection, row_view(flow))
             if problem:
                 fail('automation_requirement_changed' if problem == 'requirement_changed' else problem)
@@ -419,11 +487,13 @@ class AutomationQueue:
                 if existing['kind'] != 'implement' or repair.get('review_id') != attention.get('review_id'):
                     fail('automation_step_conflict')
                 return row_view(self._step(connection, existing['id']))
-            used = sum(1 for row in connection.execute(
+            used = flow['context'].get('repairs_used', 0) + sum(1 for row in connection.execute(
                 "SELECT request_json FROM automation_steps WHERE flow_id=? AND kind='implement'", (flow_id,))
                        if json.loads(row['request_json']).get('repair_of'))
             if used >= 2:
                 fail('repair_budget_exhausted')
+            if problem := self._check_source(connection, flow):
+                fail(problem)
             problem = self._flow_input_problem(connection, flow)
             if problem:
                 fail('automation_requirement_changed' if problem == 'requirement_changed' else problem)
@@ -446,7 +516,7 @@ class AutomationQueue:
                                (stamp, flow_id))
             return row_view(self._step(connection, identity))
 
-    def release_reviewed_plan(self, lease, flow_id, request, *, release_receipt=None):
+    def release_reviewed_plan(self, lease, flow_id, request, *, release_receipt=None, decision=None):
         """A human release starts implementation. It does not accept the delivery."""
         with self.store.connection() as connection:
             connection.execute('BEGIN IMMEDIATE')
@@ -455,6 +525,8 @@ class AutomationQueue:
             view = self._view(connection, flow_id)
             current = view['step']
             attention = view['flow']['attention'] or {}
+            if '_grant' in attention and decision is None:
+                fail('decision_changed')
             if ('runtime_rebind' in request or 'scope_origin_step_id' in request
                     or flow['status'] != 'waiting_user' or not current or current['kind'] != 'plan_review'
                     or current['status'] != 'completed' or attention.get('requires_code_review') is not True
@@ -497,6 +569,8 @@ class AutomationQueue:
                     fail('automation_step_changed')
                 request = {**request, 'scope_origin_step_id': identity, 'runtime_rebind': {
                     'reviewed_scope': reviewed, 'execution_scope': execution, 'release_receipt': release_receipt}}
+            if decision:
+                request = {**request, '_decision': decision.receipt(connection, identity)}
             frozen = packed({'context': context, **request, 'requires_code_review': True})
             connection.execute('INSERT INTO automation_steps(id,flow_id,ordinal,kind,attempt,owner_generation,'
                 'writes_project,status,operation_id,request_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -539,7 +613,7 @@ class AutomationQueue:
             if flow['status'] != 'running' or flow['revision'] != step['flow_revision']:
                 fail('automation_step_changed')
             context, request = flow['context'], current['request']
-            problem = self._flow_input_problem(connection, flow)
+            problem = self._flow_input_problem(connection, flow) or self._check_source(connection, flow)
             if problem:
                 fail('automation_requirement_changed' if problem == 'requirement_changed' else problem)
             records = {kind: row_view(self._step(connection, request.get(kind + '_step_id'))) for kind in
@@ -586,7 +660,7 @@ class AutomationQueue:
                          'progress_revision':item['progress_revision']+1, 'card_retry_at': 0}
             connection.execute("UPDATE automation_flows SET status='awaiting_acceptance',phase='acceptance',"
                 'attention_json=?,revision=revision+1,updated_at=? WHERE id=?', (packed(attention),stamp,flow['id']))
-            return {**self._view(connection,flow['id']), 'delivery': row_view(connection.execute(
+            return {**self._bind_wait(connection,flow['id']), 'delivery': row_view(connection.execute(
                 'SELECT * FROM task_deliveries WHERE id=?',(identity,)).fetchone())}
 
     def _accepted(self, connection, flow, step=None):
@@ -601,6 +675,19 @@ class AutomationQueue:
             (snapshot['review_id'], item['id'])).fetchone())
         verify = row_view(self._step(connection, snapshot['verify_step_id']))
         designated = reviewer_may_integrate(connection, item['id'], review['reviewer'] if review else None)
+        if self.decisions and review and verify:
+            receipt = review['evidence'].get('_decision')
+            if receipt:
+                from control_everything.workspace.automation_integration_targets import project_target
+                problem = grants.authority_problem(connection, receipt['grant'], self.decisions.snapshot())
+                if problem == 'decision_authority_unavailable':
+                    fail(problem)
+                designated = (receipt['action'] == 'integrate' and
+                              receipt.get('target_config') == digest(project_target(connection, flow, verify)) and
+                              not problem)
+            elif (not grants._local(connection,flow) or connection.execute(
+                    'SELECT 1 FROM automation_task_acceptors WHERE task_id=?', (item['id'],)).fetchone()):
+                designated = False
         if (snapshot['actor'] != 'local_owner' or not delivery or not review or not verify
                 or item['current_delivery_id'] != delivery['id'] or item['accepted_delivery_id'] != delivery['id']
                 or not designated or review['verdict'] != 'approved'
@@ -661,7 +748,7 @@ class AutomationQueue:
             if (flow['revision'] != expected_revision or
                     (step is not None and (current != step or current['kind'] != 'integrate'
                      or current['status'] != 'reserved' or current['owner_generation'] != lease.generation))
-                    or (step is None and (flow['status'] != 'waiting_external' or current['kind'] != 'verify'))):
+                    or (step is None and (flow['status'] != 'waiting_external' or current['kind'] not in ('verify','code_review')))):
                 fail('automation_step_changed')
             stamp = now_utc()
             if step is not None:
@@ -728,7 +815,15 @@ class AutomationQueue:
             if step['kind'] == 'integrate':
                 self._accepted(connection, view['flow'], view['step'])
                 return None
-            return self._flow_input_problem(connection, view['flow'])
+            flow = view['flow']
+            problem = self._flow_input_problem(connection, flow) or self._check_source(connection, flow)
+            if (problem == 'decision_authority_changed' and step['binding']
+                    and step['status'] in ('dispatching', 'running', 'unknown')
+                    and not flow['attention'].get('_source_revoked')):
+                # A disconnected route may later look identical. Do not restore a revoked write.
+                connection.execute("UPDATE automation_flows SET attention_json=? WHERE id=?",
+                                   (packed(dict(flow['attention'], _source_revoked=True)), flow['id']))
+            return problem
 
     @staticmethod
     def _flow_input_problem(connection, flow):
@@ -787,6 +882,8 @@ class AutomationQueue:
                 return None
             attention = {'reason': 'verification_evidence_invalid', 'delivery_id': delivery_id,
                          'step_id': None if view['step'] is None else view['step']['id']}
+            if pending := grants.close_cards(flow['attention']):
+                attention['_close_cards'] = pending
             updated = connection.execute(
                 "UPDATE automation_flows SET status='waiting_external',phase='acceptance',attention_json=?,"
                 "revision=revision+1,updated_at=? WHERE id=? AND status='awaiting_acceptance'",
@@ -812,7 +909,10 @@ class AutomationQueue:
                 problem = self._flow_input_problem(connection, flow)
                 if problem not in ('requirement_changed', 'project_directory_changed', 'project_unavailable'):
                     continue
+                pending = grants.close_cards(attention)
                 attention = {'reason': problem, 'step_id': None if step is None else step['id']}
+                if pending:
+                    attention['_close_cards'] = pending
                 updated = connection.execute(
                     "UPDATE automation_flows SET status='waiting_external',phase=?,attention_json=?,revision=revision+1,"
                     "updated_at=? WHERE id=? AND status='waiting_user'",
@@ -838,14 +938,14 @@ class AutomationQueue:
                     attention = {**attention, 'expected_revision': expected}
             connection.execute('UPDATE automation_flows SET status=?,phase=?,attention_json=?,revision=revision+1,'
                 'updated_at=? WHERE id=?', (status, phase, packed(attention), now_utc(), step['flow_id']))
-            return self._view(connection, step['flow_id'])
+            return self._bind_wait(connection, step['flow_id'])
 
     def pending_card(self):
         with self.store.connection() as db:
             row = db.execute("""SELECT id FROM automation_flows
                 WHERE (json_extract(attention_json,'$.card_retry_at') <= ?
                        OR (status='waiting_external' AND json_type(attention_json,'$.wait_revision') IS NULL))
-                AND (status IN ('waiting_user','awaiting_acceptance')
+                AND (status IN ('waiting_user','awaiting_acceptance') OR json_extract(attention_json,'$._grant.ref.kind')='integration'
                      OR (status='waiting_external' AND json_extract(attention_json,'$.reason') IN ('stage_timeout','cancel_unconfirmed')))
                 ORDER BY json_extract(attention_json,'$.card_retry_at'),updated_at,id LIMIT 1""", (self.clock(),)).fetchone()
             if row is None:
@@ -861,7 +961,17 @@ class AutomationQueue:
         with self.store.connection() as db:
             db.execute('BEGIN IMMEDIATE')
             self._guard(db, lease)
-            attention = dict(flow['attention'])
+            current = self._view(db, flow['id'])['flow']
+            attention = dict(current['attention'])
+            if attention.get('_grant') != flow['attention'].get('_grant'):
+                return
+            if isinstance(received, dict):
+                card = {k: received[k] for k in ('id', 'state', 'reason', 'offered') if k in received}
+                previous = attention.get('_card', {})
+                if 'offered' in previous:
+                    card['offered'] = previous['offered']
+                attention['_card'] = card
+                received = card.get('state') in ('sent', 'closed', 'unavailable', 'send_outcome_unknown')
             if flow['status'] == 'waiting_external':
                 # Rows written before stage cards had a wait identity need one replacement.
                 attention['wait_revision'] = flow['revision']

@@ -11,6 +11,7 @@ import { AutomationsPageTopBar } from './AutomationsPageTopBar'
 import type { AutomationsPageController } from './use-automations-page-controller'
 import { AutomationRunsDashboardSurface } from './AutomationRunsDashboardSurface'
 import { AutomationRunDetailsPage } from './AutomationRunDetailsPage'
+import { automationScheduleHostReady } from './automation-target-availability'
 import { AutomationsPageDeleteDialogs } from './AutomationsPageDeleteDialogs'
 import { AutomationsPageListPanel } from './AutomationsPageListPanel'
 export function AutomationsPageSurface({
@@ -237,7 +238,12 @@ export function AutomationsPageSurface({
             relativeNow={relativeNow}
             workspaceDisplay={runPage.selectedAutomationRunPageWorkspaceDisplay}
             viewState={runPage.selectedAutomationRunPageViewState}
-            canRerun={runPage.canRerunSelectedAutomationRunPage}
+            canRerun={runPage.canRerunSelectedAutomationRunPage && !!selectedRow &&
+              destination.isAutomationRowActionEnabled(selectedRow, 'run') &&
+              automationScheduleHostReady(selectedRow, destination.rowRecoveryHost(selectedRow.key))}
+            availability={presentation.selectedRunNowAvailability}
+            host={destination.rowRecoveryHost(selectedRow?.key ?? null)}
+            onRecover={(action) => recoverOwnerAction(action, destination.rowRecoveryHost(selectedRow?.key ?? null))}
             isRerunPending={runPage.isSelectedAutomationRunPageRerunPending}
             onRerun={() =>
               runSelectedRowAction((row) =>

@@ -3,7 +3,7 @@
   "commit": "b556fdf457b026574bf0f1e7b4914b15f3f179ce",
   "version": "2026.11.2",
   "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61",
-  "patchSha256": "c31571fefc1d932056be49a38bc43f7e8b43171d68f603e7ece413e9790a3fe0",
+  "patchSha256": "23b3aaf12419f2c3e3ae64a36064f43ad2415883fa2b41b13ab55f059fa642fc",
   "patchFormat": "unified-zero-context; git apply --unidiff-zero",
   "licenseSha256": "9efd316ecf1c4c60f6fd5d26433142fff2b6794d7d328e9bc6179b29bf9c82a4",
   "npm": {
@@ -80,7 +80,7 @@
     },
     "extensions/feishu/src/types.ts": {
       "originalSha256": "bebb7bd1f6c3f234c72911a733a58896c80ea7b4e927a56fb84531387b09e2eb",
-      "patchedSha256": "9258b7ea5787377dfa61abf7e77fb99cc3740dc8965fda10d49ee842a0a49162"
+      "patchedSha256": "30d76c6bacbd8d12e8610026f9025fd414febd03bf279e85dd4148824fdbd762"
     },
     "extensions/feishu/src/automation-identity-sender.ts": {
       "originalSha256": null,
@@ -96,7 +96,7 @@
     },
     "extensions/feishu/src/automation-card-ingress.ts": {
       "originalSha256": null,
-      "patchedSha256": "4524d52f023459fc1e40102a3c7f7a8c48d9f162f6e798508833c9533718f13f"
+      "patchedSha256": "ad22e8fd2b870312b0d016ee8528e2ed7b6a2da46389d7139c32086a86ef856a"
     },
     "extensions/feishu/src/automation-card-ingress.test.ts": {
       "originalSha256": null,
@@ -104,7 +104,7 @@
     },
     "extensions/feishu/src/feishu-ingress.ts": {
       "originalSha256": "4e28f530904a62eea3f3a833c26a5e44770052f2336501356ebd8ba7b6d61c21",
-      "patchedSha256": "722efb6c953d764a069f6c05871d14112f245b4e4e1686198b7b926c50f09655"
+      "patchedSha256": "49b45ac4e432b74518090b7adc1983d79b4a3d8cb6ea9ef269c80daae446dae8"
     },
     "extensions/feishu/src/feishu-ingress.test.ts": {
       "originalSha256": "9f9a8dac5c7663f4c50cb8d57cf105cce5d1c2390db57074e20a714de6887e59",
@@ -112,19 +112,19 @@
     },
     "extensions/feishu/src/monitor.account.ts": {
       "originalSha256": "a4ba4249e3c9daa1a1e3c13a1f04aa9c7d9b3666896c7066b10f2d6ea604b26c",
-      "patchedSha256": "a2b56d69f3ff107fed04bba6375bbaed5797452c0a75ed1fc7410f25d9d8fc97"
+      "patchedSha256": "8149c3b718a31f273f8015845db54a95c3ba4ce24e71b245d686a280c548bb84"
     },
     "extensions/feishu/src/automation-outbound-sender.ts": {
       "originalSha256": null,
-      "patchedSha256": "2b132835a23f0c265d16036ae2b5486fd73549d4a2a609d523ccc710fc3ed563"
+      "patchedSha256": "f28ba3150f78b06388295d875d9289b5f60b707246609ed3797d7bbf3b3ec7f6"
     },
     "extensions/feishu/src/automation-outbound-sender.test.ts": {
       "originalSha256": null,
-      "patchedSha256": "303025d582569bf0d7659fdc99d5966b9677125f1116fd52d7c74857521e225b"
+      "patchedSha256": "f9fd43d4ec9a426cb89943987c80d5ea66023f2a2f9b9711e16f815a17d81762"
     },
     "extensions/feishu/src/automation-reply.test.ts": {
       "originalSha256": null,
-      "patchedSha256": "59fcf9a1bd62e4ab6e829422f1346f808ae52c7a3054b3852dfc1b2a9edbace7"
+      "patchedSha256": "1a7f6e6e44c2c05fca9e920bc1c95357d71d4b556475aed6259ac3971af38330"
     },
     "extensions/feishu/src/monitor.message-handler.ts": {
       "originalSha256": "0d72e66c6f7e24ebd1013e7ba8ce4426c896d22146df76149efd0c52dd00a7bd",

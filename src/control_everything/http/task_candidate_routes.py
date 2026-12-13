@@ -13,7 +13,7 @@ from control_everything.sessions.source import canonical_uuid
 from control_everything.workspace.store import WorkspaceError
 
 
-API = re.compile(r'/api/workspace/tasks/([^/]+)/candidates(?:/(selection|feedback|([AB])/start))?\Z')
+API = re.compile(r'/api/workspace/tasks/([^/]+)/candidates(?:/(selection|feedback|feedback/status|([AB])/start))?\Z')
 PREVIEW = re.compile(r'/candidate-preview/([^/]+)/([AB])\Z')
 STATUS = re.compile(r'/api/workspace/tasks/([^/]+)/candidates/([AB])/preview-status\Z')
 DOCUMENT = web_root() / 'workspace' / 'task-candidate-preview.html'
@@ -107,6 +107,8 @@ def handle(handler, path, *, write=False):
                 result = service.start(task_id, match[3])
             elif match[2] == 'selection':
                 result = service.select(task_id, body)
+            elif match[2] == 'feedback/status':
+                result = service.feedback_status(task_id, body)
             else:
                 result = service.feedback(task_id, body)
             handler.reply(200, result)

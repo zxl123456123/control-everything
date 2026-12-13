@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from control_everything.input_validation import ProfileError
 from control_everything.workspace.automation_progress import task_workflow
+from control_everything.workspace.automation_boundaries import automation_control_state, public_review
 from control_everything.workspace.store import WorkspaceError, now_utc
 from control_everything.workspace.task_schema import MAX_REVISION, STATES
 from control_everything.workspace.dispatch import link_claim
@@ -125,9 +126,7 @@ def _detail(connection, item):
     reviews = []
     for row in connection.execute(
             "SELECT * FROM task_reviews WHERE task_id=? ORDER BY created_at DESC,id DESC LIMIT 20", (item["id"],)):
-        review = dict(row)
-        review["evidence"] = json.loads(review.pop("evidence_json") or "[]")
-        reviews.append(review)
+        reviews.append(public_review(row))
     messages = []
     if _has_messages(connection):
         messages = [dict(row) for row in connection.execute(
@@ -232,7 +231,8 @@ def claim(store, agent_id, task_id, expected_revision, project_ids=None):
             raise WorkspaceError("item_changed")
         if item["state"] in ("review", "done"):
             raise WorkspaceError("review_not_ready")
-        if (_active_run(connection, task_id) is not None or connection.execute(
+        if (automation_control_state(connection, task_id)['managed']
+                or _active_run(connection, task_id) is not None or connection.execute(
                 "SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1", (task_id,)).fetchone()):
             raise WorkspaceError("run_conflict")
         stamp = now_utc()
@@ -270,7 +270,8 @@ def claim_dispatch_in_transaction(store, connection, *, dispatch_id, task_id, ag
         raise WorkspaceError("not_assigned")
     if item["state"] in ("review", "done"):
         raise WorkspaceError("review_not_ready")
-    if (_active_run(connection, task_id) is not None or connection.execute(
+    if (automation_control_state(connection, task_id)['managed']
+            or _active_run(connection, task_id) is not None or connection.execute(
                 "SELECT 1 FROM task_native_runs WHERE task_id=? AND active_slot=1", (task_id,)).fetchone()):
         raise WorkspaceError("run_conflict")
     stamp = now_utc()
@@ -378,7 +379,7 @@ def project_execution_state(store, connection, *, execution_run_id, task_id, age
         marker = "\n…[truncated]"
         summary_value = summary_value[:4000 - len(marker)] + marker
     evidence_value = (evidence if isinstance(evidence, list) else [])[:20] or files[:20]
-    if item["state"] != target_item:
+    if item["state"] != target_item and not automation_control_state(connection, task_id)['managed']:
         item = store._update_item(connection, item, {"state": target_item}, item["revision"])
         changed = True
     if delivery is not None:
@@ -474,6 +475,8 @@ def progress(store, agent_id, task_id, expected_revision, stage, percent=None, m
             raise WorkspaceError("run_mismatch")
         if _execution_managed(connection, run):
             raise WorkspaceError("execution_managed_run")
+        if automation_control_state(connection, task_id)['managed']:
+            raise WorkspaceError("run_conflict")
         stamp = now_utc()
         connection.execute("UPDATE agent_runs SET status='running', heartbeat_at=? WHERE id=?", (stamp, run["id"]))
         target_state = "blocked" if stage in ("blocked", "waiting_user") else "doing"
@@ -531,7 +534,7 @@ def cancel_run(store, task_id, expected_revision, reason):
         stamp = now_utc()
         connection.execute("UPDATE agent_runs SET status='cancelled', ended_at=?, heartbeat_at=? WHERE id=?",
                            (stamp, stamp, run["id"]))
-        if item["state"] in ("doing", "blocked", "review"):
+        if item["state"] in ("doing", "blocked", "review") and not automation_control_state(connection, task_id)['managed']:
             item = store._update_item(connection, item, {"state": "todo"}, expected_revision)
         _event(connection, task_id, run["id"], "failed", payload)
         return {"item": item, "run": _run_view(_latest_run(connection, task_id))}
@@ -560,6 +563,8 @@ def submit_review(store, agent_id, task_id, expected_revision, summary, evidence
             raise WorkspaceError("run_mismatch")
         if _execution_managed(connection, run):
             raise WorkspaceError("execution_managed_run")
+        if automation_control_state(connection, task_id)['managed']:
+            raise WorkspaceError("run_conflict")
         if item["state"] == "review" or run["status"] == "waiting_review":
             raise WorkspaceError("review_already_submitted")
         stamp = now_utc()

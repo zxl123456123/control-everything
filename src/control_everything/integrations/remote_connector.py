@@ -432,6 +432,8 @@ class RemoteConnector:
         self._health_identity = None
         self.mailbox_sink = mailbox_sink
         self.mailbox_code = None
+        self._decision_context = None
+        self._decision_epoch = 0
 
     def status(self):
         with self._lock:
@@ -716,6 +718,14 @@ class RemoteConnector:
             return []
         config = self._check_config(credential, self.peer.request(
             'GET', '/remote/desktop/config', token=credential['control_token']))
+        result = self._identity_routes(config, credential, config_snapshot.hub_origin)
+        with self._lock, self.store.locked():
+            if self.config != config_snapshot or self._identity_credential() != credential:
+                raise ConnectorError('remote_identity_context_changed')
+        return result
+
+    @staticmethod
+    def _identity_routes(config, credential, hub_origin):
         fields = {'producer_id', 'channel_account_id', 'app_id', 'chat_id',
                   'project_id', 'device_id', 'generation'}
         contexts = config.get('automation_identity_contexts', [])
@@ -733,11 +743,52 @@ class RemoteConnector:
                     or context['producer_id'] in seen):
                 raise ConnectorError('remote_identity_context_invalid')
             seen.add(context['producer_id'])
-            result.append(dict(context, hub_origin=config_snapshot.hub_origin))
-        with self._lock, self.store.locked():
-            if self.config != config_snapshot or self._identity_credential() != credential:
-                raise ConnectorError('remote_identity_context_changed')
+            result.append(dict(context, hub_origin=hub_origin))
         return result
+
+    def _set_decision_context(self, credential, contexts):
+        if not credential:
+            self._decision_context = None
+            self._decision_epoch += 1
+            return
+        routes = []
+        for context in contexts:
+            route = {key: value for key, value in context.items() if key != 'hub_origin'}
+            encoded = json.dumps(route, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
+            routes.append(dict(route, route_ref=hashlib.sha256(encoded.encode()).hexdigest()))
+        self._decision_context = dict(hub_origin=self.config.hub_origin, routes=routes, **{
+            key: credential[key] for key in ('device_id', 'generation', 'credential_revision')})
+        self._decision_epoch += 1
+
+    def decision_snapshot(self):
+        """No IO or locks here: a workspace writer may be checking a grant."""
+        context = self._decision_context
+        credential = self._credentials
+        if (context is None or not credential or self._state != 'online' or self._stop.is_set()
+                or self.config.hub_origin != context['hub_origin']
+                or any(credential[k] != context[k] for k in ('device_id', 'generation', 'credential_revision'))):
+            return None
+        return dict(context, routes=[dict(route) for route in context['routes']])
+
+    def refresh_decision_context(self):
+        """Refresh outside the writer. A newer heartbeat or disconnect wins a race."""
+        with self._lock:
+            if self._state != 'online' or self._stop.is_set():
+                return None
+            epoch = self._decision_epoch
+            binding = self.current_binding()
+        try:
+            contexts = self.list_identity_contexts() if binding else []
+        except (ConnectorError, OSError, ValueError, KeyError):
+            contexts, binding = [], None
+        with self._lock:
+            if epoch != self._decision_epoch:
+                return self.decision_snapshot()
+            if binding is None or binding != self.current_binding():
+                self._set_decision_context(None, [])
+                return None
+            self._set_decision_context(binding, contexts)
+            return self.decision_snapshot()
 
     def identity_context(self, producer_id, project_id):
         for context in self.list_identity_contexts():
@@ -855,8 +906,15 @@ class RemoteConnector:
                         raise ConnectorError("remote_recovery_required")
                     credential = self.store.read("credentials.bin", protected=True)
                     if not credential:
+                        self._set_decision_context(None, [])
                         return self.status()
                     config = self._check_config(credential, self.peer.request("GET", "/remote/desktop/config", token=credential["control_token"]))
+                    try:
+                        contexts = self._identity_routes(config, credential, self.config.hub_origin)
+                    except ConnectorError:
+                        # A malformed producer catalog disables named actions only.
+                        contexts = []
+                    self._set_decision_context(credential, contexts)
                     if not runtime_ready:
                         raise ConnectorError("remote_runtime_unavailable")
                     access = RemoteAccess(config["public_origin"], config["proxy_token"])
@@ -1112,6 +1170,7 @@ class RemoteConnector:
                 raise
 
     def _disconnect(self):
+        self._set_decision_context(None, [])
         self._access = None
         self._health_identity = None
         tunnel, self._tunnel = self._tunnel, None
