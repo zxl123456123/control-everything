@@ -59,6 +59,122 @@ class AutomationMailboxTests(unittest.TestCase):
         return self.mailbox.receive(self.device['device_id'], self.device['generation'],
                                     'feishu:test-app', event_id, self.payload if payload is None else payload)
 
+    def selection(self, message, event_id='event-a'):
+        return {'device_id': self.device['device_id'], 'generation': self.device['generation'],
+                'credential_revision': self.device['credential_revision'],
+                'expected_message_id': message['id'], 'event_id': event_id}
+
+    def inbox_rows(self):
+        with self.hub.store.transaction() as db:
+            return {row['id']: dict(row) for row in db.execute('SELECT * FROM automation_inbox')}
+
+    def assert_waiting(self, selection):
+        before = self.inbox_rows()
+        self.assertIsNone(self.mailbox.claim_selected(self.token, **selection))
+        self.assertEqual(self.inbox_rows(), before)
+
+    def test_selected_waits_for_another_task_even_after_its_lease_expires(self):
+        other = bind(self.hub, identity=B)
+        self.mailbox.receive(other['device_id'], other['generation'], 'feishu:test-app', 'foreign', self.payload)
+        self.now[0] += 1
+        first = self.receive('other', {'task_id': 'task-b'})
+        self.now[0] += 1
+        target = self.selection(self.receive())
+        self.now[0] += 1
+        self.receive('later')
+        self.assert_waiting(target)
+        lease = self.mailbox.claim(self.token)
+        self.assertEqual(lease['id'], first['id'])
+        self.assert_waiting(target)
+        self.now[0] = lease['lease_expires_at']
+        self.assert_waiting(target)
+        renewed = self.mailbox.claim(self.token)
+        self.mailbox.acknowledge(self.token, first['id'], renewed['lease_id'])
+        before = self.inbox_rows()
+        claimed = self.mailbox.claim_selected(self.token, **target)
+        self.assertEqual(claimed['id'], target['expected_message_id'])
+        after = self.inbox_rows()
+        self.assertEqual([key for key in before if before[key] != after[key]], [claimed['id']])
+
+    def test_selected_rechecks_inspected_head_when_normal_consumer_claims_then_finishes(self):
+        for outcome in ('acknowledge', 'reject'):
+            with self.subTest(outcome=outcome):
+                # Both messages have the same timestamp. Only the lower ID is eligible.
+                pair = [self.selection(self.receive(event), event) for event in (outcome, outcome + '-next')]
+                head, next_up = sorted(pair, key=lambda item: item['expected_message_id'])
+                self.assert_waiting(next_up)
+                normal = self.mailbox.claim(self.token)
+                self.assertEqual(normal['id'], head['expected_message_id'])
+                self.assert_waiting(head)
+                self.assert_waiting(next_up)
+                if outcome == 'acknowledge':
+                    self.mailbox.acknowledge(self.token, normal['id'], normal['lease_id'])
+                else:
+                    self.mailbox.reject(self.token, normal['id'], normal['lease_id'], 'remote_mailbox_conflict')
+                self.assert_waiting(head)
+                claimed = self.mailbox.claim_selected(self.token, **next_up)
+                self.assertEqual(claimed['id'], next_up['expected_message_id'])
+                self.mailbox.acknowledge(self.token, claimed['id'], claimed['lease_id'])
+
+    def test_selected_expiry_rechecks_event_and_old_ack_cannot_confirm_new_lease(self):
+        target = self.selection(self.receive())
+        old = self.mailbox.claim_selected(self.token, **target)
+        self.assertEqual(old['lease_expires_at'], self.now[0] + 30)
+        self.assert_waiting(target)
+        self.now[0] = old['lease_expires_at']
+        self.assert_waiting(dict(target, event_id='other'))
+        self.assert_waiting(dict(target, expected_message_id='other'))
+        current = self.mailbox.claim_selected(self.token, **target)
+        self.assertEqual(current['id'], old['id'])
+        self.assertNotEqual(current['lease_id'], old['lease_id'])
+        before = self.inbox_rows()
+        with self.assertRaises(HubError) as denied:
+            self.mailbox.acknowledge(self.token, old['id'], old['lease_id'])
+        self.assertEqual(denied.exception.code, 'mailbox_lease_changed')
+        self.assertEqual(self.inbox_rows(), before)
+        self.mailbox.acknowledge(self.token, current['id'], current['lease_id'])
+        self.assert_waiting(target)
+
+    def test_selected_credential_rotation_allows_only_the_new_binding_to_reclaim(self):
+        target = self.selection(self.receive())
+        old = self.mailbox.claim_selected(self.token, **target)
+        rotated = complete(self.hub, A, recovery(self.hub, self.device))
+        token = rotated['control_token']
+        updated = dict(target, credential_revision=rotated['credential_revision'])
+        before = self.inbox_rows()
+        with self.assertRaises(HubError) as invalid:
+            self.mailbox.claim_selected(self.token, **updated)
+        self.assertEqual(invalid.exception.code, 'invalid_control_token')
+        with self.assertRaises(HubError) as stale:
+            self.mailbox.claim_selected(token, **target)
+        self.assertEqual(stale.exception.code, 'mailbox_binding_changed')
+        self.assertEqual(self.inbox_rows(), before)
+        current = self.mailbox.claim_selected(token, **updated)
+        self.assertNotEqual(current['lease_id'], old['lease_id'])
+        before = self.inbox_rows()
+        with self.assertRaises(HubError):
+            self.mailbox.acknowledge(token, old['id'], old['lease_id'])
+        self.assertEqual(self.inbox_rows(), before)
+        self.mailbox.acknowledge(token, current['id'], current['lease_id'])
+
+    def test_selected_new_generation_cannot_lease_or_be_blocked_by_the_old_queue(self):
+        old = self.selection(self.receive())
+        before = self.inbox_rows()
+        with self.hub.store.transaction() as db:
+            db.execute('UPDATE devices SET generation=generation+1 WHERE device_id=?', (self.device['device_id'],))
+        self.device['generation'] += 1
+        with self.assertRaises(HubError) as stale:
+            self.mailbox.claim_selected(self.token, **old)
+        self.assertEqual(stale.exception.code, 'mailbox_binding_changed')
+        self.assert_waiting(dict(old, generation=self.device['generation']))
+        self.now[0] += 1
+        target = self.selection(self.receive('current'), 'current')
+        current = self.mailbox.claim_selected(self.token, **target)
+        self.assertEqual(current['id'], target['expected_message_id'])
+        after = self.inbox_rows()
+        after.pop(current['id'])
+        self.assertEqual(after, before)
+
     def test_receive_survives_reopen_and_equivalent_json_does_not_duplicate(self):
         first = self.receive()
         self.mailbox = AutomationMailbox(RemoteHubStore(self.path))

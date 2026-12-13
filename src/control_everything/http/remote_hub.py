@@ -87,8 +87,8 @@ def dispatch(service, method, uri, headers, body):
             if method != "POST":
                 raise HubError("method_not_allowed", 405)
             return 200, service.enqueue_waiting_card(token, body), {}
-        if path in ("/remote/desktop/automation/claim", "/remote/desktop/automation/ack",
-                    "/remote/desktop/automation/reject"):
+        if path in ("/remote/desktop/automation/claim", "/remote/desktop/automation/claim-selected",
+                    "/remote/desktop/automation/ack", "/remote/desktop/automation/reject"):
             if "?" in uri:
                 raise HubError("invalid_request_uri", 400)
             if method != "POST":
@@ -99,6 +99,13 @@ def dispatch(service, method, uri, headers, body):
                 if type(limit) is not int or not 1 <= limit <= 8:
                     raise HubError("invalid_request_fields", 400)
                 return 200, service.claim_automation_message(token, limit), {}
+            if path.endswith("/claim-selected"):
+                values = _fields(body, ("selection_version", "device_id", "generation", "credential_revision",
+                                        "expected_message_id", "event_id")).copy()
+                version = values.pop("selection_version")
+                if type(version) is not int or version != 2:
+                    raise HubError("invalid_request_fields", 400)
+                return 200, service.claim_selected_automation_message(token, values), {}
             if path.endswith("/reject"):
                 values = _fields(body, ("message_id", "lease_id", "reason"))
                 return 200, service.reject_automation_message(token, **values), {}

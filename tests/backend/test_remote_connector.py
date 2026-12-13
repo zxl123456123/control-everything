@@ -430,6 +430,187 @@ class ConnectorTests(unittest.TestCase):
                 self.assertEqual(len(seen), 1)
 
 
+    def _selected_peer(self):
+        credential = dict(device_id='device-1', generation=1, credential_revision=1, control_token=TOKEN)
+        self.store.write('credentials.bin', credential, protected=True)
+        self.binding = self.connector.current_binding()
+        self.config_call = ('GET', '/remote/desktop/config', None)
+        self.claim_call = ('POST', '/remote/desktop/automation/claim-selected', {
+            'selection_version': 2, 'device_id': 'device-1', 'generation': 1, 'credential_revision': 1,
+            'expected_message_id': 'm', 'event_id': 'e'})
+        self.ack_call = ('POST', '/remote/desktop/automation/ack', {'message_id': 'm', 'lease_id': 'l'})
+        self.envelope = dict(id='m', event_id='e', source='s', payload={}, lease_id='l', lease_expires_at=1.)
+        self.replies = {
+            'config': dict(CONFIG, automation_claim_selected_version=2),
+            'claim-selected': {'message': self.envelope},
+            'ack': {'id': 'm', 'state': 'acknowledged'},
+        }
+        self.calls = []
+
+        def request(method, path, body=None, token=None):
+            self.assertTrue(token == TOKEN)
+            self.calls.append((method, path, deepcopy(body)))
+            reply = self.replies[path.rsplit('/', 1)[-1]]
+            if isinstance(reply, Exception):
+                raise reply
+            return reply() if callable(reply) else reply
+
+        self.peer.request = request
+
+    def test_selected_claim_rechecks_config_and_only_acks_the_persisted_lease(self):
+        self._selected_peer()
+        self.assertIs(self.connector.supports_selected_claim(self.binding), True)
+        self.assertEqual(self.connector.claim_selected(self.binding, 'm', 'e'), self.envelope)
+        self.assertEqual(self.calls, [self.config_call, self.config_call, self.claim_call])
+        self.assertIs(type(self.calls[-1][2]['selection_version']), int)
+        self.replies['config'] = dict(CONFIG)
+        self.assertEqual(self.connector.acknowledge_selected(self.binding, 'm', 'l'), self.replies['ack'])
+        self.assertEqual(self.calls, [self.config_call, self.config_call, self.claim_call, self.ack_call])
+
+    def test_selected_claim_rejects_legacy_or_unknown_versions_without_fallback(self):
+        self._selected_peer()
+        for capabilities in ({}, {'automation_claim_selected': True},
+                             *({'automation_claim_selected_version': v} for v in (True, '2', 2., 1, 3))):
+            with self.subTest(capabilities=capabilities):
+                self.calls.clear()
+                self.replies['config'] = dict(CONFIG, **capabilities)
+                self.assertIs(self.connector.supports_selected_claim(self.binding), False)
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_selection_unsupported'):
+                    self.connector.claim_selected(self.binding, 'm', 'e')
+                self.assertEqual(self.calls, [self.config_call, self.config_call])
+
+    def test_selected_claim_downgrade_never_retries_a_different_request(self):
+        self._selected_peer()
+        self.assertTrue(self.connector.supports_selected_claim(self.binding))
+        self.replies['config'] = dict(CONFIG, automation_claim_selected=True)
+        with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_selection_unsupported'):
+            self.connector.claim_selected(self.binding, 'm', 'e')
+        self.assertEqual(self.calls, [self.config_call, self.config_call])
+        self.replies['config'] = dict(CONFIG, automation_claim_selected_version=2)
+        for error in (ConnectorError('invalid_request_fields', 400), ConnectorError('not_found', 404)):
+            with self.subTest(error=error.code):
+                self.calls.clear()
+                self.replies['claim-selected'] = error
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_selection_unsupported'):
+                    self.connector.claim_selected(self.binding, 'm', 'e')
+                self.assertEqual(self.calls, [self.config_call, self.claim_call])
+
+    def test_selected_mailbox_requires_matching_local_and_remote_binding(self):
+        self._selected_peer()
+        for change in ({'device_id': 'other'}, {'generation': 2}, {'credential_revision': 2},
+                       {'generation': True}, {'credential_revision': 1.}):
+            with self.subTest(change=change):
+                self.calls.clear()
+                binding = dict(self.binding, **change)
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+                    self.connector.acknowledge_selected(binding, 'm', 'l')
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+                    self.connector.claim_selected(binding, 'm', 'e')
+                self.assertEqual(self.calls, [])
+                self.replies['config'] = dict(CONFIG, **change)
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+                    self.connector.supports_selected_claim(self.binding)
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+                    self.connector.claim_selected(self.binding, 'm', 'e')
+                self.assertEqual(self.calls, [self.config_call, self.config_call])
+        self.calls.clear()
+        with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+            self.connector.supports_selected_claim(dict(self.binding, hub_origin='https://other.example.test'))
+        self.assertEqual(self.calls, [])
+
+    def test_selected_mailbox_rechecks_authority_after_each_network_wait(self):
+        self._selected_peer()
+        config = self.connector.config
+        credential = self.store.read('credentials.bin', protected=True)
+        for phase, expected in (('config', [self.config_call]), ('claim-selected', [self.config_call, self.claim_call]),
+                                ('ack', [self.ack_call])):
+            reply = self.replies[phase]
+            for change in ('stop', 'revoke', 'token', 'generation', 'config'):
+                with self.subTest(phase=phase, change=change):
+                    self.calls.clear()
+
+                    def changed():
+                        if change == 'stop':
+                            self.connector._stop.set()
+                        elif change == 'revoke':
+                            self.store.write('revocation_requested.json', {'requested': True})
+                        elif change == 'token':
+                            self.store.write('credentials.bin', dict(credential, control_token='B' * 43), protected=True)
+                        elif change == 'generation':
+                            self.store.write('credentials.bin', dict(credential, generation=True), protected=True)
+                        else:
+                            self.connector.config = SimpleNamespace(hub_origin='https://other.example.test')
+                        return reply
+
+                    self.replies[phase] = changed
+                    try:
+                        with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_binding_changed'):
+                            if phase == 'ack':
+                                self.connector.acknowledge_selected(self.binding, 'm', 'l')
+                            else:
+                                self.connector.claim_selected(self.binding, 'm', 'e')
+                        self.assertEqual(self.calls, expected)
+                    finally:
+                        self.replies[phase] = reply
+                        self.connector._stop.clear()
+                        self.store.clear('revocation_requested.json')
+                        self.store.write('credentials.bin', credential, protected=True)
+                        self.connector.config = config
+
+    def test_selected_mailbox_only_accepts_matching_single_message_and_ack(self):
+        self._selected_peer()
+        self.replies['claim-selected'] = {'message': None}
+        self.assertIsNone(self.connector.claim_selected(self.binding, 'm', 'e'))
+        self.assertEqual(self.calls, [self.config_call, self.claim_call])
+        for reply in (None, {}, {'message': []}, {'message': None, 'messages': []},
+                      {'message': dict(self.envelope, id='other')}, {'message': dict(self.envelope, event_id='other')}):
+            with self.subTest(claim=reply):
+                self.calls.clear()
+                self.replies['claim-selected'] = reply
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_response_invalid'):
+                    self.connector.claim_selected(self.binding, 'm', 'e')
+                self.assertEqual(self.calls, [self.config_call, self.claim_call])
+        for reply in ({'id': 'other', 'state': 'acknowledged'}, {'id': 'm', 'state': 'pending'}):
+            with self.subTest(ack=reply):
+                self.calls.clear()
+                self.replies['ack'] = reply
+                with self.assertRaisesRegex(ConnectorError, 'remote_mailbox_response_invalid'):
+                    self.connector.acknowledge_selected(self.binding, 'm', 'l')
+                self.assertEqual(self.calls, [self.ack_call])
+
+    def test_selected_mailbox_preserves_remote_errors_without_retry(self):
+        self._selected_peer()
+        for phase, code, status, expected in (
+                ('config', 'invalid_control_token', 401, [self.config_call]),
+                ('claim-selected', 'membership_required', 403, [self.config_call, self.claim_call]),
+                ('claim-selected', 'remote_network_unavailable', 0, [self.config_call, self.claim_call]),
+                ('claim-selected', 'storage_unavailable', 500, [self.config_call, self.claim_call]),
+                ('ack', 'mailbox_lease_expired', 409, [self.ack_call]),
+                ('ack', 'remote_network_unavailable', 0, [self.ack_call])):
+            with self.subTest(phase=phase, code=code):
+                self.calls.clear()
+                reply = self.replies[phase]
+                self.replies[phase] = ConnectorError(code, status)
+                with self.assertRaises(ConnectorError) as caught:
+                    if phase == 'ack':
+                        self.connector.acknowledge_selected(self.binding, 'm', 'l')
+                    else:
+                        self.connector.claim_selected(self.binding, 'm', 'e')
+                self.assertEqual((caught.exception.code, caught.exception.status), (code, status))
+                self.assertEqual(self.calls, expected)
+                self.replies[phase] = reply
+
+    def test_selected_mailbox_rejects_invalid_ids_before_network(self):
+        self._selected_peer()
+        for invalid in ('', 1, 'x' * 257):
+            with self.assertRaisesRegex(ConnectorError, 'invalid_mailbox_selection'):
+                self.connector.claim_selected(self.binding, 'm', invalid)
+            with self.assertRaisesRegex(ConnectorError, 'invalid_mailbox_selection'):
+                self.connector.claim_selected(self.binding, invalid, 'e')
+        with self.assertRaisesRegex(ConnectorError, 'invalid_mailbox_ack'):
+            self.connector.acknowledge_selected(self.binding, 'm', 'x' * 129)
+        self.assertEqual(self.calls, [])
+
     def test_inflight_identity_or_stop_changes_preserve_durable_pending(self):
         from control_everything.workspace.store import WorkspaceStore
         from control_everything.workspace.automation_remote_inbox import RemoteAutomationInbox

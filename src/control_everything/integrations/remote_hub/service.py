@@ -468,6 +468,7 @@ class RemoteHubService:
                         "user": "ced_" + device["device_id"], "host_key": self.ssh_host_key},
                 "remote_http_port": device["http_port"], "remote_ws_port": device["ws_port"],
                 "proxy_token": device["proxy_secret"],
+                "automation_claim_selected_version": 2,
                 "automation_identity_contexts": self.automation_producers.identity_contexts(
                     device["device_id"], device["generation"])}
 
@@ -673,6 +674,9 @@ class RemoteHubService:
             return {'message': claimed}
         messages = claimed or []
         return {'message': messages[0] if messages else None, 'messages': messages}
+
+    def claim_selected_automation_message(self, token, selection):
+        return {'message': self.automation_mailbox.claim_selected(token, **selection)}
 
     def acknowledge_automation_message(self, token, message_id, lease_id):
         return self.automation_mailbox.acknowledge(token, message_id, lease_id)
